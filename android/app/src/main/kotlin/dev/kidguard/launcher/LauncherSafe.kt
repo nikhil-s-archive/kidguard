@@ -38,7 +38,7 @@ object LauncherSafe {
         if (Flavor.HOME) return
         val s = Store.of(ctx)
         val setupDone = s.everPaired && (Policy.isOwner(ctx) || Basic.adminActive(ctx) || Acc.isOn(ctx))
-        val hide = !s.released && setupDone && r.hideApp
+        val hide = !s.released && (setupDone && r.hideApp || s.iconManuallyHidden)
         val want = if (hide) PackageManager.COMPONENT_ENABLED_STATE_DISABLED else PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         val pm = ctx.packageManager
         val cn = ComponentName(ctx, "dev.kidguard.LauncherIcon")
@@ -53,6 +53,16 @@ object LauncherSafe {
             runCatching { pm.setComponentEnabledSetting(homeEntry, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) }
                 .onFailure { Log.w(TAG, "syncAppIcon HomeEntry", it) }
         }
+    }
+
+    /** Child tapped "Hide app icon": hide the launcher icon immediately regardless of setup state. No-op in home flavor. */
+    fun forceHideIcon(ctx: Context) {
+        if (Flavor.HOME) return
+        Store.of(ctx).iconManuallyHidden = true
+        val pm = ctx.packageManager
+        val cn = ComponentName(ctx, "dev.kidguard.LauncherIcon")
+        runCatching { pm.setComponentEnabledSetting(cn, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) }
+            .onFailure { Log.w(TAG, "forceHideIcon", it) }
     }
 
     private fun homeFilter() = IntentFilter(Intent.ACTION_MAIN).apply {

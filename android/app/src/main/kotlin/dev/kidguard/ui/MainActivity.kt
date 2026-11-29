@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var homeCard: LinearLayout
     private var palKey = ""
     private lateinit var selfBtn: Button
+    private lateinit var hideIconBtn: Button
     private lateinit var revealBtn: Button
     private lateinit var recoverBtn: Button
 
@@ -214,6 +215,12 @@ class MainActivity : Activity() {
         devG.addView(updRow)
         selfBtn = u.listRow(getString(R.string.main_self), R.drawable.li_wifi) { sheet.dismiss(); openSelfSetup() }
         devG.addView(selfBtn)
+        hideIconBtn = u.listRow(getString(R.string.main_hide_icon), R.drawable.li_eye_off, chevron = false) {
+            sheet.dismiss()
+            LauncherSafe.forceHideIcon(this@MainActivity)
+            Toasts.show(this@MainActivity, getString(R.string.main_hide_icon_done))
+        }
+        if (!Flavor.HOME) devG.addView(hideIconBtn)
         setContentView(ScrollView(this).apply { setBackgroundColor(u.bg); isFillViewport = true; addView(col) })
         window.statusBarColor = u.bg; window.navigationBarColor = u.bg
         if (!u.dark) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or (if (android.os.Build.VERSION.SDK_INT >= 27) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
@@ -829,6 +836,7 @@ class MainActivity : Activity() {
             ?: getString(R.string.main_unlock)
         updBtn.visibility = if (!owner && Update.apk(this).exists() && UpdateLogic.newer(Update.stateJson(this).optString("latest"), Update.current())) View.VISIBLE else View.GONE
         selfBtn.visibility = if (owner || android.os.Build.VERSION.SDK_INT < 30) View.GONE else View.VISIBLE
+        if (!Flavor.HOME) hideIconBtn.visibility = if (s.released || s.iconManuallyHidden) View.GONE else View.VISIBLE
         steps.update()
         homeCard.visibility = if (!Flavor.HOME || LauncherSafe.homeIsOurs(this)) View.GONE else View.VISIBLE
         val lan = Guard.lanUrl()

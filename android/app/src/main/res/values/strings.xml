@@ -437,6 +437,8 @@
     <string name="lang_title">Language / Ngôn ngữ</string>
     <string name="lang_system">Phone setting</string>
     <string name="main_self">Full setup without a computer (Android 11+)</string>
+    <string name="main_hide_icon">Hide app icon</string>
+    <string name="main_hide_icon_done">App icon hidden</string>
     <string name="st_owner">Managed by your parent</string>
     <string name="st_basic">Basic mode: KidGuard is protecting this phone</string>
     <string name="st_unfinished">Setup not finished: do the steps in \"To do\" below</string>

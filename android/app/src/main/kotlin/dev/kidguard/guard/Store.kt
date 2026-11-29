@@ -528,6 +528,11 @@ class Store private constructor(private val app: Context) {
         get() = p.getBoolean("released", false)
         set(v) { p.edit().putBoolean("released", v).commit() }
 
+    /** Child tapped "Hide app" manually: keep icon hidden through Guard ticks until released or parent turns hideApp off. Cleared on release. */
+    @get:Synchronized @set:Synchronized var iconManuallyHidden: Boolean
+        get() = p.getBoolean("iconManuallyHidden", false)
+        set(v) { p.edit().putBoolean("iconManuallyHidden", v).apply() }
+
     /** Local opt-in for the kid launcher before any parent rule exists (Features sheet). Once paired, the parent's `launcher` rule wins. */
     /** The child confirmed the phone's auto-start page (can't be read back): the "Việc cần làm" step is done. */
     @get:Synchronized @set:Synchronized var autostartOk: Boolean

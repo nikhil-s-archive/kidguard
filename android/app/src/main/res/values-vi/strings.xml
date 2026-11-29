@@ -426,6 +426,8 @@
     <string name="lang_title">Ngôn ngữ / Language</string>
     <string name="lang_system">Theo điện thoại</string>
     <string name="main_self">Cài đầy đủ không cần máy tính (Android 11+)</string>
+    <string name="main_hide_icon">Ẩn biểu tượng ứng dụng</string>
+    <string name="main_hide_icon_done">Đã ẩn biểu tượng</string>
     <string name="st_owner">Đang được bố mẹ quản lý</string>
     <string name="st_basic">Chế độ cơ bản: KidGuard đang bảo vệ</string>
     <string name="st_unfinished">Chưa cài xong: làm các bước trong khung \"Việc cần làm\" bên dưới</string>
