@@ -22,36 +22,25 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Restore signing key (if configured)
+      - name: Restore signing key (or generate temporary release key)
         env:
           SIGNING_JKS_BASE64: ${{ secrets.SIGNING_JKS_BASE64 }}
         run: |
           if [ -n "$SIGNING_JKS_BASE64" ]; then
             echo "$SIGNING_JKS_BASE64" | base64 -d > android/app/signing.jks
-            echo "HAS_SIGNING_KEY=true" >> "$GITHUB_ENV"
           else
-            echo "HAS_SIGNING_KEY=false" >> "$GITHUB_ENV"
+            echo "::warning::SIGNING_JKS_BASE64 secret not set; generating a temporary release keystore (updates over previous builds require uninstalling first until SIGNING_JKS_BASE64 is configured)"
+            keytool -genkeypair -keystore android/app/signing.jks -storepass kidguard -keypass kidguard -alias kidguard               -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=GameBoost"
           fi
       - name: Build APKs
         working-directory: android
-        run: |
-          if [ "$HAS_SIGNING_KEY" = "true" ]; then
-            ./gradlew --no-daemon assembleKidRelease assembleHomeRelease :parent:assembleRelease
-          else
-            ./gradlew --no-daemon assembleKidDebug assembleHomeDebug :parent:assembleDebug
-          fi
+        run: ./gradlew --no-daemon assembleKidRelease assembleHomeRelease :parent:assembleRelease
       - name: Package release assets
         run: |
           mkdir -p build
-          if [ "$HAS_SIGNING_KEY" = "true" ]; then
-            cp android/app/build/outputs/apk/kid/release/app-kid-release.apk build/kidguard.apk
-            cp android/app/build/outputs/apk/home/release/app-home-release.apk build/kidguard-home.apk
-            cp android/parent/build/outputs/apk/release/parent-release.apk build/kidguard-parent.apk
-          else
-            cp android/app/build/outputs/apk/kid/debug/app-kid-debug.apk build/kidguard.apk
-            cp android/app/build/outputs/apk/home/debug/app-home-debug.apk build/kidguard-home.apk
-            cp android/parent/build/outputs/apk/debug/parent-debug.apk build/kidguard-parent.apk
-          fi
+          cp android/app/build/outputs/apk/kid/release/app-kid-release.apk build/kidguard.apk
+          cp android/app/build/outputs/apk/home/release/app-home-release.apk build/kidguard-home.apk
+          cp android/parent/build/outputs/apk/release/parent-release.apk build/kidguard-parent.apk
           V=$(sed -n 's/^kg\.version=//p' android/gradle.properties)
           C=$(sed -n 's/^kg\.code=//p' android/gradle.properties)
           sha() { sha256sum "build/$1" | cut -d' ' -f1; }

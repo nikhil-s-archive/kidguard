@@ -756,6 +756,7 @@ object Policy {
         if (!isOwner(ctx)) {
             NotifDots.setOn(ctx, false)   // only once Device Owner is really gone (a failed release keeps the badge listener)
             if (shellLeft > 0) s.log(ctx.resources.getQuantityString(R.plurals.release_shell_left, shellLeft, shellLeft))
+            s.iconManuallyHidden = false; runCatching { LauncherSafe.syncAppIcon(ctx) }
             clearLost(s); s.clearTokens(); Quick.setEnabled(ctx, false); return "ok"
         }
         // still Device Owner: put the protection back (the loop re-suspends apps) and keep the parents' tokens
@@ -793,6 +794,7 @@ object Policy {
         removeAccEntry(ctx); AccPause.clear(ctx); VpnPause.clear(ctx); DevOpts.clearPause(ctx)   // a bank-app pause must not outlive us
         runCatching { Update.forget(ctx) }   // a downloaded update.apk / update.part
         NotifDots.setOn(ctx, false)
+        s.iconManuallyHidden = false
         runCatching { LauncherSafe.off(ctx, goHome = true); LauncherSafe.syncAppIcon(ctx) }   // only owner mode can turn it on, but never leave it behind
         runCatching { Acc.running?.disableSelf() }
         clearLost(s)

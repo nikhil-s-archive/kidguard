@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
@@ -48,7 +49,7 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
         )
 
         /** The auto-start page this phone has, or null (stock Android: nothing to do). */
-        fun autostartIntent(a: Activity): Intent? = AUTOSTART.asSequence()
+        fun autostartIntent(a: Context): Intent? = AUTOSTART.asSequence()
             .map { (p, c) -> Intent().setComponent(ComponentName(p, c)) }
             // ColorOS 11+ / realme UI keep some of these private (not exported or behind a signature permission): opening them
             // threw, so the step did nothing, or never showed (Nam's realme, owner 2026-11-17)
@@ -61,7 +62,7 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
         val oemKiller get() = colorOs || listOf("xiaomi", "redmi", "poco", "vivo", "iqoo", "huawei", "honor").any { it in BRAND }
 
         /** MIUI / HyperOS "Battery saver" page of this app (No restrictions), or null where it isn't there. */
-        fun miuiBg(a: Activity): Intent? = Intent().setComponent(ComponentName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"))
+        fun miuiBg(a: Context): Intent? = Intent().setComponent(ComponentName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"))
             .putExtra("package_name", a.packageName).putExtra("package_label", a.applicationInfo.loadLabel(a.packageManager).toString())
             .takeIf { i -> runCatching { a.packageManager.resolveActivity(i, 0)?.activityInfo?.exported == true }.getOrDefault(false) }
 
@@ -86,6 +87,74 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
             if (!Policy.isOwner(a) && runCatching { a.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }.getOrDefault(false)) return
             runCatching { a.startActivity(Intents.appDetails(a)) }
         }
+
+        private fun prefs(c: Context) = c.getSharedPreferences("setup_ask", Context.MODE_PRIVATE)
+        private fun s(c: Context, id: Int) = c.getString(id).replace(Regex("^\\d+\\.\\s*"), "")
+
+        /** True only once every setup step in the checklist is finished (never auto-hide mid-setup). */
+        fun isComplete(c: Context): Boolean = !Flavor.HOME && Store.of(c).everPaired && stepsFor(c).all { it.done }
+
+        private fun stepsFor(c: Context, host: SetupSteps? = null): List<Step> {
+            val owner = Policy.isOwner(c)
+            val out = ArrayList<Step>()
+            if (Build.VERSION.SDK_INT >= 33) out += Step(s(c, R.string.acc_restricted), s(c, R.string.acc_restricted_d), !Acc.restricted(c)) {
+                host?.let { SelfGate.run(it.act, it.ui) { runCatching { it.act.startActivity(Acc.appInfo(c)) } } }
+            }
+            if (!owner && !Flavor.HOME && Build.VERSION.SDK_INT >= 30 && colorOs) {
+                val pm = SelfSetup.permMonOk || prefs(c).getBoolean("permMon", false) || (Usage.granted(c) && Acc.isOn(c))
+                out += Step(c.getString(R.string.oem_op_perm), c.getString(R.string.oem_op_perm_d), pm, { prefs(c).edit().putBoolean("permMon", true).apply() }) {
+                    host?.let { SelfGate.run(it.act, it.ui) { PermMon.open(it.act) } }
+                }
+            }
+            if (!owner) out += Step(s(c, R.string.basic_admin), s(c, R.string.basic_admin_d), Basic.adminActive(c)) {
+                host?.let { Intents.startFirst(it.act, *Intents.forCap(c, "admin").toTypedArray()) }
+            }
+            out += Step(s(c, R.string.basic_acc), s(c, R.string.basic_acc_d), Acc.isOn(c) || AccPause.active(c)) { host?.cap("acc") }
+            out += Step(s(c, R.string.basic_usage), s(c, R.string.basic_usage_d), Usage.granted(c)) { host?.cap("usage") }
+            if (!owner) {
+                val fine = c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                val locOk = Basic.locationOk(c)
+                if (!fine || locOk) out += Step(s(c, R.string.basic_loc), s(c, R.string.basic_loc_d), locOk) {
+                    host?.request(41, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                } else out += Step(s(c, R.string.basic_loc_bg), s(c, R.string.basic_loc_bg_d), false) {
+                    host?.let {
+                        if (Build.VERSION.SDK_INT >= 30) it.open(Intents.appDetails(c))
+                        it.act.requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 42)
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= 33) out += Step(s(c, R.string.basic_notif), s(c, R.string.basic_notif_d), Basic.notifyOk(c)) {
+                    host?.request(43, Manifest.permission.POST_NOTIFICATIONS)
+                }
+                if (!Flavor.HOME) out += Step(s(c, R.string.basic_mic), s(c, R.string.basic_mic_d), c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    host?.request(44, Manifest.permission.RECORD_AUDIO)
+                }
+                if (!Flavor.HOME) out += Step(s(c, R.string.basic_calls), s(c, R.string.basic_calls_d), Calls.canReadLog(c) && Calls.canReadContacts(c)) {
+                    host?.request(45, Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS)
+                }
+            }
+            out += Step(s(c, R.string.basic_battery), s(c, R.string.basic_battery_d), Basic.batteryOk(c)) { host?.cap("battery") }
+            if (!owner && Build.VERSION.SDK_INT >= 31) out += Step(s(c, R.string.basic_update), s(c, R.string.basic_update_d), c.packageManager.canRequestPackageInstalls()) {
+                host?.cap("install")
+            }
+            val st = Store.of(c)
+            val info = Intents.appDetails(c)
+            val auto = autostartIntent(c)
+            if (auto != null) out += Step(c.getString(R.string.step_autostart), c.getString(R.string.step_autostart_d), st.autostartOk, { st.autostartOk = true }) { host?.open(auto) }
+            else if (colorOs) out += Step(c.getString(R.string.step_autostart), c.getString(R.string.step_autostart_info_d), st.autostartOk, { st.autostartOk = true }) { host?.openOwn(info) }
+            if (oemKiller && (!st.everPaired || st.killSeen > 0)) {
+                val miui = miuiBg(c)
+                out += Step(c.getString(R.string.step_bg), c.getString(R.string.step_bg_d), st.oemBgOk, { st.oemBgOk = true }) {
+                    host?.let {
+                        if (miui == null || !runCatching { it.act.startActivity(miui.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }.getOrDefault(false)) it.openOwn(info)
+                    }
+                }
+                out += Step(c.getString(R.string.step_recents), c.getString(R.string.step_recents_d), st.recentsOk, { st.recentsOk = true }) {
+                    Acc.running?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS)
+                }
+            }
+            if (!Flavor.HOME) out += Step(c.getString(R.string.step_pair_parent), c.getString(R.string.step_pair_parent_d), st.everPaired, pair = true) { host?.revealPairing() }
+            return out
+        }
     }
 
     private fun usable(i: Intent) = runCatching { act.packageManager.resolveActivity(i, 0)?.activityInfo?.exported == true }.getOrDefault(false)
@@ -107,80 +176,9 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
         p.edit().putBoolean(perms[0], true).apply()
         act.requestPermissions(perms, code)
     }
-    private fun s(id: Int) = act.getString(id).replace(Regex("^\\d+\\.\\s*"), "")   // old strings carry "3. ": the list numbers itself
+    private fun steps(): List<Step> = stepsFor(act, this)
 
-    private fun steps(): List<Step> {
-        val c = act
-        val owner = Policy.isOwner(c)
-        val out = ArrayList<Step>()
-        // restricted settings FIRST: an APK installed from a file gets neither device admin nor accessibility until it is
-        // allowed (2026-11-19, Xiaomi: the admin step was refused, "App was denied access", and this step came after it)
-        if (Build.VERSION.SDK_INT >= 33) out += Step(s(R.string.acc_restricted), s(R.string.acc_restricted_d), !Acc.restricted(c)) { SelfGate.run(act, ui) { runCatching { c.startActivity(Acc.appInfo(c)) } } }
-        // ColorOS, Android 11+: the Wi-Fi setup's adb grants fail until "Disable permission monitoring" is on (owner 2026-11-20,
-        // new Oppo). Not readable: done once the run's probe passed, the child says so, or what it grants is there anyway.
-        if (!owner && !Flavor.HOME && Build.VERSION.SDK_INT >= 30 && colorOs) {
-            val pm = SelfSetup.permMonOk || prefs().getBoolean("permMon", false) || (Usage.granted(c) && Acc.isOn(c))
-            out += Step(c.getString(R.string.oem_op_perm), c.getString(R.string.oem_op_perm_d), pm, { prefs().edit().putBoolean("permMon", true).apply() }) {
-                SelfGate.run(act, ui) { PermMon.open(act) }   // Developer options, scrolled to the row and outlined when Acc runs
-            }
-        }
-        if (!owner) out += Step(s(R.string.basic_admin), s(R.string.basic_admin_d), Basic.adminActive(c)) {
-            Intents.startFirst(c, *Intents.forCap(c, "admin").toTypedArray())
-        }
-        out += Step(s(R.string.basic_acc), s(R.string.basic_acc_d), Acc.isOn(c) || AccPause.active(c)) { cap("acc") }
-        out += Step(s(R.string.basic_usage), s(R.string.basic_usage_d), Usage.granted(c)) { cap("usage") }
-        if (!owner) {
-            val fine = c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-            val locOk = Basic.locationOk(c)
-            if (!fine || locOk) out += Step(s(R.string.basic_loc), s(R.string.basic_loc_d), locOk) {
-                request(41, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-            } else out += Step(s(R.string.basic_loc_bg), s(R.string.basic_loc_bg_d), false) {
-                if (Build.VERSION.SDK_INT >= 30) open(Intents.appDetails(c))
-                c.requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 42)
-            }
-            if (Build.VERSION.SDK_INT >= 33) out += Step(s(R.string.basic_notif), s(R.string.basic_notif_d), Basic.notifyOk(c)) {
-                request(43, Manifest.permission.POST_NOTIFICATIONS)
-            }
-            // mic ("listen around" after an SOS) + calls card: adb setups grant them, a manual / failed setup never asked
-            // (owner 2026-11-19, Xiaomi: the page then said "missing: Micro, Calls" with no step on the phone)
-            if (!Flavor.HOME) out += Step(s(R.string.basic_mic), s(R.string.basic_mic_d), c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                request(44, Manifest.permission.RECORD_AUDIO)
-            }
-            if (!Flavor.HOME) out += Step(s(R.string.basic_calls), s(R.string.basic_calls_d), Calls.canReadLog(c) && Calls.canReadContacts(c)) {
-                request(45, Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS)
-            }
-        }
-        out += Step(s(R.string.basic_battery), s(R.string.basic_battery_d), Basic.batteryOk(c)) {
-            cap("battery")
-        }
-        // basic mode, Android 12+: updates install by themselves (Update.installQuiet) instead of asking the child later
-        if (!owner && Build.VERSION.SDK_INT >= 31) out += Step(s(R.string.basic_update), s(R.string.basic_update_d), c.packageManager.canRequestPackageInstalls()) {
-            cap("install")
-        }
-        // OEM battery managers kill KidGuard even with the steps above done (Nam's realme went silent for hours, owner
-        // 2026-11-17): auto-start, the OEM's own "background activity" switch and the Recents lock. None can be read back.
-        val st = Store.of(c)
-        val info = Intents.appDetails(c)
-        val auto = autostartIntent(c)
-        if (auto != null) out += Step(c.getString(R.string.step_autostart), c.getString(R.string.step_autostart_d), st.autostartOk, { st.autostartOk = true }) { open(auto) }
-        else if (colorOs) out += Step(c.getString(R.string.step_autostart), c.getString(R.string.step_autostart_info_d), st.autostartOk, { st.autostartOk = true }) { openOwn(info) }
-        // Neither can be read back, so a phone already set up only gets them once it was really killed (owner 2026-11-17:
-        // the Poco, never killed, showed both as to-dos)
-        if (oemKiller && (!st.everPaired || st.killSeen > 0)) {
-            val miui = miuiBg(act)
-            out += Step(c.getString(R.string.step_bg), c.getString(R.string.step_bg_d), st.oemBgOk, { st.oemBgOk = true }) {
-                if (miui == null || !runCatching { act.startActivity(miui.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }.getOrDefault(false)) openOwn(info)
-            }
-            out += Step(c.getString(R.string.step_recents), c.getString(R.string.step_recents_d), st.recentsOk, { st.recentsOk = true }) {
-                Acc.running?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS)
-            }
-        }
-        // last row: pair the parent's phone (A4.1). Done once paired; the code + QR open by themselves when the rest is done.
-        if (!Flavor.HOME) out += Step(c.getString(R.string.step_pair_parent), c.getString(R.string.step_pair_parent_d), Store.of(c).everPaired, pair = true) { revealPairing() }
-        return out
-    }
-
-    private fun prefs() = act.getSharedPreferences("setup_ask", android.content.Context.MODE_PRIVATE)
+    private fun prefs() = prefs(act)
     private fun revealPairing() { Store.of(act).codeRevealUntil = System.currentTimeMillis() + 10 * 60_000L }
 
     /** First run on a phone that is not set up and not paired: "Full (recommended)" vs "Basic" (A4.2). Full needs Android 11+. */

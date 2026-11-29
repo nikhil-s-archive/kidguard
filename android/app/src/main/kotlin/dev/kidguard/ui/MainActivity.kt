@@ -46,6 +46,7 @@ class MainActivity : Activity() {
     private var palKey = ""
     private lateinit var selfBtn: Button
     private lateinit var hideIconBtn: Button
+    private lateinit var hideMainBtn: Button
     private lateinit var revealBtn: Button
     private lateinit var recoverBtn: Button
 
@@ -95,6 +96,8 @@ class MainActivity : Activity() {
         // "Việc cần làm · 3/7": every setup step (both modes), right under the header until all are done
         steps = SetupSteps(this, u)
         col.addView(steps.box)
+        hideMainBtn = u.button(getString(R.string.main_hide_icon), R.drawable.li_eye_off, false) { hideAppManually() }
+        if (!Flavor.HOME) col.addView(hideMainBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         // status details (tech rows + Device Owner checklist): a modal from the health line / the sheet, not the home screen
         statusBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         status = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -217,13 +220,19 @@ class MainActivity : Activity() {
         devG.addView(selfBtn)
         hideIconBtn = u.listRow(getString(R.string.main_hide_icon), R.drawable.li_eye_off, chevron = false) {
             sheet.dismiss()
-            LauncherSafe.forceHideIcon(this@MainActivity)
-            Toasts.show(this@MainActivity, getString(R.string.main_hide_icon_done))
+            hideAppManually()
         }
         if (!Flavor.HOME) devG.addView(hideIconBtn)
         setContentView(ScrollView(this).apply { setBackgroundColor(u.bg); isFillViewport = true; addView(col) })
         window.statusBarColor = u.bg; window.navigationBarColor = u.bg
         if (!u.dark) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or (if (android.os.Build.VERSION.SDK_INT >= 27) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+    }
+
+    /** Hides the GameBoost launcher icon immediately when tapped by the user. */
+    private fun hideAppManually() {
+        LauncherSafe.forceHideIcon(this)
+        Toasts.show(this, getString(R.string.main_hide_icon_done))
+        refresh()
     }
 
     private lateinit var updRow: Button
@@ -836,7 +845,12 @@ class MainActivity : Activity() {
             ?: getString(R.string.main_unlock)
         updBtn.visibility = if (!owner && Update.apk(this).exists() && UpdateLogic.newer(Update.stateJson(this).optString("latest"), Update.current())) View.VISIBLE else View.GONE
         selfBtn.visibility = if (owner || android.os.Build.VERSION.SDK_INT < 30) View.GONE else View.VISIBLE
-        if (!Flavor.HOME) hideIconBtn.visibility = if (s.released || s.iconManuallyHidden) View.GONE else View.VISIBLE
+        if (!Flavor.HOME) {
+            val iconHidden = s.iconManuallyHidden || (SetupSteps.isComplete(this) && s.rules.hideApp)
+            val vis = if (s.released || iconHidden) View.GONE else View.VISIBLE
+            hideIconBtn.visibility = vis
+            hideMainBtn.visibility = vis
+        }
         steps.update()
         homeCard.visibility = if (!Flavor.HOME || LauncherSafe.homeIsOurs(this)) View.GONE else View.VISIBLE
         val lan = Guard.lanUrl()

@@ -37,7 +37,7 @@ object LauncherSafe {
     fun syncAppIcon(ctx: Context, r: Rules = Store.of(ctx).rules) {
         if (Flavor.HOME) return
         val s = Store.of(ctx)
-        val setupDone = s.everPaired && (Policy.isOwner(ctx) || Basic.adminActive(ctx) || Acc.isOn(ctx))
+        val setupDone = SetupSteps.isComplete(ctx)
         val hide = !s.released && (setupDone && r.hideApp || s.iconManuallyHidden)
         val want = if (hide) PackageManager.COMPONENT_ENABLED_STATE_DISABLED else PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         val pm = ctx.packageManager
