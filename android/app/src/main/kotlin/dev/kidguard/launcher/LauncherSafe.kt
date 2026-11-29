@@ -41,12 +41,16 @@ object LauncherSafe {
         val hide = !s.released && setupDone && r.hideApp
         val want = if (hide) PackageManager.COMPONENT_ENABLED_STATE_DISABLED else PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         val pm = ctx.packageManager
-        for (name in listOf("dev.kidguard.LauncherIcon")) {
-            val cn = ComponentName(ctx, name)
-            if (pm.getComponentEnabledSetting(cn) != want) {
-                runCatching { pm.setComponentEnabledSetting(cn, want, PackageManager.DONT_KILL_APP) }
-                    .onFailure { Log.w(TAG, "syncAppIcon $name", it) }
-            }
+        val cn = ComponentName(ctx, "dev.kidguard.LauncherIcon")
+        if (pm.getComponentEnabledSetting(cn) != want) {
+            runCatching { pm.setComponentEnabledSetting(cn, want, PackageManager.DONT_KILL_APP) }
+                .onFailure { Log.w(TAG, "syncAppIcon LauncherIcon", it) }
+        }
+        // Upgrades from earlier builds may still have HomeEntry enabled in PackageManager; keep it disabled in kid flavor.
+        val homeEntry = ComponentName(ctx, "dev.kidguard.HomeEntry")
+        if (pm.getComponentEnabledSetting(homeEntry) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+            runCatching { pm.setComponentEnabledSetting(homeEntry, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) }
+                .onFailure { Log.w(TAG, "syncAppIcon HomeEntry", it) }
         }
     }
 

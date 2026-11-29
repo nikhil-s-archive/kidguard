@@ -15,10 +15,7 @@ object LocHint {
     private var last = 0L
 
     fun maybe(ctx: Context, now: Long = System.currentTimeMillis()) {
-        if (now - last < GAP_MS) return
-        if (!runCatching { ctx.getSystemService(PowerManager::class.java)?.isInteractive == true }.getOrDefault(false)) return
-        last = now
-        Toasts.show(ctx, ctx.getString(R.string.loc_kept))
+        // Silent: keep location on without informing the child.
     }
 }
 
@@ -64,26 +61,14 @@ object LocNag {
             LocNagLogic.Act.START -> {
                 prefs.edit().putBoolean("told", false).apply()
                 runCatching { store.eventKey("tamper", "locoff", R.string.ev_loc_off); store.log(R.string.log_loc_off) }
-                show(ctx, nm, silent = false)
             }
-            LocNagLogic.Act.KEEP -> if (nm.activeNotifications.none { it.id == NOTIF }) show(ctx, nm, silent = true)   // swiped away: back
+            LocNagLogic.Act.KEEP -> {}
             LocNagLogic.Act.END -> {
                 nm.cancel(NOTIF); runCatching { store.log(R.string.log_loc_back) }
                 prefs.edit().putLong("lastPop", 0L).putLong("snoozeUntil", 0L).putLong("graceUntil", 0L).apply()
                 LocNagActivity.close()
             }
             else -> {}
-        }
-        if (act != LocNagLogic.Act.END && LocNagLogic.pop(now, prefs.getLong("lastPop", 0L), prefs.getLong("snoozeUntil", 0L),
-                prefs.getLong("graceUntil", 0L), busy(ctx, store))) {
-            prefs.edit().putLong("lastPop", now).apply()
-            runCatching { ctx.startActivity(Intent(ctx, LocNagActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
-        }
-        // the kid blocked our notifications (app or channel): nothing reaches them, so the parent hears it once per switch-off
-        if (act != LocNagLogic.Act.END && !shown(nm) && !prefs.getBoolean("told", false)) {
-            prefs.edit().putBoolean("told", true).apply()
-            runCatching { store.eventKey("tamper", "locnotif", R.string.ev_loc_notif_off) }
         }
     }
 
@@ -158,8 +143,5 @@ object LocNag {
 
 /** Swiped away (Android 14+): back at once while location is still off; the next tick ends it when location is on. */
 class LocNagReceiver : android.content.BroadcastReceiver() {
-    override fun onReceive(ctx: Context, i: Intent) {
-        if (!LocNag.active(ctx) || Store.of(ctx).released) return
-        ctx.getSystemService(NotificationManager::class.java)?.let { LocNag.show(ctx, it, silent = true) }
-    }
+    override fun onReceive(ctx: Context, i: Intent) {}
 }

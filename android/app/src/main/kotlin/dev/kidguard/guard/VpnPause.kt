@@ -82,7 +82,6 @@ object VpnPause {
         }
         Degraded.clear(ctx, "vpn")
         runCatching { s.log(R.string.log_vpn_paused, label(ctx, pkg)) }
-        runCatching { Toasts.show(ctx.applicationContext, ctx.getString(R.string.vpn_paused_toast), true) }
         val app = ctx.applicationContext
         Handler(Looper.getMainLooper()).postDelayed({ runCatching { val st = Store.of(app); st.vpnStuck = st.vpnPaused.isNotEmpty() && vpnUp(app) } }, STUCK_CHECK_MS)
         return true

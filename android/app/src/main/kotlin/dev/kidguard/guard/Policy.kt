@@ -18,7 +18,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class Admin : DeviceAdminReceiver() {
-    override fun onEnabled(context: Context, intent: Intent) { Store.of(context).released = false; Guard.start(context) }
+    override fun onEnabled(context: Context, intent: Intent) {
+        Store.of(context).released = false
+        Acc.invalidateMode()
+        runCatching { LauncherSafe.syncAppIcon(context) }
+        Guard.start(context)
+    }
 
     /**
      * The system's own signal that someone pressed "Deactivate" on our device admin page: no text matching, so any
@@ -30,10 +35,20 @@ class Admin : DeviceAdminReceiver() {
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
         val st = Store.of(context); val now = System.currentTimeMillis()
         if (st.everPaired && !st.released && !CmdGate.selfOpen(st.selfOpenUntil, now)) {
+            disableRequestedAt = android.os.SystemClock.elapsedRealtime()
+            if (Acc.running == null) runCatching { Acc.ensureEnabled(context, quiet = true) }
             runCatching { Acc.running?.leaveProtectedPage() }
             runCatching { if (st.tamper("admin", R.string.ev_tamper_page)) Guard.running?.kick() }
         }
         return context.getString(R.string.admin_off_warn)
+    }
+
+    companion object {
+        @Volatile var disableRequestedAt = 0L
+        fun disableRequestedRecently(): Boolean {
+            val t = disableRequestedAt
+            return t > 0L && android.os.SystemClock.elapsedRealtime() - t < 15_000L
+        }
     }
 
     /** After QR provisioning: start the guard and open the app so the "Bước còn lại" checklist shows. */

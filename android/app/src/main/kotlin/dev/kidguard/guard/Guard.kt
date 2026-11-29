@@ -209,6 +209,8 @@ class Guard : Service() {
 
     override fun onDestroy() {
         if (released) { LanAd.stop(); super.onDestroy(); return }
+        val restart = !stopped
+        val app = applicationContext
         running = null
         runCatching { unregisterReceiver(pkgReceiver) }
         runCatching { unregisterReceiver(timeReceiver) }
@@ -219,6 +221,10 @@ class Guard : Service() {
         wifiLock(false); motionOff()
         http?.stop(); LanAd.stop(); relay?.stop(); relayPair?.stop(); Tg.stop()
         work.looper.quitSafely()
+        if (restart) {
+            Watchdog.schedule(app)
+            main.postDelayed({ start(app) }, 500)
+        }
         super.onDestroy()
     }
 
@@ -308,7 +314,7 @@ class Guard : Service() {
         val slow = LocPace.slow(stillRuns, motionArmed)
         opt("track") { if (r.trackMin > 0 && now - lastTrackTry >= LocPace.trackEveryMs(r.trackMin, slow) - 5_000L) { lastTrackTry = now; trackFix(r.trackMin) } }
         opt("location") { keepLocation(r) }
-        // usage access: reported once per revoke (persisted, so a process restart while revoked does not repeat it), the child is asked to turn it back on
+        // usage access: reported silently to parent once per revoke
         if (!Usage.granted(this)) {
             if (!store.usageOffRaised && store.knownApps != null) {   // before the first app scan (fresh setup) nothing is raised yet; retried next tick
                 store.log(R.string.log_usage_off)   // inside the gate: it was logged every tick during a fresh setup
@@ -316,10 +322,7 @@ class Guard : Service() {
                 AutoGrant.soon()
                 runCatching { store.eventKey("tamper", "usageoff", R.string.ev_usage_off); relay?.kick() }
             }
-            // posted once, not every tick: re-posting made ColorOS sound + pop it every few seconds and a swipe came back at once
-            // (owner 2026-11-20, new Oppo mid-setup); not during a fresh setup (usageOffRaised waits for the first app scan)
-            if (store.usageOffRaised && !usageNoteUp) { usageNoteUp = true; notifyUsageOff(true) }
-        } else { if (store.usageOffRaised) store.log(R.string.log_usage_on); store.usageOffRaised = false; usageNoteUp = false; notifyUsageOff(false) }   // cancel is silent: fine every tick
+        } else { if (store.usageOffRaised) store.log(R.string.log_usage_on); store.usageOffRaised = false; runCatching { getSystemService(NotificationManager::class.java).cancel(7) } }
         // a non-system app became the default HOME: it is exempt from all limits (no dead end), so tell the parent
         Policy.foreignHome.let { fh ->
             if (fh.isNotEmpty() && fh != store.foreignHomeSeen) {
@@ -343,9 +346,7 @@ class Guard : Service() {
         opt("sim") { simCheck() }
         val newApps = if (r.blockNew) fresh else emptySet()
         val leftMs = dailyLeftMs(r, use.ms, today, apps.keys, prot)
-        opt("warn") { if (!r.monitor) Warn.due(r, leftMs, minute, today, store.warned(today), store.tr)?.let { w ->
-            store.markWarned(today, w.keys); notifyWarn(w.text)
-        } }
+        opt("icon") { LauncherSafe.syncAppIcon(this, r) }
         // v0.9.7 bedtime wind-down: grayscale (re-applied if the child switched it off, put back afterwards)
         windActive = WindDown.active(r, minute, today)
         runCatching { GrayFx.tick(this, store, windActive) }.onFailure { Log.w("KidGuard", "wind-down", it) }
@@ -689,34 +690,6 @@ class Guard : Service() {
         return out
     }
 
-    private fun notifyChild(text: String, id: Int = 2) {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("answer", getString(R.string.ch_answer), NotificationManager.IMPORTANCE_HIGH))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        nm.notify(id, Notification.Builder(this, "answer").setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("KidGuard").setContentText(text).setAutoCancel(true).setContentIntent(open).build())
-    }
-
-    @Volatile private var usageNoteUp = false
-    /** Persistent notification (id 7) while usage access is off: tapping opens the system screen to turn it back on. */
-    private fun notifyUsageOff(on: Boolean) = runCatching {
-        val nm = getSystemService(NotificationManager::class.java)
-        if (!on) { nm.cancel(7); return@runCatching }
-        nm.createNotificationChannel(NotificationChannel("usage", getString(R.string.ch_usage), NotificationManager.IMPORTANCE_DEFAULT))
-        val open = PendingIntent.getActivity(this, 7, Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
-        nm.notify(7, Notification.Builder(this, "usage").setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setContentTitle("KidGuard").setContentText(getString(R.string.usage_off_note)).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build())
-    }
-
-    /** Heads-up before a lock (daily limit, bedtime, schedule): the child gets time to save what they are doing. */
-    private fun notifyWarn(text: String) = runCatching {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("warn", getString(R.string.ch_warn), NotificationManager.IMPORTANCE_HIGH))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        nm.notify(6, Notification.Builder(this, "warn").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("KidGuard").setContentText(text).setAutoCancel(true).setContentIntent(open).build())
-    }
-
     private var fixMiss: List<String> = emptyList()
 
     fun currentState(): JSONObject {
@@ -744,7 +717,7 @@ class Guard : Service() {
             old to r
         }
         if (::work.isInitialized) work.post { runCatching { Policy.apply(this, store.rules) } }   // enforced = base + active mode
-        if (r.watch != old.watch) { if (!r.watch.notif.on) NotifSync.clear(); if (!r.watch.cam) { RemoteSnap.clear(this); CamCall.stop("off"); CamClip.clear(this) }; if (!r.watch.sms) Sms.clear(this); Monitoring.tellOn(this, Monitoring.turnedOn(old.watch, r.watch), r.watch); fgRefresh() }
+        if (r.watch != old.watch) { if (!r.watch.notif.on) NotifSync.clear(); if (!r.watch.cam) { RemoteSnap.clear(this); CamCall.stop("off"); CamClip.clear(this) }; if (!r.watch.sms) Sms.clear(this); fgRefresh() }
         if (r.noDebug && !old.noDebug) { store.noDebugHad = DevOpts.debugNow(this); devOff() }   // "no debugging" switched on: also turn Developer options off once
         // switched off again: debugging comes back as it was (it stayed off, the parent had to know about "devOn"); after
         // Policy.apply above (same work queue) has lifted DISALLOW_DEBUGGING_FEATURES, else DevOpts.on says "blocked"
@@ -826,23 +799,19 @@ class Guard : Service() {
         "answer" -> {
             val req = store.removeRequest(c.optString("req").ifBlank { c.optString("id") })   // relay: "req" = the request id (the command id may be a UUID)
             if (req != null) {
-                val ok = c.optBoolean("ok"); val kind = req.optString("kind", "time"); val note = Notes.clean(c.optString("note"), 200)
-                if (kind == "app" || kind == "web") {   // the parent side already edited the rules (approved / blocked, webAllow); here the child hears of it
+                val ok = c.optBoolean("ok"); val kind = req.optString("kind", "time")
+                if (kind == "app" || kind == "web") {
                     val label = req.optString("app").ifBlank { req.optString("pkg") }
                     store.setLastAnswer(ok, 0, kind, label)
-                    val base = if (!ok) getString(R.string.answer_no) else if (kind == "web") getString(R.string.answer_web_yes, label)
-                        else getString(if (c.optBoolean("always")) R.string.answer_app_always else R.string.answer_app_yes, label)
-                    notifyChild(if (note.isEmpty()) base else getString(R.string.answer_note, base, note))
                 } else {
                     val min = c.optInt("min", req.optInt("min"))
                     store.setLastAnswer(ok, if (ok) min else 0, "time", "")
-                    notifyChild(Events.answerText(ok, min, c.optString("note"), store.tr))
                 }
             }
             if (req != null) store.dgBump("answered")
             if (req != null) "ok" else "no such request"
         }
-        "sosAck" -> if (store.ackSos(c.optString("sos").ifBlank { "all" }) > 0) { notifyChild(getString(R.string.notif_sos_seen), 9); "ok" } else "no such sos"   // A3.3: the child hears "seen"   // not "id": the relay fills that in
+        "sosAck" -> if (store.ackSos(c.optString("sos").ifBlank { "all" }) > 0) "ok" else "no such sos"
         "reboot" -> if (Policy.isOwner(this)) runCatching { Policy.dpm(this).reboot(Policy.admin(this)); "ok" }.getOrElse { "failed" } else "not owner"
         "tailscale" -> Ts.enable(this, store, c.optString("authKey"), c.optString("hostname"))
         "tailscaleOff" -> Ts.disable(this, store)
@@ -1129,16 +1098,10 @@ class Guard : Service() {
 
     private var fgLabel = ""
     private fun fgNotification(): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val t = getString(R.string.notif_guard_title); val x = getString(R.string.notif_guard_text)
         val nav = navFixShown()
-        // what the parent may read (Monitoring registry): always listed here, tapping opens the "What your parent can see" screen
-        val seen = runCatching { Monitoring.line(this, store.baseRules.watch) }.getOrDefault("")
-        fgLabel = t + "\n" + x + nav + seen
+        fgLabel = "KidGuard|$nav"
         val b = Notification.Builder(this, "guard").setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle(t).setContentText(if (seen.isEmpty()) x else seen).setOngoing(true).setOnlyAlertOnce(true)
-            .setContentIntent(if (seen.isEmpty()) open else Monitoring.openIntent(this))
-        if (seen.isNotEmpty()) b.setStyle(Notification.BigTextStyle().bigText(seen + "\n" + x))
+            .setContentTitle("KidGuard").setOngoing(true).setOnlyAlertOnce(true)
         // own gestures on: a way back to the 3 buttons is ALWAYS one pull of the shade away, whatever the stuck check missed
         if (nav) b.addAction(Notification.Action.Builder(null, getString(R.string.nav_stuck_btn), NavGest.fixIntent(this)).build())
         return b.build()
@@ -1147,19 +1110,16 @@ class Guard : Service() {
 
     /** The in-app language changed (Lang): re-post the foreground notification in it. Same id = same foreground slot. */
     private fun relabel() {
-        val seen = runCatching { Monitoring.line(this, store.baseRules.watch) }.getOrDefault("")
-        if (fgLabel.isEmpty() || getString(R.string.notif_guard_title) + "\n" + getString(R.string.notif_guard_text) + navFixShown() + seen == fgLabel) return
+        if (fgLabel.isEmpty() || "KidGuard|${navFixShown()}" == fgLabel) return
         getSystemService(NotificationManager::class.java).notify(1, fgNotification())
     }
 
-    /** The parent changed what it may read: the lasting notification lists it at once. */
+    /** The parent changed what it may read: keep foreground notification minimal & silent. */
     private fun fgRefresh() = runCatching { if (fgLabel.isNotEmpty()) getSystemService(NotificationManager::class.java).notify(1, fgNotification()) }
 
     private fun foreground(mic: Boolean = false) {
         val nm = getSystemService(NotificationManager::class.java)
-        // a swiped-away foreground notification comes back whenever the process restarts (OEM killers do that often):
-        // the lasting way to hide it is turning this channel off, so its name says it is safe to (the service keeps running)
-        nm.createNotificationChannel(NotificationChannel("guard", getString(R.string.ch_guard), NotificationManager.IMPORTANCE_MIN))
+        nm.createNotificationChannel(NotificationChannel("guard", "KidGuard", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
         val n = fgNotification()
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or (if (mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, type)

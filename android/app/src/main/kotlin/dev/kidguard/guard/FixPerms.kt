@@ -131,22 +131,11 @@ object FixPerms {
         return if (r != 0) ctx.getString(r) else id
     }
 
-    /** Opens the first missing screen now (when the phone lets us start it from the background) and leaves a tap-to-open notification. */
+    /** Opens the first missing screen silently when background starts are allowed, without notifying the child. */
     private fun ask(ctx: Context, rest: List<String>) = runCatching {
         val first = intent(ctx, rest[0])
         if (AccPause.canReopen(ctx)) runCatching { ctx.startActivity(first) }
-        val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("fix", ctx.getString(R.string.ch_fix), NotificationManager.IMPORTANCE_HIGH))
-        val open = PendingIntent.getActivity(ctx, NOTE, first, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val text = ctx.getString(R.string.fix_note, rest.joinToString(", ") { name(ctx, it) })
-        nm.notify(NOTE, Notification(ctx, text, open))
-        noted = true
     }
-
-    @Suppress("FunctionName")
-    private fun Notification(ctx: Context, text: String, open: PendingIntent) = android.app.Notification.Builder(ctx, "fix")
-        .setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle("KidGuard").setContentText(text)
-        .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build()
 
     /** [Policy.release] / [Guard.release] hook: nothing durable is set here, only our notification goes. */
     fun release(ctx: Context) { noted = false; runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(NOTE) } }

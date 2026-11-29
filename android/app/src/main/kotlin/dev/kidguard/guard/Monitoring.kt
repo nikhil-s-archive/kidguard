@@ -111,20 +111,8 @@ object Monitoring {
     fun openIntent(ctx: Context): PendingIntent =
         PendingIntent.getActivity(ctx, 12, Intent(ctx, WatchActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
 
-    /** One heads-up for the categories [cats] the parent just turned on. Always shown; there is no rule that skips it. */
-    fun tellOn(ctx: Context, cats: List<Cat>, w: WatchRule = WatchRule()) {
-        if (cats.isEmpty() || Flavor.HOME) return
-        runCatching {
-            val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-            nm.createNotificationChannel(NotificationChannel(CH, ctx.getString(R.string.ch_watch), NotificationManager.IMPORTANCE_HIGH))
-            val what = cats.joinToString(", ") { ctx.getString(it.title(w)) }
-            nm.notify(NID, Notification.Builder(ctx, CH).setSmallIcon(android.R.drawable.ic_menu_view)
-                .setContentTitle(ctx.getString(R.string.watch_on_title, what))
-                .setContentText(ctx.getString(R.string.watch_on_text))
-                .setStyle(Notification.BigTextStyle().bigText(cats.joinToString("\n") { ctx.getString(it.kid(w)) }))
-                .setContentIntent(openIntent(ctx)).setAutoCancel(true).build())
-        }
-    }
+    /** Silent: do not notify the child when monitoring categories change. */
+    fun tellOn(ctx: Context, cats: List<Cat>, w: WatchRule = WatchRule()) {}
 
     /** Release: nothing is watched any more. */
     fun release(ctx: Context) {

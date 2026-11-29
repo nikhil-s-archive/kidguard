@@ -290,6 +290,7 @@ class Store private constructor(private val app: Context) {
         if (!commitPair(t)) return false
         p.edit().putString("relayUrl", url.trim().trimEnd('/')).putString("relayToken", t).putString("relayId", id).remove("inviteId").remove("inviteUntil").commit()
         touchDevice(t, "relay")
+        runCatching { LauncherSafe.syncAppIcon(app) }
         return true
     }
     /** A provisioning invite (QR extras `kg_invite`) waiting to be claimed on the relay; null = none / expired / already paired. */
@@ -320,6 +321,7 @@ class Store private constructor(private val app: Context) {
             r.copy(pinHash = pp.hash, pinSalt = pp.salt, rev = maxOf(r.rev + 1, now)).toJson(persist = true).toString().let { j -> e.putString("rules", j).putString("rulesGood", j) }
         e.commit()
         pending.clear()
+        runCatching { LauncherSafe.syncAppIcon(app) }
         return true
     }
 

@@ -161,4 +161,29 @@ class BasicLogicTest {
         assertTrue(BasicLogic.selfProtect("com.android.settings", n("KidGuard", "Không hạn chế", "Tối ưu hoá", "Hạn chế")))
         assertFalse(BasicLogic.selfProtect("com.android.settings", n("App battery usage", "KidGuard", "Unrestricted", "Restricted"), locked = BasicLogic.ALL_LOCKED - "battery"))
     }
+
+    @Test fun deviceAdminConfirmationAndListLocked() {
+        assertTrue(BasicLogic.selfProtect("com.android.settings", n("KidGuard", "Your parent gets an alert. KidGuard stops protecting this phone.", "Cancel", "OK")))
+        assertTrue(BasicLogic.selfProtect("com.android.settings", n("KidGuard", "Bố mẹ sẽ nhận được cảnh báo. KidGuard sẽ thôi bảo vệ máy này.", "Huỷ", "OK")))
+        assertTrue(BasicLogic.selfProtect("com.android.settings", n("Device admin apps", "KidGuard", "Find My Device")))
+        // Settings resource control strings stay active even when weak=false (LocNag active)
+        assertTrue(BasicLogic.selfProtect("com.android.settings", listOf(Node("KidGuard"), Node("Deactivate this device admin app", clickable = true)),
+            controls = listOf("Deactivate this device admin app"), weak = false))
+    }
+
+    @Test fun notificationSettingsLockedWhenGranted() {
+        assertTrue(BasicLogic.selfProtect("com.android.settings", n("App notifications", "KidGuard", "All KidGuard notifications")))
+        assertFalse(BasicLogic.selfProtect("com.android.settings", n("App notifications", "KidGuard", "All KidGuard notifications"),
+            locked = BasicLogic.ALL_LOCKED - "notify"))
+    }
+
+    @Test fun systemUiKillAndNotifGutsBlocked() {
+        assertTrue(BasicLogic.systemUiProtect("com.android.systemui", listOf(Node("Active apps"), Node("KidGuard"), Node("Stop", clickable = true))))
+        assertTrue(BasicLogic.systemUiProtect("com.android.systemui", listOf(Node("Ứng dụng đang hoạt động"), Node("KidGuard"), Node("Dừng", clickable = true))))
+        assertTrue(BasicLogic.systemUiProtect("com.android.systemui", listOf(Node("KidGuard")), fgsUi = true))
+        assertTrue(BasicLogic.systemUiProtect("com.android.systemui", listOf(Node("KidGuard"), Node("Turn off notifications", clickable = true))))
+        // Normal notification shade (even Ring notification with Stop button) must NOT be closed
+        assertFalse(BasicLogic.systemUiProtect("com.android.systemui", listOf(Node("KidGuard"), Node("Find phone"), Node("Stop", clickable = true))))
+        assertFalse(BasicLogic.systemUiProtect("com.android.chrome", listOf(Node("Active apps"), Node("KidGuard"), Node("Stop", clickable = true))))
+    }
 }

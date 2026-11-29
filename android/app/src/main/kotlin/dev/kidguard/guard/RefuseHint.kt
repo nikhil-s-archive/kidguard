@@ -171,22 +171,9 @@ object RefuseHint {
         s.addRefused(pkg, label, hit, now)
         val what = hit.joinToString(", ") { svc.getString(when (it) { "acc" -> R.string.rf_acc; "dev" -> R.string.rf_dev; else -> R.string.rf_vpn }) }
         runCatching { s.log(R.string.log_refused, label, what, seen) }
-        runCatching { s.event("refused", R.string.ev_refused, label, what) }   // pushed to the parent app (relay pushNew: every event)
-        notify(svc, label, what)
+        runCatching { s.event("refused", R.string.ev_refused, label, what) }   // pushed to the parent app silently
         Guard.running?.kick()
     }
-
-    /** A notification, not a toast: the text is long and the bank app may close itself right away. */
-    private fun notify(ctx: android.content.Context, label: String, what: String) = runCatching {
-        val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
-        nm.createNotificationChannel(android.app.NotificationChannel(CH, ctx.getString(R.string.ch_refuse), android.app.NotificationManager.IMPORTANCE_HIGH))
-        val body = ctx.getString(R.string.rf_body, label, what)
-        nm.notify(NID, android.app.Notification.Builder(ctx, CH).setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(ctx.getString(R.string.rf_title, label, what)).setContentText(body)
-            .setStyle(android.app.Notification.BigTextStyle().bigText(body)).setAutoCancel(true).build())
-    }
-    private const val CH = "refuse"
-    private const val NID = 7307
 
     private fun isVpnApp(svc: AccessibilityService, pkg: String): Boolean = runCatching {
         svc.packageManager.queryIntentServices(Intent("android.net.VpnService").setPackage(pkg), 0).isNotEmpty()

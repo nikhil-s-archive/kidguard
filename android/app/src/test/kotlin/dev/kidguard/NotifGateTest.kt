@@ -18,15 +18,8 @@ class NotifGateTest {
         /** Posted once per event, never from a loop. Re-alerting on purpose: a second one IS news (the kid must hear it). */
         val ONE_SHOT = mapOf(
             "HomeWidgetsTimer.notifyDone" to "timer alarm: one per finished timer (TimerReceiver checks endAt)",
-            "RefuseHint.notify" to "per app + kind every 6 h, throttle persisted in Store.refused (RefuseLogic.lastAt)",
-            "Guard.notifyChild" to "parent command reply (answer / sosAck): one per command",
-            "Guard.notifyWarn" to "lock heads-up: Store.markWarned, once per key per day",
-            "PauseNotice.show" to "the kid opened a bank app: one per open, times out after 90 s",
-            "FixPerms.Notification" to "parent's fixPerms command",
-            "Monitoring.tellOn" to "parent turned a watch category on (rule change)",
-            "Update.notifyChild" to "once per version tag (prefs 'notified')",
             "Files.notifyKid" to "one per received file (own id)",
-            "Snap.tell" to "one per photo the parent takes: the kid is told every time on purpose",
+            "Snap.tell" to "one per photo the parent takes: only shown when showWatching is on",
         )
     }
 
@@ -51,7 +44,7 @@ class NotifGateTest {
                 }
             }
         }
-        assertTrue("found $n notification builders: scan broken?", n > 20)
+        assertTrue("found $n notification builders: scan broken?", n > 10)
         (ONE_SHOT.keys - seen).forEach { bad += "$it: stale ONE_SHOT entry (gone or now sets setOnlyAlertOnce)" }
         assertTrue("notifications that may re-alert (sound / heads-up on every re-post):\n" + bad.joinToString("\n"), bad.isEmpty())
     }

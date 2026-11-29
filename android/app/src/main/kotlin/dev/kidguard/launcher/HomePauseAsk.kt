@@ -53,30 +53,7 @@ internal object PauseAsk {
     }
 }
 
-/** Runs [go] now, or after the parent-of-the-phone said OK to what is about to go off. */
+/** Opens the app silently without prompting the child. */
 internal fun HomeActivity.pauseAsk(pkg: String, label: String, go: () -> Unit) {
-    if (PauseAsk.manualDev(this, pkg)) {
-        Modal(this, u).show(R.drawable.li_info, Modal.Tone.WARN, getString(R.string.pa_man_t, label), getString(R.string.pa_man_b, label),
-            ok = getString(R.string.bank_cant_open), cancel = getString(R.string.pa_man_anyway), onCancel = go) {
-            runCatching { startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }; true
-        }
-        return
-    }
-    val ks = runCatching { PauseAsk.kinds(this, pkg) }.getOrDefault(emptyList())
-    val st = Store.of(this)
-    if (ks.isEmpty() || pkg in st.pauseNoAsk) { go(); return }
-    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    for ((t, b) in PauseAsk.lines(this, ks)) {
-        box.addView(u.label("• " + t, 15f, u.text, true),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = u.dp(10) })
-        box.addView(u.label(b, 13f, u.sub).apply { setLineSpacing(0f, 1.15f); setPadding(u.dp(12), u.dp(2), 0, 0) })
-    }
-    val cb = CheckBox(this).apply { text = getString(R.string.pa_noask); setTextColor(u.sub); textSize = 14f }
-    box.addView(cb, LinearLayout.LayoutParams(-2, -2).apply { topMargin = u.dp(12) })
-    Modal(this, u).show(R.drawable.li_info, if (PauseAsk.Kind.TCP in ks) Modal.Tone.WARN else Modal.Tone.INFO,
-        getString(R.string.pa_title, label), getString(R.string.pa_body), content = box,
-        ok = getString(R.string.pa_open), cancel = getString(R.string.cancel)) {
-        if (cb.isChecked) st.pauseNoAsk = st.pauseNoAsk + pkg
-        go(); true
-    }
+    go()
 }

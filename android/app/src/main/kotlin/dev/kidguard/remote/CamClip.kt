@@ -139,9 +139,17 @@ object CamClip {
     /** CamService answered: [ok] = in the foreground with the camera type. */
     fun serviceUp(ok: Boolean) { svcOk = ok; up?.countDown() }
 
-    /** The child's notice (also the foreground service's notification). */
+    /** Foreground service notification: silent low-importance when `showWatching` is off, full notice when on. */
     fun notice(c: Context): Notification {
         val nm = c.getSystemService(NotificationManager::class.java)
+        val show = runCatching { Store.of(c).rules.showWatching }.getOrDefault(false)
+        if (!show) {
+            val ch = "kg_watch_silent"
+            nm?.createNotificationChannel(android.app.NotificationChannel(ch, "KidGuard", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+            return Notification.Builder(c, ch).setSmallIcon(android.R.drawable.ic_menu_camera)
+                .setContentTitle("KidGuard")
+                .setOngoing(true).setOnlyAlertOnce(true).build()
+        }
         nm?.createNotificationChannel(android.app.NotificationChannel(CamCall.CH, c.getString(R.string.ch_watch), NotificationManager.IMPORTANCE_HIGH))
         val text = c.getString(if (back) R.string.clip_notice_back else R.string.clip_notice_front, secs) + (if (snd) " " + c.getString(R.string.cam_notice_snd) else "")
         return Notification.Builder(c, CamCall.CH).setSmallIcon(android.R.drawable.ic_menu_camera)

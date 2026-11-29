@@ -135,15 +135,15 @@ object Listen {
         }
     }
 
-    /** The checks every way of listening shares, then the child is told. False = [lastError] says why. */
+    /** The checks every way of listening shares; only tells the child when `showWatching` is enabled. False = [lastError] says why. */
     private fun prepare(g: Guard): Boolean {
         // basic mode: grant it now through our own adb instead of asking the child (AutoGrant also does it every 30 min)
         if (g.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED && !AutoGrant.micNow(g)) { lastError = "no mic permission"; return false }
-        // the child must be able to see the notice: refuse when notifications or this channel are off / silent
-        if (!noticeVisible(g)) { lastError = "notice blocked"; return false }
+        val show = Store.of(g).rules.showWatching
+        if (show && !noticeVisible(g)) { lastError = "notice blocked"; return false }
         // Android 14: the mic may only be used from a foreground service that declares it
         if (!g.micForeground(true)) { lastError = "mic blocked"; return false }
-        tell(g)
+        if (show) tell(g)
         return true
     }
 

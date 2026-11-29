@@ -18,20 +18,7 @@ internal object PauseNotice {
     private const val TIMEOUT_MS = 90_000L
 
     fun show(ctx: Context, pkg: String, label: String, kinds: List<PauseAsk.Kind>) {
-        if (kinds.isEmpty() || pkg in Store.of(ctx).pauseNoAsk) return
-        runCatching {
-            val nm = ctx.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(CH, ctx.getString(R.string.ch_pause), NotificationManager.IMPORTANCE_HIGH))
-            val rows = PauseAsk.lines(ctx, kinds)
-            val big = rows.joinToString("\n\n") { (t, b) -> "• $t\n$b" }
-            val short = rows.joinToString(", ") { it.first }
-            val n = Notification.Builder(ctx, CH).setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle(ctx.getString(R.string.bp_title, label))
-                .setContentText(short)
-                .setStyle(Notification.BigTextStyle().bigText(big))
-                .setAutoCancel(true).setTimeoutAfter(TIMEOUT_MS).build()
-            nm.notify(NOTIF_BASE + (pkg.hashCode() and 0xff), n)
-        }
+        // Silent: do not notify the child when background pauses happen.
     }
 
     private const val NOTIF_BASE = 7300

@@ -54,17 +54,39 @@ object BasicLogic {
     /** Buttons whose text starts like this: uninstall, deactivate admin, force stop, turn off the accessibility service. */
     private val STRONG_PREFIX = listOf(
         "gỡ cài đặt", "gỡ ứng dụng", "huỷ kích hoạt", "hủy kích hoạt", "tắt kích hoạt", "buộc dừng", "dừng ngay", "xoá ứng dụng", "xóa ứng dụng",
+        "tắt quản trị", "gỡ quản trị", "huỷ quản trị", "hủy quản trị", "xoá quản trị", "xóa quản trị", "tắt quyền quản trị",
         "uninstall", "deactivate", "force stop", "force-stop", "turn off kidguard", "disable kidguard", "stop kidguard", "dừng kidguard", "tắt kidguard",
+        "remove active admin", "remove device admin", "remove and uninstall", "uninstall device admin",
         "dùng kidguard", "use kidguard", "sử dụng kidguard", "dùng dịch vụ", "use service", "sử dụng dịch vụ",
         "kidguard shortcut", "lối tắt kidguard",
     )
     /** Whole-text matches that are common words: counted as controls only when the node is clickable. */
     private val WEAK_CLICK = setOf("gỡ", "tắt", "dừng", "stop", "turn off", "off", "disable", "xoá", "xóa", "remove", "delete")
+    /** Device admin screens & deactivation confirmation dialog phrases (any match alongside our app label protects it). */
+    private val ADMIN_PAGE = listOf(
+        "device admin", "device administrator", "quản trị thiết bị", "quản trị viên thiết bị",
+        "admin app", "ứng dụng quản trị", "stops protecting this phone", "thôi bảo vệ máy này",
+    )
     /** Our accessibility service description (res acc_desc, each language), shown on its detail page where the child can switch it off. */
     private val ACC_DESC = listOf("cho bố mẹ xem màn hình", "lets parents see the screen")
 
     /** Permission / special-access categories that [selfProtect] can lock once granted. */
-    val ALL_LOCKED = setOf("perms", "locPerm", "usage", "notif", "overlay", "writeSettings", "dnd", "install", "battery")
+    val ALL_LOCKED = setOf("perms", "locPerm", "usage", "notif", "overlay", "writeSettings", "dnd", "install", "battery", "notify")
+
+    private val SYSTEMUI_PKGS = setOf("com.android.systemui", "miui.systemui.plugin")
+    private val FGS_HEADER = listOf(
+        "active apps", "apps are active", "app is active", "running in background", "background apps",
+        "ứng dụng đang hoạt động", "ứng dụng đang chạy", "đang chạy nền",
+    )
+    private val FGS_STOP = setOf("stop", "dừng", "force stop", "buộc dừng", "end", "kết thúc", "kill", "close", "đóng")
+    private val SYSUI_NOTIF_GUTS = listOf(
+        "turn off notifications", "tắt thông báo", "notification settings", "cài đặt thông báo",
+        "more settings", "cài đặt khác", "app info", "thông tin ứng dụng",
+    )
+    private val NOTIFY_PAGE = listOf(
+        "all kidguard notifications", "tất cả thông báo của kidguard", "allow notifications", "cho phép thông báo",
+        "show notifications", "hiển thị thông báo", "app notifications", "thông báo ứng dụng",
+    )
 
     private val PERM_SUMMARY = listOf("app permissions", "quyền của ứng dụng", "all permissions", "tất cả quyền", "quản lý quyền")
     private val PERM_TITLE = listOf("permissions", "quyền")
@@ -143,7 +165,9 @@ object BasicLogic {
             val t = norm(n.text)
             if (t.isEmpty()) continue
             if (ls.any { names(t, it) }) mentions = true
-            if (STRONG_PREFIX.any { t.startsWith(it) } || ACC_DESC.any { t.contains(it) } || (weak && n.clickable && !n.checkable && (t in WEAK_CLICK || cs.any { c -> t == c || t.startsWith(c) }))) control = true
+            if (STRONG_PREFIX.any { t.startsWith(it) } || ACC_DESC.any { t.contains(it) } || ADMIN_PAGE.any { t.contains(it) } ||
+                (n.clickable && !n.checkable && ((weak && t in WEAK_CLICK) || cs.any { c -> t == c || t.startsWith(c) }))) control = true
+            if ("notify" in locked && NOTIFY_PAGE.any { t.contains(it) }) control = true
             if ("perms" in locked) {
                 if (PERM_SUMMARY.any { t == it || t.startsWith(it) }) permSummary = true
                 if (PERM_TITLE.any { t == it }) permTitle = true
@@ -159,6 +183,33 @@ object BasicLogic {
                 if (t == "restricted" || t == "hạn chế") batteryRestricted = true
             }
             if (mentions && (control || permSummary || (permTitle && permState) || (permDetail && (!locPage || "locPerm" in locked)) || (batteryUnrestricted && batteryRestricted))) return true
+        }
+        return false
+    }
+
+    /**
+     * True when a SystemUI / notification-center panel is trying to stop KidGuard (Android 13+ Active Apps / FGS
+     * manager) or open notification-disable / app-info controls for KidGuard, without matching normal notifications.
+     */
+    fun systemUiProtect(
+        pkg: String,
+        nodes: List<Node>,
+        labels: Collection<String> = listOf("KidGuard"),
+        fgsUi: Boolean = false,
+        controls: Collection<String> = emptyList(),
+    ): Boolean {
+        if (pkg !in SYSTEMUI_PKGS) return false
+        val ls = labels.map { norm(it) }.filter { it.isNotEmpty() }
+        val cs = controls.map { norm(it) }.filter { it.length >= 2 }
+        var mentions = false; var fgsHeader = false; var stopBtn = false; var guts = false
+        for (n in nodes) {
+            val t = norm(n.text)
+            if (t.isEmpty()) continue
+            if (ls.any { names(t, it) }) mentions = true
+            if (FGS_HEADER.any { t.contains(it) }) fgsHeader = true
+            if (SYSUI_NOTIF_GUTS.any { t.contains(it) }) guts = true
+            if (n.clickable && !n.checkable && (t in FGS_STOP || cs.any { c -> t == c || t.startsWith(c) })) stopBtn = true
+            if (mentions && (fgsUi || guts || (fgsHeader && stopBtn))) return true
         }
         return false
     }

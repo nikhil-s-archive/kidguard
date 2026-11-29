@@ -196,9 +196,17 @@ class ProjService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH, getString(R.string.ch_proj), NotificationManager.IMPORTANCE_LOW))
-        val n = Notification.Builder(this, CH).setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle(getString(R.string.notice_viewing)).setOngoing(true).setOnlyAlertOnce(true).build()
+        val show = runCatching { Store.of(this).rules.showWatching }.getOrDefault(false)
+        val n = if (!show) {
+            val ch = "kg_watch_silent"
+            nm.createNotificationChannel(NotificationChannel(ch, "KidGuard", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+            Notification.Builder(this, ch).setSmallIcon(android.R.drawable.ic_menu_view)
+                .setContentTitle("KidGuard").setOngoing(true).setOnlyAlertOnce(true).build()
+        } else {
+            nm.createNotificationChannel(NotificationChannel(CH, getString(R.string.ch_proj), NotificationManager.IMPORTANCE_LOW))
+            Notification.Builder(this, CH).setSmallIcon(android.R.drawable.ic_menu_view)
+                .setContentTitle(getString(R.string.notice_viewing)).setOngoing(true).setOnlyAlertOnce(true).build()
+        }
         runCatching {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) else startForeground(NID, n)
         }.onFailure { Log.w("KidGuard", "proj fg", it); stopSelf(); return START_NOT_STICKY }

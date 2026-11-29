@@ -43,8 +43,8 @@ class Acc : AccessibilityService() {
     // The system rebinds an enabled accessibility service after its process was killed or crashed (not after a real
     // force-stop): that is the first code of ours to run again, so restart Guard + its watchdog alarm here.
     override fun onServiceConnected() {
-        running = this; lastError = ""
-        runCatching { Guard.start(this); Watchdog.schedule(this) }
+        running = this; lastError = ""; invalidateMode()
+        runCatching { Guard.start(this); Watchdog.schedule(this); LauncherSafe.syncAppIcon(this) }
         NavGest.stripsFailed = false
         runCatching { NavGest.sync(this, null) }   // own gestures + hidden 3-button bar (Xiaomi, switch on): only from here on
         runCatching { registerReceiver(wakeUp, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_ON).apply { addAction(android.content.Intent.ACTION_USER_PRESENT); addAction(android.content.Intent.ACTION_SCREEN_OFF) }) }
@@ -57,25 +57,34 @@ class Acc : AccessibilityService() {
         SuspendHint.onEvent(this, e)
         RefuseHint.onEvent(this, e)
         PermMon.onEvent(this, e)   // setup: outline "Disable permission monitoring" in Developer options (ColorOS)
-        if (LauncherSafe.shadeBlocked && (e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED || e.packageName?.toString() in SHADE_PKGS)) {
+        val evPkg = e.packageName?.toString()
+        if (LauncherSafe.shadeBlocked && (e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED || evPkg in SHADE_PKGS)) {
             main.removeCallbacks(shadeCheck); main.post(shadeCheck)
+        }
+        if (e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED || evPkg in SHADE_PKGS) {
+            if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+                main.removeCallbacks(sysUiCheck); checkSystemUi()
+            } else if (e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastSysUiScan >= 150) { lastSysUiScan = now; main.removeCallbacks(sysUiCheck); main.postDelayed(sysUiCheck, 40) }
+            }
         }
         if (e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && strips?.shown == true) { main.removeCallbacks(barCheck); main.postDelayed(barCheck, 150) }
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            val pkg = e.packageName?.toString()
+            val pkg = evPkg
             if (pkg != null && pkg != packageName && protectOn() && BasicLogic.isSettingsPkg(pkg)) {
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastContentScan >= 350) {
+                if (Admin.disableRequestedRecently() || now - lastContentScan >= 150) {
                     lastContentScan = now
                     scanPkg = pkg
                     main.removeCallbacks(scan1)
-                    main.postDelayed(scan1, 100)
+                    if (Admin.disableRequestedRecently()) scan() else main.postDelayed(scan1, 40)
                 }
             }
             return
         }
         if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val pkg = e.packageName?.toString() ?: return
+        val pkg = evPkg ?: return
         strips?.front(pkg)   // own gestures: full-screen mode for games
         // a bank app that refuses accessibility services came up without our launcher (Recents, a link): step aside now
         if (pkg in Store.of(this).rules.accPause && AccPause.pauseLate(this, pkg)) return
@@ -177,19 +186,27 @@ class Acc : AccessibilityService() {
         if (!basic && !protectOn()) return
         if (BasicLogic.isSettingsPkg(pkg) || (basic && LauncherLock.on && LauncherLockLogic.isChooser(pkg, cls))) {
             scanCls = cls
-            // the page text is often not there yet when the event fires: look at 0.2 s, 0.8 s and 1.8 s
             main.removeCallbacks(scan1); main.removeCallbacks(scan2); main.removeCallbacks(scan3)
             scanPkg = pkg
-            main.postDelayed(scan1, 200); main.postDelayed(scan2, 800); main.postDelayed(scan3, 1800)
+            if (cls?.contains("DeviceAdmin", ignoreCase = true) == true && Store.of(this).everPaired &&
+                !CmdGate.selfOpen(Store.of(this).selfOpenUntil, System.currentTimeMillis())) {
+                closeProtected()
+                logProtect(R.string.log_acc_settings, "page", R.string.ev_tamper_page)
+                return
+            }
+            scan()
+            main.postDelayed(scan1, 150); main.postDelayed(scan2, 500); main.postDelayed(scan3, 1200)
         }
     }
 
     private var scanPkg = ""
     private var scanCls: String? = null
     private var lastContentScan = 0L
+    private var lastSysUiScan = 0L
     private val scan1 = Runnable { scan() }
     private val scan2 = Runnable { scan() }
     private val scan3 = Runnable { scan() }
+    private val sysUiCheck = Runnable { checkSystemUi() }
     private var lastProtectLog = 0L
 
     /** Our names to protect: KidGuard, plus "KidGuard Home" while it is the phone's HOME (then it is the kid's launcher). */
@@ -202,23 +219,27 @@ class Acc : AccessibilityService() {
         return listOfNotNull("KidGuard", own, getString(R.string.home_app).takeIf { home == "dev.kidguard.home" }).distinct()
     }
 
-    /** Called by [Admin.onDisableRequested]: Home now and again shortly (the confirm dialog comes up after the reply). */
-    fun leaveProtectedPage() {
-        val h = android.os.Handler(android.os.Looper.getMainLooper())
-        h.post { performGlobalAction(GLOBAL_ACTION_HOME); whyClosed(R.string.acc_closed_protect, R.string.bn_protect_t, R.string.bn_protect_b) }
-        h.postDelayed({ performGlobalAction(GLOBAL_ACTION_HOME) }, 600)
+    /** Dismisses any active dialog/page cleanly (Back closes confirmation dialogs on Settings' backstack, then Home). */
+    private fun closeProtected() {
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        performGlobalAction(GLOBAL_ACTION_HOME)
     }
 
-    private var lastWhy = 0L
-    /** Says why the page just closed (owner: a page that vanishes with no word looks like a crash). First time: a card
-     *  ([BlockNotice]: what, why, who can change it, OK). A repeat inside its quiet window (the page re-opened in a loop):
-     *  only the short toast, at most every 4 s. [title]/[body] are the card's texts, [res] the toast. */
-    private fun whyClosed(res: Int, title: Int, body: Int) {
-        if (runCatching { BlockNotice.show(this, title, body) }.getOrDefault(false)) { lastWhy = android.os.SystemClock.elapsedRealtime(); return }
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastWhy < 4_000) return
-        lastWhy = now
-        runCatching { Toasts.show(this, res, true) }
+    /** Called by [Admin.onDisableRequested]: dismiss dialog + Home now and again shortly (confirm dialog comes up after reply). */
+    fun leaveProtectedPage() {
+        main.post { closeProtected() }
+        main.postDelayed({ closeProtected() }, 200)
+        main.postDelayed({ performGlobalAction(GLOBAL_ACTION_HOME) }, 600)
+    }
+
+    private fun logProtect(logRes: Int, tamperKey: String? = null, tamperRes: Int = 0) {
+        val now = System.currentTimeMillis()
+        if (now - lastProtectLog <= 30_000) return
+        lastProtectLog = now
+        runCatching {
+            Store.of(this).log(logRes)
+            if (tamperKey != null && tamperRes != 0) { Store.of(this).tamper(tamperKey, tamperRes); Guard.running?.kick() }
+        }
     }
 
     private val ctlCache = HashMap<String, List<String>>()
@@ -241,34 +262,69 @@ class Acc : AccessibilityService() {
         if (runCatching { getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted }.getOrDefault(false)) add("dnd")
         if (runCatching { packageManager.canRequestPackageInstalls() }.getOrDefault(false)) add("install")
         if (Basic.batteryOk(this@Acc)) add("battery")
+        if (Basic.notifyOk(this@Acc)) add("notify")
+    }
+
+    /** Closes SystemUI's Active Apps / FGS Manager or notification long-press guts when KidGuard is targeted. */
+    private fun checkSystemUi() {
+        if (!protectOn()) return
+        val s = Store.of(this)
+        if (!s.everPaired || CmdGate.selfOpen(s.selfOpenUntil, System.currentTimeMillis())) return
+        val labels = ourNames()
+        val roots = buildList {
+            runCatching { windows.forEach { w -> w.root?.let { r -> if (r.packageName?.toString() in SHADE_PKGS) add(r) } } }
+            runCatching { rootInActiveWindow?.let { r -> if (r.packageName?.toString() in SHADE_PKGS && none { it === r }) add(r) } }
+        }
+        for (root in roots) {
+            val pkg = root.packageName?.toString() ?: continue
+            val fgsUi = FGS_IDS.any { id -> runCatching { root.findAccessibilityNodeInfosByViewId("$pkg:id/$id").any { it.isVisibleToUser } }.getOrDefault(false) }
+            val nodes = collectNodes(root, 400)
+            if (BasicLogic.systemUiProtect(pkg, nodes, labels, fgsUi, controlsOf(pkg))) {
+                dismissSystemUi()
+                logProtect(R.string.log_acc_settings, "page", R.string.ev_tamper_page)
+                return
+            }
+        }
+    }
+
+    private fun dismissSystemUi() {
+        if (Build.VERSION.SDK_INT >= 31) performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        closeProtected()
+        main.postDelayed({
+            if (Build.VERSION.SDK_INT >= 31) performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        }, 200)
     }
 
     private fun scan() {
         val basic = basicOn()
         if (!basic && !protectOn()) return
         // nothing to protect before a parent pairs, and setup itself happens on these Settings pages (accessibility detail, autostart…)
-        if (!Store.of(this).everPaired) return
-        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return
-        val pkg = root.packageName?.toString() ?: return
-        if (pkg != scanPkg || !(BasicLogic.isSettingsPkg(pkg) || (basic && LauncherLock.on && LauncherLockLogic.isChooser(pkg, scanCls)))) return
+        val s = Store.of(this)
+        if (!s.everPaired) return
+        val roots = buildList {
+            runCatching { rootInActiveWindow?.let { add(it) } }
+            runCatching { windows.forEach { w -> w.root?.let { r -> if (none { it == r } && BasicLogic.isSettingsPkg(r.packageName?.toString() ?: "")) add(r) } } }
+        }
         val labels = ourNames()
-        val nodes = collectNodes(root, 300)
-        if (basic && LauncherLock.on && LauncherLockLogic.homePicker(pkg, scanCls, nodes.map { it.text }, BasicLogic::isSettingsPkg)) {
-            // the child may not pick another home app while the parent locks the home screen
-            openOurHome(); whyClosed(R.string.acc_closed_home, R.string.bn_home_t, R.string.bn_home_b)
-            val now = System.currentTimeMillis()
-            if (now - lastProtectLog > 30_000) { lastProtectLog = now; runCatching { Store.of(this).log(R.string.log_acc_home) } }
-        } else if (basic && BasicLogic.isDateTimePage(pkg, nodes)) {
-            // basic mode has no DISALLOW_CONFIG_DATE_TIME: the clock page is closed like the uninstall pages
-            performGlobalAction(GLOBAL_ACTION_HOME); whyClosed(R.string.acc_closed_clock, R.string.bn_clock_t, R.string.bn_clock_b)
-            val now = System.currentTimeMillis()
-            if (now - lastProtectLog > 30_000) { lastProtectLog = now; runCatching { Store.of(this).log(R.string.log_acc_clock); Store.of(this).tamper("clock", R.string.ev_tamper_clock); Guard.running?.kick() } }
-        } else if (!CmdGate.selfOpen(Store.of(this).selfOpenUntil, System.currentTimeMillis()) && BasicLogic.selfProtect(pkg, nodes, labels, controlsOf(pkg), weak = !LocNag.active(this), locked = lockedPerms())) {
-            performGlobalAction(GLOBAL_ACTION_HOME); whyClosed(R.string.acc_closed_protect, R.string.bn_protect_t, R.string.bn_protect_b)
-            val now = System.currentTimeMillis()
-            if (now - lastProtectLog > 30_000) {
-                lastProtectLog = now
-                runCatching { Store.of(this).log(R.string.log_acc_settings); Store.of(this).tamper("page", R.string.ev_tamper_page); Guard.running?.kick() }
+        val selfOpen = CmdGate.selfOpen(s.selfOpenUntil, System.currentTimeMillis())
+        for (root in roots) {
+            val pkg = root.packageName?.toString() ?: continue
+            if (!(BasicLogic.isSettingsPkg(pkg) || (basic && LauncherLock.on && LauncherLockLogic.isChooser(pkg, scanCls)))) continue
+            val nodes = collectNodes(root, 600)
+            if (basic && LauncherLock.on && LauncherLockLogic.homePicker(pkg, scanCls, nodes.map { it.text }, BasicLogic::isSettingsPkg)) {
+                openOurHome()
+                logProtect(R.string.log_acc_home)
+                return
+            } else if (basic && BasicLogic.isDateTimePage(pkg, nodes)) {
+                closeProtected()
+                logProtect(R.string.log_acc_clock, "clock", R.string.ev_tamper_clock)
+                return
+            } else if (!selfOpen && (Admin.disableRequestedRecently() || BasicLogic.selfProtect(pkg, nodes, labels, controlsOf(pkg), weak = true, locked = lockedPerms()))) {
+                closeProtected()
+                main.postDelayed({ performGlobalAction(GLOBAL_ACTION_HOME) }, 200)
+                logProtect(R.string.log_acc_settings, "page", R.string.ev_tamper_page)
+                return
             }
         }
     }
@@ -345,12 +401,14 @@ class Acc : AccessibilityService() {
     }
     override fun onUnbind(intent: android.content.Intent?): Boolean { drop(); return super.onUnbind(intent) }
     override fun onDestroy() { drop(); super.onDestroy() }
-    private fun drop() { runCatching { strips?.hide(); strips = null }; runCatching { unregisterReceiver(wakeUp) }; main.removeCallbacks(trail); main.removeCallbacks(barCheck); main.removeCallbacks(barAgain); main.removeCallbacks(scan1); main.removeCallbacks(scan2); main.removeCallbacks(scan3); if (running === this) running = null; lastError = "acc off"; hideNotice(); runCatching { NavGest.restore(applicationContext) } }
+    private fun drop() { runCatching { strips?.hide(); strips = null }; runCatching { unregisterReceiver(wakeUp) }; main.removeCallbacks(trail); main.removeCallbacks(barCheck); main.removeCallbacks(barAgain); main.removeCallbacks(scan1); main.removeCallbacks(scan2); main.removeCallbacks(scan3); main.removeCallbacks(sysUiCheck); if (running === this) running = null; lastError = "acc off"; hideNotice(); runCatching { NavGest.restore(applicationContext) } }
 
     companion object {
-        /** AOSP string names of the uninstall / stop / deactivate buttons (Settings, PackageInstaller, SettingsLib). */
+        /** AOSP string names of the uninstall / stop / deactivate buttons (Settings, PackageInstaller, SettingsLib, SystemUI). */
         private val CONTROL_IDS = listOf("uninstall_text", "uninstall_all_users_text", "force_stop", "disable_text", "remove_device_admin",
-            "remove_and_uninstall_device_admin", "uninstall_device_admin", "accessibility_service_disable_warning_title", "accessibility_dialog_button_deny")
+            "remove_and_uninstall_device_admin", "uninstall_device_admin", "accessibility_service_disable_warning_title", "accessibility_dialog_button_deny",
+            "fgs_manager_app_item_stop_button_label")
+        private val FGS_IDS = listOf("fgs_manager_app_item_stop_button", "fgs_manager_recycler", "fgs_manager_dialog_title")
         @Volatile var running: Acc? = null
         @Volatile var lastError: String = "acc off"
         /** Basic mode: what the rules block right now (package -> reason code), set by Guard each tick; empty in owner mode. */
@@ -359,7 +417,8 @@ class Acc : AccessibilityService() {
         private var basicAt = 0L
         private var basicVal = false
         private var ownerVal = false
-        private val lastBounce = HashMap<String, Long>()
+
+        fun invalidateMode() { basicAt = 0L }
 
         /** [Basic.enforcing] cached for 3 s (window events come in bursts). */
         fun basicOn(): Boolean {
@@ -376,31 +435,15 @@ class Acc : AccessibilityService() {
         /** True in basic mode or Device Owner mode (when not released): Settings / permission pages are protected. */
         fun protectOn(): Boolean { basicOn(); return basicVal || ownerVal }
 
-        /** Send the child HOME and tell them why (once per 10 s per app). Used by the window events and the guard tick. */
+        /** Silently send the child HOME and pause media when a blocked app opens. Used by window events and the guard tick. */
         fun bounceApp(ctx: Context, pkg: String, code: String) {
             val a = running
             if (a?.performGlobalAction(GLOBAL_ACTION_HOME) != true) runCatching {
                 ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             }
-            // the app's audio would play on behind the home screen (every bounce, not only the notified one)
+            // the app's audio would play on behind the home screen
             BasicMedia.pauseOf(ctx, pkg)
-            val now = System.currentTimeMillis()
-            synchronized(lastBounce) {
-                if (now - (lastBounce[pkg] ?: 0L) < 10_000) return
-                lastBounce[pkg] = now
-            }
-            runCatching {
-                val label = runCatching { ctx.packageManager.getApplicationInfo(pkg, 0).loadLabel(ctx.packageManager).toString() }.getOrDefault(pkg)
-                if (a != null && dev.kidguard.BlockCard.show(a, label, pkg, code)) return   // B14: overlay card with reason + Ask
-                val nm = ctx.getSystemService(NotificationManager::class.java)
-                nm.createNotificationChannel(NotificationChannel("kg_block", ctx.getString(R.string.ch_block), NotificationManager.IMPORTANCE_HIGH))
-                nm.notify(8100 + (pkg.hashCode() and 0xff), Notification.Builder(ctx, "kg_block").setSmallIcon(android.R.drawable.ic_lock_lock)
-                    .setContentTitle(ctx.getString(R.string.notif_blocked, label, BasicLogic.reasonText(code, ResTr(ctx))))
-                    // v0.9.7: the parent's note, else the friendly default
-                    .setContentText(Notes.clean(Store.of(ctx).rules.blockNote, Notes.NOTE_MAX).let { n -> if (n.isEmpty()) ctx.getString(R.string.policy_support) else ctx.getString(R.string.policy_note, n) }).setAutoCancel(true).setOnlyAlertOnce(true)   // a bounce loop (app relaunching itself) re-posts every 10 s: one sound
-                    .setCategory(Notification.CATEGORY_STATUS).build())
-            }
         }
 
         private const val CH = "kg_watch"

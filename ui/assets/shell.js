@@ -1,7 +1,7 @@
 // KidGuard parent page, part of ui/index.html (classic script, shared globals, load order = the <script> tags there).
 // ---- shell: one NAV list feeds the desktop sidebar and the phone bottom bar ("Thêm" holds the rest) ----
-const NAV = [["home", "house"], ["apps", "puzzle"], ["rules", "ruler"], ["where", "map-pin"], ["screen", "smartphone"], ["dev", "cpu"], ["files", "folder-open"], ["seen", "eye"], ["log", "notebook-pen"], ["rep", "chart-column"], ["hist", "history"], ["set", "settings"], ["sup", "message-square"]];
-const BNAV = [["home", "house"], ["apps", "puzzle"], ["rules", "ruler"], ["where", "map-pin"], ["more", "ellipsis"]];
+const NAV = [["home", "house"], ["where", "map-pin"], ["apps", "puzzle"], ["rules", "ruler"], ["set", "settings"], ["screen", "smartphone"], ["seen", "eye"], ["files", "folder-open"], ["dev", "cpu"], ["log", "notebook-pen"], ["rep", "chart-column"], ["hist", "history"], ["sup", "message-square"]];
+const BNAV = [["home", "house"], ["where", "map-pin"], ["apps", "puzzle"], ["rules", "ruler"], ["set", "settings"]];
 const MORE_TABS = new Set(["more", "screen", "dev", "files", "seen", "log", "rep", "hist", "set", "sup"]);
 const navOk = id => !(viewDay && (id === "screen" || id === "dev" || id === "files" || id === "seen")) && (id !== "hist" || APP);
 // the kids this page can switch between (same list the old "Danh sách" screen showed)
@@ -117,9 +117,9 @@ function sideHtml(on) {
     ${L.length > 1 ? `<button type="button" class="nav${on === "ov" ? " on" : ""}" id="sideOv">${ic("users")} ${t("nav.family")}</button>` : ""}
     ${L.length ? `<div class="slab">${t("nav.kids")}</div>${kidsH}` : ""}
     ${!LOCAL ? `<button type="button" class="nav" id="sideAdd">${ic("plus")} ${t("addKid")}</button>` : ""}
-    ${cur && on !== "ov" ? grp(esc(cur.name), ["home", "apps", "rules", "where"])
+    ${cur && on !== "ov" ? grp(esc(cur.name), ["home", "where", "apps", "rules", "set"])
       + grp(t("sec.track"), ["screen", "seen", "files", "dev", "log", "rep", "hist"])
-      + grp(t("set.general"), ["set", "sup"]) : ""}
+      + grp(t("set.general"), ["sup"]) : ""}
     <div class="foot">${langSel("lang2")}${!LOCAL ? `<button type="button" class="rb" id="sideAuth" aria-label="${esc(t("auth.h"))}" title="${esc(t("auth.h"))}">${ic("user")}</button>` : ""}${themeBtn()}</div></nav>`;
 }
 function wireSide(root) {
@@ -131,8 +131,8 @@ function wireSide(root) {
   const a = root.querySelector("#sideAdd"); if (a) a.onclick = () => { gen++; clearInterval(timer); screenStop(); earStop(); cur = null; ov = null; addScreen(); };
   const au = root.querySelector("#sideAuth"); if (au) au.onclick = () => auth.modal();
 }
-const bnavHtml = () => `<nav class="bnav" aria-label="${esc(t("nav.main"))}">${BNAV.map(([id, i]) => { const on = id === "more" ? MORE_TABS.has(tab) : tab === id;
-  return `<button type="button" data-tab="${id}" class="${on ? "on" : ""}" ${on ? 'aria-current="page"' : ""}><b>${ic(i)}${id === "home" && reqN() ? `<span class="n">${reqN()}</span>` : ""}</b><span>${t(id === "more" ? "nav.more" : "tab." + id)}</span></button>`; }).join("")}</nav>`;
+const bnavHtml = () => `<nav class="bnav" aria-label="${esc(t("nav.main"))}">${BNAV.map(([id, i]) => { const on = id === "set" ? MORE_TABS.has(tab) : tab === id;
+  return `<button type="button" data-tab="${id}" class="${on ? "on" : ""}" ${on ? 'aria-current="page"' : ""}><b>${ic(i)}${id === "home" && reqN() ? `<span class="n">${reqN()}</span>` : ""}</b><span>${t("tab." + id)}</span></button>`; }).join("")}</nav>`;
 function headHtml() {
   const L = kidList(), sw = L.length > 1;
   const title = sw
@@ -177,9 +177,10 @@ function render(tabClick) {
   a.className = ""; a.innerHTML = `<div class="shell">${sideHtml()}<div class="mainc"><div class="wrap">${localBar()}
   ${headHtml()}
   ${viewDay ? `<div class="ban t-warn" style="position:sticky;top:8px;z-index:15;margin-bottom:12px"><span class="bi">${ic("history")}</span><div class="x">${t("hist.viewing", esc(dm(viewDay)))}</div><button id="goLive" class="pri pill">${ic("zap")} ${t("hist.live")}</button></div>` : ""}
-  ${st && edit && !viewDay && !edit.pinSet && tab !== "set" ? `<div class="ban t-warn"><span class="bi">${ic("key-round")}</span><div class="x">${t("pin.warn")}</div><button id="goPin" class="pri pill">${t("pin.setNow")}</button></div>` : ""}
-  <div id="live"></div>
-  <div id="body"></div></div></div>${bnavHtml()}</div>`;
+  ${tab !== "home" && st && edit && !viewDay && !edit.pinSet && tab !== "set" ? `<div class="ban t-warn"><span class="bi">${ic("key-round")}</span><div class="x">${t("pin.warn")}</div><button id="goPin" class="pri pill">${t("pin.setNow")}</button></div>` : ""}
+  ${tab === "home" ? "" : '<div id="live"></div>'}
+  <div id="body"${render._dir ? ` class="swipe-${render._dir}"` : ""}></div></div></div>${bnavHtml()}</div>`;
+  render._dir = "";
   a.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => goTab(b.dataset.tab));
   if ($("#qsHeadBtn")) $("#qsHeadBtn").onclick = qsOpen;
   if ($("#headOv")) $("#headOv").onclick = () => { const L = kidList(); screenStop(); earStop(); overview(L, APP || onLan() ? appBoot : () => listScreen(L)); };
@@ -187,12 +188,15 @@ function render(tabClick) {
   wireSide(a);
   if ($("#goLive")) $("#goLive").onclick = () => { tab = "home"; open(cur); dayOff(); };
   localWire();
-  if ($("#goPin")) $("#goPin").onclick = () => { goTab("set"); subOpen("s-sec"); const f = $("#f-pin"); if (f) { f.scrollIntoView({ block: "center" }); f.focus(); } };
   const body = $("#body");
-  if (!st) { updateLive(); body.innerHTML = `<div class="card mute">${lastErr ? dot("bad") + " " + t("cantConnect", esc(lastErr)) : noState ? ic("hourglass") + " " + t("noState") : ic("hourglass") + " " + t("loading")}${lastErr || noState ? `<p style="margin:10px 0 0"><button id="forgetGone" class="sp">${ic("eraser")} ${APP ? t("forget.app") : t("forget.web")}</button></p>` : ""}</div>`; if ($("#forgetGone")) $("#forgetGone").onclick = forgetKid; return; }
+  if (!st) {
+    if ($("#goPin")) $("#goPin").onclick = () => { goTab("set"); subOpen("s-sec"); const f = $("#f-pin"); if (f) { f.scrollIntoView({ block: "center" }); f.focus(); } };
+    updateLive(); body.innerHTML = `<div class="card mute">${lastErr ? dot("bad") + " " + t("cantConnect", esc(lastErr)) : noState ? ic("hourglass") + " " + t("noState") : ic("hourglass") + " " + t("loading")}${lastErr || noState ? `<p style="margin:10px 0 0"><button id="forgetGone" class="sp">${ic("eraser")} ${APP ? t("forget.app") : t("forget.web")}</button></p>` : ""}</div>`; if ($("#forgetGone")) $("#forgetGone").onclick = forgetKid; return;
+  }
   if (!navOk(tab)) tab = "home";
   if (tab === "more" && !isWide()) tab = "set";
   ({ home: homeTab, screen: screenTab, apps: appsTab, rules: rulesTab, where: whereTab, dev: devTab, set: setTab, hist: histTab, files: filesTab, seen: seenTab, more: moreTab, log: logTab, rep: repTab, sup: supTab })[tab](body);
+  if ($("#goPin")) $("#goPin").onclick = () => { goTab("set"); subOpen("s-sec"); const f = $("#f-pin"); if (f) { f.scrollIntoView({ block: "center" }); f.focus(); } };
   if (viewDay && tab !== "hist") body.querySelectorAll("input,select,textarea").forEach(x => { x.disabled = true; });   // a past day is read-only: any edit would fail "viewOnly" and raise the save-failed bar
   const gn = FEAT_TAB[tab] ? gateNote(FEAT_TAB[tab]) : "";
   if (gn) {   // move the nodes (not innerHTML) so the handlers the tab just wired survive
@@ -205,9 +209,10 @@ function render(tabClick) {
   secWatch();
   window.scrollTo(0, tabClick ? 0 : pageY);
 }
-function goTab(id) {
+function goTab(id, dir) {
   if (subId && (id === tab || (id === "more" && MORE_TABS.has(tab)))) return subClose(true);   // the current tab again: back to its list, scrolled to the top
   if (id === "more" && !isWide()) id = "set";   // phones: "Thêm" IS the settings list (owner 2026-11-16: one level less)
+  render._dir = dir || "";
   const from = tab; tab = id; subId = null; if (tab === "hist") histDays = null; render(true); navTab(id, from); }
 
 // "Thêm" (phones): everything that is not in the bottom bar, grouped. On phones the settings tab draws these groups around
@@ -216,8 +221,10 @@ function moreParts() {
   const L = kidList();
   const li = (id, icn, sub) => navOk(id) ? navRow(`data-go="${id}"`, icn, t("tab." + id), sub) : "";
   const tile = (id, icn) => navOk(id) ? `<button type="button" class="more-tile" data-go="${id}"><span class="mt-ic">${ic(icn)}</span><b>${t("tab." + id)}</b></button>` : "";
+  const msgN = viewDay ? 0 : chatUnread();
+  const msgTile = !viewDay ? `<button type="button" class="more-tile" data-go-msg><span class="mt-ic">${ic("message-square")}</span><b>${t("msg.tile")}${msgN ? ` (${msgN > 99 ? "99+" : msgN})` : ""}</b></button>` : "";
   const grp = (h, rows) => rows.join("") ? `<div class="sec">${h}</div><div class="list">${rows.join("")}</div>` : "";
-  const tiles = [tile("screen", "smartphone"), tile("seen", "eye"), tile("files", "folder-open"), tile("dev", "cpu"), tile("log", "notebook-pen"), tile("rep", "chart-column"), tile("hist", "history"), tile("sup", "message-square")].filter(Boolean).join("");
+  const tiles = [tile("screen", "smartphone"), tile("seen", "eye"), tile("files", "folder-open"), tile("dev", "cpu"), tile("log", "notebook-pen"), tile("rep", "chart-column"), tile("hist", "history"), msgTile, tile("sup", "message-square")].filter(Boolean).join("");
   return {
     kid: tiles ? `<div class="more-grid">${tiles}</div>` : "",
     track: "",
@@ -233,6 +240,7 @@ function moreParts() {
 function moreWire(b) {
   const L = kidList();
   b.querySelectorAll("[data-go]").forEach(x => x.onclick = () => goTab(x.dataset.go));
+  const gm = b.querySelector("[data-go-msg]"); if (gm) gm.onclick = () => msgSheet();
   if ($("#moreOv")) $("#moreOv").onclick = () => { screenStop(); earStop(); overview(L, APP || onLan() ? appBoot : () => listScreen(L)); };
   if ($("#moreApp")) $("#moreApp").onclick = () => goAppSettings();
   if ($("#moreAuth")) $("#moreAuth").onclick = () => auth.modal();
@@ -243,3 +251,65 @@ function moreTab(b) {
   b.innerHTML = `<div class="sec">${t("sec.kid")}</div><div class="list">${M.list}${navOk("set") ? navRow('data-go="set"', "settings", t("tab.set"), t("more.setS")) : ""}</div>` + M.trackList + M.general;
   moreWire(b);
 }
+// Easy touch gesture navigation: horizontal swipe switches between the 5 main tabs (Home <-> Location <-> Apps <-> Rules <-> Settings),
+// and right-swipe closes open sub-screens or returns from secondary tool tabs (from the left edge).
+(function () {
+  const ORDER = BNAV.map(x => x[0]);
+  let g = null;
+  const skip = el => {
+    if (!el || !el.closest) return true;
+    if (el.closest("input,select,textarea,.map,#map,.gmap,iframe,.scr,.scr-wrap,.tln,.utb,.chips.scroll,.bkt,[data-no-swipe]")) return true;
+    for (let p = el; p && p !== document.body && p.id !== "body"; p = p.parentElement) {
+      if (p.scrollWidth > p.clientWidth + 4) {
+        const ox = getComputedStyle(p).overflowX;
+        if (ox === "auto" || ox === "scroll") return true;
+      }
+    }
+    return false;
+  };
+  const reset = () => {
+    const b = $("#body");
+    if (b) { b.style.transform = ""; b.style.transition = ""; }
+    g = null;
+  };
+  document.addEventListener("touchstart", e => {
+    if (e.touches.length !== 1 || !cur || ov || askDone || dpOpen || vc || (typeof CAM !== "undefined" && CAM.on())) return reset();
+    if (!e.target.closest(".mainc") || skip(e.target)) { g = null; return; }
+    const x = e.touches[0].clientX, y = e.touches[0].clientY;
+    g = { x, y, t: Date.now(), lock: 0, dx: 0, edge: x < 44 };
+  }, { passive: true });
+  document.addEventListener("touchmove", e => {
+    if (!g || e.touches.length !== 1) return reset();
+    const dx = e.touches[0].clientX - g.x, dy = e.touches[0].clientY - g.y;
+    if (!g.lock) {
+      if (Math.hypot(dx, dy) < 14) return;
+      if (Math.abs(dy) >= Math.abs(dx) * 0.78) { g = null; return; }
+      const i = ORDER.indexOf(tab);
+      const canSubBack = !isWide() && !!subId && dx > 0;
+      const canSecBack = MORE_TABS.has(tab) && tab !== "set" && g.edge && dx > 0;
+      const canTab = !subId && i >= 0 && ((dx < 0 && i < ORDER.length - 1) || (dx > 0 && i > 0));
+      if (!canSubBack && !canSecBack && !canTab) { g = null; return; }
+      g.lock = canSubBack ? 2 : canSecBack ? 3 : 1;
+    }
+    g.dx = dx;
+    const b = $("#body");
+    if (b) {
+      const lim = Math.max(-56, Math.min(56, dx * 0.28));
+      b.style.transition = "none";
+      b.style.transform = `translate3d(${lim.toFixed(1)}px,0,0)`;
+    }
+  }, { passive: true });
+  document.addEventListener("touchend", () => {
+    if (!g) return;
+    const { lock, dx, t: t0 } = g;
+    reset();
+    if (!lock) return;
+    const dt = Date.now() - t0, ok = Math.abs(dx) > 64 || (Math.abs(dx) > 36 && dt < 220);
+    if (!ok) return;
+    if (lock === 2) { subClose(); return; }
+    if (lock === 3) { goTab("set", "r"); return; }
+    const i = ORDER.indexOf(tab), nx = ORDER[i + (dx < 0 ? 1 : -1)];
+    if (nx) goTab(nx, dx < 0 ? "l" : "r");
+  }, { passive: true });
+  document.addEventListener("touchcancel", reset, { passive: true });
+})();

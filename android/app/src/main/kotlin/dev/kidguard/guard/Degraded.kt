@@ -42,18 +42,6 @@ object Degraded {
         if (!DegradedLogic.tell(known, last[key], now)) return
         s.degradedTold = s.degradedTold + key
         last[key] = now
-        runCatching {
-            val nm = app.getSystemService(NotificationManager::class.java)
-            val id = DegradedLogic.notifId(key)
-            val ch = Chan.open(nm, CH, app.getString(R.string.ch_degraded), NotificationManager.IMPORTANCE_HIGH)
-            val b = Notification.Builder(app, ch).setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle(title).setContentText(body).setStyle(Notification.BigTextStyle().bigText(body)).setAutoCancel(true).setOnlyAlertOnce(true)
-            if (settingsIntent != null) {
-                val pi = PendingIntent.getActivity(app, id, Intent(settingsIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                b.addAction(Notification.Action.Builder(null, app.getString(R.string.degraded_open), pi).build())
-            }
-            nm.notify(id, b.build())
-        }
         runCatching { s.log(logText, "degraded") }
     }
 

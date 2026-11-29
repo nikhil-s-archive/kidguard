@@ -598,28 +598,30 @@ input[type=range]:disabled{opacity:.45;cursor:default}
 
 a.btn.rb{padding:0;border-radius:22px}.glink{display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--pri);text-decoration:none;white-space:nowrap}.glink .si:last-child{width:14px;height:14px;opacity:.7}.glp{margin:0 0 10px}.ownr{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:0 12px}.ownr summary{cursor:pointer;color:var(--pri);font-weight:600;min-height:44px;display:flex;align-items:center;gap:8px;list-style:none}.ownr summary::-webkit-details-marker{display:none}.ownr[open] summary .si:last-child{transform:rotate(180deg)}.ownr p{margin:0 0 6px}.ownr input{width:100%;margin:0 0 12px}
 .ovsel{gap:8px}.ovsel button{flex:none}.ovk .ovck{width:22px;height:22px;flex:none;margin:0;accent-color:var(--pri,#2563eb)}.ovk .card.sel{outline:2px solid var(--pri,#2563eb);outline-offset:-2px}
-/* minimal Home grid: 4 primary cards (Location, Live notifications, Screen mirror, Camera + Audio) */
-.hm-grid{display:grid;grid-template-columns:1fr;gap:10px}
-@media(min-width:600px){.hm-grid{grid-template-columns:1fr 1fr;gap:12px}}
-.hm-card{display:flex;align-items:center;gap:14px;width:100%;min-height:76px;padding:14px 16px;background:var(--card);border:1px solid var(--stroke);border-radius:16px;box-shadow:var(--shadow);text-align:left;justify-content:flex-start;font-weight:400}
-.hm-card .hm-ic{width:44px;height:44px;border-radius:12px;background:var(--tint);color:var(--accent);display:grid;place-items:center;flex:none}
-.hm-card .hm-ic .si{width:22px;height:22px}
-.hm-card .hm-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.hm-card .hm-tx b{font-size:16px;font-weight:650;color:var(--text)}
-.hm-card .hm-tx span{font-size:13px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hm-card .hm-ch{color:var(--sub);flex:none}
+/* Home 3x2 quick grid: live screen, live camera+audio, one-way audio, location, take photo, wake screen */
+.hm-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.hm-q.tile{background:var(--card);border:1px solid var(--stroke);border-radius:16px;padding:12px 6px;min-height:88px;justify-content:center;gap:8px;box-shadow:var(--shadow)}
+.hm-q.tile b{width:42px;height:42px;border-radius:14px;background:var(--tint);border:0;color:var(--accent);box-shadow:none;font-size:20px}
+.hm-q.tile.on b{background:var(--warn);color:#fff}
+.hm-q.tile.err b{background:var(--card);border:1px solid var(--danger);color:var(--danger)}@supports (color:color-mix(in srgb,red,blue)){.hm-q.tile.err b{background:color-mix(in srgb,var(--danger) 10%,var(--card))}}
+.hm-q.tile.done b{background:var(--card);border:1px solid var(--ok);color:var(--ok)}@supports (color:color-mix(in srgb,red,blue)){.hm-q.tile.done b{background:color-mix(in srgb,var(--ok) 10%,var(--card))}}
+.hm-q.tile:not(:disabled):active{transform:scale(.97);background:var(--bg)}
+@media (hover:hover){.hm-q.tile:not(:disabled):hover{background:var(--hov);border-color:var(--hovb)}.hm-q.tile:not(:disabled):hover b{background:var(--tint);border:0;transform:none}}
+@media (max-width:380px){.hm-q.tile{padding:10px 4px;min-height:82px;font-size:11.5px}.hm-q.tile b{width:38px;height:38px;font-size:19px}}
+/* Easy tab swipe gesture transition */
+.mainc{touch-action:pan-y}
+#body.swipe-l{animation:kgSlideL .18s cubic-bezier(.2,.8,.2,1)}
+#body.swipe-r{animation:kgSlideR .18s cubic-bezier(.2,.8,.2,1)}
+@keyframes kgSlideL{from{opacity:.75;transform:translate3d(24px,0,0)}to{opacity:1;transform:none}}
+@keyframes kgSlideR{from{opacity:.75;transform:translate3d(-24px,0,0)}to{opacity:1;transform:none}}
 .hm-pill{min-height:30px;padding:0 10px;border-radius:999px;border:0;background:var(--card);color:var(--accent);font-size:12.5px;font-weight:650;gap:5px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
 .bar.warn>i{background:var(--warn)}.bar.bad>i{background:var(--danger)}
 .tile b{position:relative}.tile .n{position:absolute;top:-2px;right:-2px;min-width:18px;height:18px;border-radius:9px;background:var(--danger);color:#fff;font-size:11px;font-weight:800;line-height:18px;padding:0 5px;box-shadow:0 0 0 2px var(--bg)}
-.hm-rules{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.hm-rchip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:999px;background:var(--card);border:1px solid var(--stroke);font-size:13px;font-weight:600;color:var(--text);box-shadow:var(--shadow)}
-.hm-rchip .si{width:15px;height:15px;color:var(--accent)}
-.hm-rchip.on{border-color:var(--stroke)}.hm-rchip.off{color:var(--sub)}.hm-rchip.off .si{color:var(--sub)}
 .app.hm-app{width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--stroke);border-radius:0;padding:10px 16px;font-weight:400;justify-content:flex-start}
 .app.hm-app:first-of-type{border-top:0}
 .app.hm-app:hover{background:var(--bg)}
 .app.hm-app>.si:last-child{color:var(--sub);margin-left:auto;flex:none}
-/* More / Tools 2x4 quick grid on phones */
+/* More / Tools grid on Settings */
 .more-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px}
 @media(min-width:520px){.more-grid{grid-template-columns:repeat(4,1fr)}}
 .more-tile{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:14px;background:var(--card);border:1px solid var(--stroke);border-radius:16px;box-shadow:var(--shadow);text-align:left;justify-content:flex-start;min-height:84px;font-weight:400}

@@ -343,7 +343,7 @@ function ovMap(pins) {
 // kid page (1; 0 on the on-device page, which has no list) -> another tab (td 1) -> a screen opened from "Thêm" (td 2);
 // a past day adds {day: 1}. Back walks down that stack: sub-screen -> Thêm -> Hôm nay -> list (never past the kid on-device).
 const navLvl = () => (history.state && history.state.kg) || 0;
-const SUB_TABS = new Set(["screen", "dev", "files", "log", "rep", "hist", "set"]);
+const SUB_TABS = new Set(["screen", "dev", "files", "seen", "log", "rep", "hist", "set", "sup"]);
 let navSkip = null;   // goTab going down: the popstate that follows only relabels the entry it lands on
 function navTab(id, from) {
   try {

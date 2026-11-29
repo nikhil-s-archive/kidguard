@@ -110,7 +110,6 @@ object AccPause {
         runCatching { VpnPause.pause(ctx, pkg) }   // on that list too: the tunnel goes in the same step
         if (had.isEmpty()) {
             runCatching { s.log(R.string.log_acc_paused, label(ctx, pkg)) }
-            runCatching { Toasts.show(ctx.applicationContext, ctx.getString(R.string.acc_paused_toast), true) }
         }
         val cr = ctx.contentResolver
         val me = "${ctx.packageName}/${Acc::class.java.name}"
@@ -147,36 +146,19 @@ object AccPause {
         runCatching { VpnPause.pause(ctx, pkg) }
         if (had.isEmpty()) {
             runCatching { s.log(R.string.log_acc_self_off, label(ctx, pkg)) }
-            runCatching { Toasts.show(ctx.applicationContext, ctx.getString(R.string.acc_paused_toast), true) }
         }
         if (stopSelf) runCatching { svc.disableSelf() }
         notice(ctx)
         return had.isEmpty()
     }
 
-    /** Guard tick while [Store.accSelf]: back on (kid turned it on) / ask / give up excusing. */
+    /** Guard tick while [Store.accSelf]: back on (kid turned it on) / give up excusing silently. */
     private fun selfTick(ctx: Context, s: Store, current: String?, now: Long) {
         val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
         if (Acc.isOn(ctx)) { selfClear(ctx, s, nm, resumed = true); return }
         val st = AccPauseLogic.selfStep(current, s.rules.accPause + s.accPaused, s.accLeftAt, now)
         if (st.leftAt != s.accLeftAt) s.accLeftAt = st.leftAt
         if (st.expired) { selfClear(ctx, s, nm, resumed = false); return }   // the Guard alarm sees "accessibility off" right after
-        if (!st.ask) return
-        val key = s.accPaused.sorted().joinToString() + "|" + (now - st.leftAt) / 120_000L   // re-ask every 2 min
-        if (key == selfShown) return
-        selfShown = key
-        runCatching {
-            val ch = Chan.open(nm, "degraded", ctx.getString(R.string.ch_degraded), android.app.NotificationManager.IMPORTANCE_HIGH)
-            val i = android.content.Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            // some Settings apps scroll to / highlight this service
-            val me = "${ctx.packageName}/${Acc::class.java.name}"
-            i.putExtra(":settings:fragment_args_key", me).putExtra(":settings:show_fragment_args", android.os.Bundle().apply { putString(":settings:fragment_args_key", me) })
-            val pi = android.app.PendingIntent.getActivity(ctx, 8, i, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
-            nm.notify(NOTIF_SELF, android.app.Notification.Builder(ctx, ch).setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-                .setContentTitle(ctx.getString(R.string.self_on_t)).setContentText(ctx.getString(R.string.self_on_d))
-                .setStyle(android.app.Notification.BigTextStyle().bigText(ctx.getString(R.string.self_on_d))).setAutoCancel(true).setOnlyAlertOnce(true)   // re-ask every 2 min: sounds only if it was swiped
-                .addAction(android.app.Notification.Action.Builder(null, ctx.getString(R.string.self_on_btn), pi).build()).build())
-        }
     }
 
     private fun selfClear(ctx: Context, s: Store, nm: android.app.NotificationManager?, resumed: Boolean) {
@@ -195,7 +177,6 @@ object AccPause {
         val dev = runCatching { DevOpts.pause(svc, pkg) }.getOrDefault(false)
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ runCatching { svc.disableSelf() } }, 150)
         if (fresh || dev) {
-            runCatching { PauseNotice.show(svc, pkg, label(svc, pkg), ks) }
             relaunch(svc, pkg)
         }
         return true
@@ -265,7 +246,6 @@ object AccPause {
         val dev = runCatching { DevOpts.pause(svc, pkg) }.getOrDefault(false)   // same app may also refuse debugging
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ runCatching { svc.disableSelf() } }, 150)
         if (fresh || dev) {
-            runCatching { PauseNotice.show(svc, pkg, label(svc, pkg), ks) }   // tells afterwards what went off (no time to ask)
             if (canReopen(svc)) Degraded.clear(svc, "reopen") else {   // basic mode without "display over other apps": the reopen may be blocked
                 val l = label(svc, pkg)
                 Degraded.report(svc, "reopen", svc.getString(R.string.dg_reopen_t), svc.getString(R.string.dg_reopen_d),
@@ -349,37 +329,9 @@ object AccPause {
     private const val NOTIF_STATE = 7350
     private var shown = ""
 
-    // Covers the debugging pause too (DevOpts.pause: USB debugging + adb port 5555): owner 2026-11-18, VNeID turned 3 things
-    // off and the notification named only accessibility; "turn on now" brings all of them back (same as the parent's bankEnd).
+    /** Silent pause status: clears any stale status notification without posting one to the child. */
     @Synchronized fun notice(ctx: Context) = runCatching {
-        val s = Store.of(ctx)
-        val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
-        val acc = if (s.accSelf) emptySet() else s.accPaused; val dev = s.devApps
-        val what = buildList {
-            if (acc.isNotEmpty()) add(ctx.getString(R.string.pause_what_acc))
-            if (dev.isNotEmpty() && s.devPaused != 0) add(ctx.getString(R.string.pause_what_dev))
-            if (dev.any { it in s.rules.tcpPause } && s.adbTcp) add(ctx.getString(R.string.pause_what_tcp))
-        }
-        val apps = (acc + dev).sorted()
-        val wait = if (Policy.isOwner(ctx)) AccPauseLogic.RESUME_MS else AccPauseLogic.RESUME_BASIC_MS
-        val at = AccPauseLogic.noticeAt(buildList { if (acc.isNotEmpty()) add(s.accLeftAt); if (dev.isNotEmpty()) add(s.devLeftAt) }, wait)
-        val key = if (what.isEmpty()) "" else apps.joinToString() + "|" + what.joinToString() + "|" + at
-        if (key == shown) return@runCatching
-        shown = key
-        if (what.isEmpty()) { nm.cancel(NOTIF_STATE); return@runCatching }
-        val ch = Chan.open(nm, CH_STATE, ctx.getString(R.string.ch_accstate), android.app.NotificationManager.IMPORTANCE_LOW)
-        val min = (wait / 60_000L).toInt()
-        val b = android.app.Notification.Builder(ctx, ch).setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-            .setContentTitle(ctx.getString(R.string.acc_state_t, apps.joinToString(", ") { label(ctx, it) }))
-            .setStyle(android.app.Notification.BigTextStyle())
-            .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(at > 0L)
-        if (at > 0L) {
-            b.setContentText(ctx.getString(R.string.pause_off, what.joinToString(", ")) + " " + ctx.getString(R.string.acc_state_left)).setWhen(at).setUsesChronometer(true).setChronometerCountDown(true)
-            val pi = android.app.PendingIntent.getBroadcast(ctx, 1, android.content.Intent(ctx, AccResumeReceiver::class.java),
-                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
-            b.addAction(android.app.Notification.Action.Builder(null, ctx.getString(R.string.acc_state_now), pi).build())
-        } else b.setContentText(ctx.getString(R.string.pause_off, what.joinToString(", ")) + " " + ctx.resources.getQuantityString(R.plurals.acc_state_front, min, min))
-        nm.notify(NOTIF_STATE, b.build())
+        ctx.getSystemService(android.app.NotificationManager::class.java)?.cancel(NOTIF_STATE)
     }
 
     private fun label(ctx: Context, pkg: String) = runCatching {

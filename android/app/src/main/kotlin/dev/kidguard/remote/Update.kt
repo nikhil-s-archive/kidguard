@@ -158,9 +158,8 @@ object Update {
         if (Policy.isOwner(ctx)) { status = "installing"; installSilently(ctx, f) }
         else if (silent && installQuiet(ctx, f)) status = ""
         else {
-            status = "ready"; if (force || prefs(ctx).getString("notified", "") != tag) { notifyChild(ctx, tag); prefs(ctx).edit().putString("notified", tag).apply() }
-            // the parent asked: open the system "Update?" screen now, not only a notification (owner 2026-11-20: quiet install
-            // refused, nothing happened until he opened KidGuard and tapped Update). A blocked background start opens on next MainActivity
+            status = "ready"
+            // the parent asked: open the system "Update?" screen now; a blocked background start opens on next MainActivity
             if (force) { wanted = true; installInteractive(ctx) }
         }
         done()
@@ -295,15 +294,6 @@ object Update {
             uiStarting.set(false)
         }, "update-ui").start()
         return true
-    }
-
-    private fun notifyChild(ctx: Context, tag: String) = runCatching {
-        val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("update", ctx.getString(R.string.ch_update), NotificationManager.IMPORTANCE_DEFAULT))
-        // tap = install (MainActivity sees the action, sets [wanted], resumeUpdate opens the confirm screen): one tap, not two
-        val open = PendingIntent.getActivity(ctx, 3, Intent(ctx, MainActivity::class.java).setAction(ACTION_INSTALL), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        nm.notify(8, Notification.Builder(ctx, "update").setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle(ctx.getString(R.string.notif_update_title, tag)).setContentText(ctx.getString(R.string.notif_update_text)).setAutoCancel(true).setContentIntent(open).build())
     }
 
     /** Once, on the first screen of the new version: "Updated to vX" (null = nothing to say). */

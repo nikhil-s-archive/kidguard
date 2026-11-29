@@ -229,8 +229,7 @@ class MainActivity : Activity() {
      * child asked for that became "ready" while away goes on to the confirm screen.
      */
     private fun resumeUpdate() {
-        // after the opening animation: a toast shown during it was dropped by SystemUI (emulator 14: "window already added")
-        window.decorView.postDelayed({ Update.justUpdated(this)?.let { v -> Toasts.show(this, getString(R.string.upd_done, v), true) } }, 800)   // pref removed only when shown
+        Update.justUpdated(this)
         Update.showConfirm = { i -> ui.post { launched = true; runCatching { startActivity(i) } } }
         if (intent?.action == Update.ACTION_INSTALL) { intent.action = null; Update.wanted = true }   // the update notification's tap
         val c = Update.confirm
@@ -793,7 +792,13 @@ class MainActivity : Activity() {
      */
     private var launched = false
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) { launched = true; super.startActivityForResult(intent, requestCode, options) }
-    override fun onStop() { super.onStop(); if (!isChangingConfigurations && !launched && !isFinishing) finishAndRemoveTask() }
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !launched && !isFinishing) {
+            runCatching { LauncherSafe.syncAppIcon(this) }
+            finishAndRemoveTask()
+        }
+    }
 
     private lateinit var colRoot: LinearLayout
     private lateinit var headView: View
