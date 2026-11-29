@@ -61,10 +61,12 @@ object Call {
     fun fromRelay(g: Guard, c: JSONObject, base: String, rid: String, token: String) {
         if (c.optString("kind") == "listen") { ListenCall.fromRelay(g, c, base, rid, token); return }   // listen around: no ring, no screen
         if (c.optString("kind") == "cam") { CamCall.fromRelay(g, c, base, rid, token); return }   // live camera: no ring, no screen
+        if (c.optString("kind") == "scr") { ScrCall.fromRelay(g, c, base, rid, token); return }   // P2P live screen: no ring, no screen
         val id = c.optString("id"); if (id.isEmpty()) return
         when (c.optString("st")) {
             "ring" -> {
                 if (id == cur?.optString("id") || done.split(' ').contains(id)) return
+                ScrCall.stop("hangup", tell = false)
                 if (base.isNotEmpty()) relay = Triple(base, rid, token)   // "" = a LAN call (LanCall): its answer / end stay on the phone
                 // another call is on (a second parent): busy, never two screens
                 if (cur != null || MediaBusy.busy("call")) { post(g, "end", id, "", "busy"); return }   // cur: a 2nd parent must not replace call 1 (review 2026-11-21)

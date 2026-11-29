@@ -157,8 +157,11 @@ class Store private constructor(private val app: Context) {
      * True = just turned on.
      */
     @Synchronized fun defaultRelay(): Boolean {
-        // the old shared worker was killed: move to the new one (same id + token; the new worker binds them on the first sync)
-        if (p.getString("relayUrl", "") == Relay.OLD_URL) { p.edit().putString("relayUrl", Relay.DEFAULT_URL).apply(); return true }
+        // Legacy / previous default relays move to the configured default relay (same id + token).
+        val curUrl = p.getString("relayUrl", "")?.trim()?.trimEnd('/') ?: ""
+        if (curUrl == Relay.OLD_URL || curUrl == "https://kg-relay.99-hoangtran.workers.dev" || curUrl == "https://kidguard-relay.nikhil-s-archive.workers.dev") {
+            p.edit().putString("relayUrl", Relay.DEFAULT_URL).apply(); return true
+        }
         if (Flavor.HOME || !p.getBoolean("everPaired", false) || p.contains("relayUrl") || relayToken.isNotBlank()) return false
         val t = addToken()
         p.edit().putString("relayUrl", Relay.DEFAULT_URL).putString("relayToken", t).putString("relayId", randomHex(8)).apply()

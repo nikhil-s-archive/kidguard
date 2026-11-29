@@ -3,7 +3,7 @@
 // Runs independently of the 4 s state poll (refresh() never redraws the screen tab).
 // on: the kid the parent pressed "Start viewing" for (owner 2026-11-20: opening the tab must not start it; leaving the tab ends it)
 // k: the kid frames are being asked from now (screenStop tells that phone to stop at once)
-const scr = { rec: null, gen: 0, url: null, seq: 0, frames: [], lat: 0, liveT: null, view: true, fs: false, hud: true, err: "", msg: "", off: false, blob: null, idle: false, on: null, k: null };   // off: the last frame answer was "screen off"
+const scr = { rec: null, gen: 0, url: null, seq: 0, frames: [], lat: 0, liveT: null, view: true, fs: false, hud: true, err: "", msg: "", off: false, blob: null, idle: false, on: null, k: null, pc: null, dc: null, p2p: null, noP2p: "" };   // off: the last frame answer was "screen off"
 // Nobody touched the page for 5 min: stop asking for frames (the kid's phone keeps capturing and uploading as long as we ask,
 // and its "a parent is watching" notice stays up). One button brings the picture back.
 const SCR_IDLE = 300000;
@@ -53,9 +53,78 @@ scr.recToggle = async () => {
   const o = Object.assign(r, { cv, cx, tick: setInterval(scr.recBtn, 1000) });
   scr.rec = o; actAt = Date.now(); scr.recBtn();
 }
+scr.blobOf = d => new Blob([d], { type: d[0] === 0x52 && d[1] === 0x49 ? "image/webp" : "image/jpeg" });
+scr.p2pStop = (tell) => {
+  const me = scr.p2p, pc = scr.pc, dc = scr.dc;
+  scr.p2p = null; scr.pc = null; scr.dc = null;
+  if (dc) { try { if (tell && dc.readyState === "open") dc.send('{"t":"stop"}'); } catch {} try { dc.close(); } catch {} }
+  if (pc) { try { pc.close(); } catch {} }
+  if (tell && me && typeof vcApi === "function") vcApi(me, "/call", "POST", { op: "end", id: me.id, why: "hangup" }).catch(() => {});
+};
+scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
+  if (scr.noP2p === k.id || !st || !st.scrRtc || typeof RTCPeerConnection !== "function" || typeof vcOk !== "function" || !vcOk(k)) return;
+  if ((typeof vc !== "undefined" && vc) || (typeof earRtc !== "undefined" && earRtc) || (typeof CAM !== "undefined" && CAM.on())) return;
+  const me = { k, via: vcOk.via(k), id: vcId() };
+  scr.p2p = me;
+  let up = false, idleT = null;
+  const fail = (mark) => {
+    clearInterval(idleT);
+    const had = scr.p2p === me;
+    if (had) scr.p2pStop(true);
+    if (mark && !up) scr.noP2p = k.id;
+    if (had && up && alive() && !idle()) setTimeout(() => { if (scr.gen === gen && alive()) screenStart(); }, 600);
+  };
+  try {
+    const j = await vcApi(me, "/call?ice=1");
+    if (!alive() || scr.p2p !== me) return scr.p2pStop(false);
+    const pc = new RTCPeerConnection({ iceServers: j.ice || [] });
+    scr.pc = pc;
+    const dc = pc.createDataChannel("scr", { ordered: false, maxRetransmits: 0 });
+    dc.binaryType = "arraybuffer"; scr.dc = dc;
+    dc.onopen = () => {
+      if (!alive() || scr.p2p !== me) return scr.p2pStop(true);
+      idleT = setInterval(() => { if (!alive() || idle()) scr.p2pStop(true); }, 5000);
+    };
+    dc.onmessage = e => {
+      if (!alive() || scr.p2p !== me) return;
+      if (typeof e.data === "string") {
+        try { if (JSON.parse(e.data).t === "bye") { clearInterval(idleT); scr.p2pStop(false); } } catch {}
+        return;
+      }
+      if (!(e.data instanceof ArrayBuffer) || e.data.byteLength < 2) return;
+      const d = new Uint8Array(e.data), n = (d[0] << 8) | d[1];
+      let hd = {}; try { hd = JSON.parse(new TextDecoder().decode(d.subarray(2, 2 + n))); } catch {}
+      if (d.length > 2 + n) {
+        if (!up) { up = true; dropFallback(); }
+        showFrame(scr.blobOf(d.subarray(2 + n)), -1);
+      } else if (hd.err) { screenMsg(errText(hd.err)); screenOffErr(hd.err); }
+    };
+    dc.onclose = () => fail(false);
+    pc.oniceconnectionstatechange = () => { if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "closed") fail(true); };
+    const off = await pc.createOffer();
+    await pc.setLocalDescription(off);
+    await new Promise(res => {
+      if (pc.iceGatheringState === "complete") return res();
+      const t = setTimeout(res, 2500);
+      pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === "complete") { clearTimeout(t); res(); } };
+      pc.onicecandidate = e => { if (!e.candidate) { clearTimeout(t); res(); } };
+    });
+    if (!alive() || scr.p2p !== me) return scr.p2pStop(false);
+    const r = await vcApi(me, "/call", "POST", { op: "offer", id: me.id, kind: "scr", sdp: pc.localDescription.sdp });
+    let c = r.call, fails = 0;
+    while (alive() && scr.p2p === me && !idle()) {
+      if (!c || c.id !== me.id || c.st === "end") return fail(c && c.why === "old");
+      if (c.st === "on" && c.sdp) { await pc.setRemoteDescription({ type: "answer", sdp: c.sdp }); return; }
+      try { c = (await vcApi(me, `/call?id=${me.id}&st=ring`)).call; fails = 0; }
+      catch { if (++fails > 2) return fail(true); await sleep(1000); }
+    }
+    scr.p2pStop(true);
+  } catch (e) { fail(e && e.raw === "old"); }
+};
 function screenStop() {
   if (scr.rec) scr.rec.stop();   // saves what was recorded
   scr.gen++; clearInterval(scr.liveT); scr.liveT = null;
+  scr.p2pStop(true);
   // the phone stops capturing and drops its "parent is watching" notice now (0.9.60), not 20-45 s later
   const k = scr.k, ws = scr.ws; scr.k = null; scr.ws = null;
   if (ws) { try { ws.send('{"t":"stop"}'); } catch {} try { ws.close(1000); } catch {} }   // the worker tells the phone to stop
@@ -79,12 +148,12 @@ scr.sock = (k, gen, alive, idle) => {
     if (!alive() || !(e.data instanceof ArrayBuffer) || e.data.byteLength < 2) return;
     const d = new Uint8Array(e.data), n = (d[0] << 8) | d[1];
     let hd = {}; try { hd = JSON.parse(new TextDecoder().decode(d.subarray(2, 2 + n))); } catch {}
-    if (d.length > 2 + n) { got = true; showFrame(new Blob([d.subarray(2 + n)], { type: "image/jpeg" }), -1); }   // lag unknown here: the stat shows fps only
+    if (d.length > 2 + n) { got = true; showFrame(scr.blobOf(d.subarray(2 + n)), -1); }   // lag unknown here: the stat shows fps only
     else if (hd.err) { screenMsg(errText(hd.err)); screenOffErr(hd.err); }
   };
   ws.onclose = () => {
     if (scr.ws === ws) scr.ws = null;
-    if (scr.gen !== gen || !alive()) return;
+    if (scr.gen !== gen || !alive() || (scr.dc && scr.dc.readyState === "open")) return;
     if (!got) scr.noWs = true;   // this relay / page can't: poll from now on
     clearInterval(scr.liveT); scr.liveT = null;
     setTimeout(() => { if (scr.gen === gen && alive()) screenStart(); }, got ? 1000 : 0);
@@ -94,6 +163,7 @@ scr.sock = (k, gen, alive, idle) => {
 function screenStart() {
   if (!cur || document.hidden || scr.on !== cur) return screenCtl();
   const gen = ++scr.gen, k = cur; clearInterval(scr.liveT);
+  scr.p2pStop(true);
   // a redraw of the tab (state changed) is not somebody watching: stay paused until a tap / key (they move actAt)
   if (scr.idle && Date.now() - actAt >= SCR_IDLE) { screenCtl(); return; }
   if (scr.idle) { scr.idle = false; screenCtl(); }
@@ -103,40 +173,46 @@ function screenStart() {
   screenMsg(scr.msg || t("connecting"));
   const alive = () => scr.gen === gen && tab === "screen";
   scr.k = k;
-  let fails = 0;   // "timeout" answers in a row (the phone's capture is still waking up)
+  let fails = 0, fbOn = true;   // fbOn: stops HTTP/WS fallback once direct P2P DataChannel delivers frames
+  const dropFb = () => {
+    fbOn = false; clearInterval(scr.liveT); scr.liveT = null;
+    const w = scr.ws; scr.ws = null;
+    if (w) { try { w.send('{"t":"stop"}'); } catch {} try { w.close(1000); } catch {} }
+  };
+  scr.p2pStart(k, gen, alive, idle, dropFb);
   if (k.via === "lan") (async () => {
-    while (alive() && !idle()) {
+    while (fbOn && alive() && !idle()) {
       const t0 = performance.now();
       try {
         // a dead Wi-Fi link can hold the request open for minutes: give up after 12 s and ask again
-        const r = await fetch(base(k) + "/screen?max=720&q=50", { headers: { "X-KG-Token": k.token }, cache: "no-store", signal: quick(12000) });
+        const r = await fetch(base(k) + "/screen?max=540&q=45&fmt=webp", { headers: { "X-KG-Token": k.token }, cache: "no-store", signal: quick(12000) });
         if (!r.ok) { const j = await r.json().catch(() => ({}));
           if (j.error === "timeout" && fails < 3) { fails++; if (alive()) screenMsg(t("connecting")); await sleep(600 * 2 ** fails); continue; }   // 1.2 / 2.4 / 4.8 s
           if (alive()) { screenMsg(errText(j.error) || t("scr.cant")); screenOffErr(j.error); } await sleep(1500); continue; }
-        const blob = await r.blob(); if (!alive()) break;
+        const blob = await r.blob(); if (!fbOn || !alive()) break;
         fails = 0; showFrame(blob, performance.now() - t0);
-      } catch { if (alive()) screenMsg(t("scr.lost")); await sleep(2000); continue; }
-      await sleep(Math.max(0, 140 - (performance.now() - t0)));   // up to ~7 fps on the LAN; a slow phone just answers slower
+      } catch { if (fbOn && alive()) screenMsg(t("scr.lost")); await sleep(2000); continue; }
+      await sleep(Math.max(0, 35 - (performance.now() - t0)));   // fast LAN streaming (~12+ fps); phone pacing controls ceiling
     }
   })();
-  else if (scr.sock(k, gen, alive, idle)) {}
+  else if (scr.sock(k, gen, () => fbOn && alive(), idle)) {}
   else {
-    const ping = () => call(k, "/live", "POST", {}).catch(e => { if (alive()) screenMsg(t("errX", e.message)); });
+    const ping = () => { if (fbOn) call(k, "/live", "POST", {}).catch(e => { if (fbOn && alive()) screenMsg(t("errX", e.message)); }); };
     ping(); scr.liveT = setInterval(ping, 10000);
     (async () => {
       screenMsg(t("scr.wait"));
-      while (alive() && !idle()) {
+      while (fbOn && alive() && !idle()) {
         try {
           const r = await fetch(base(k) + "/frame?after=" + scr.seq, { headers: { "X-KG-Token": k.token }, cache: "no-store", signal: quick(20000) });   // the worker answers within ~5 s
-          if (!alive()) break;
+          if (!fbOn || !alive()) break;
           if (r.status === 204) { const e = r.headers.get("X-KG-Err");
             if (e === "timeout" && fails < 3) { fails++; screenMsg(t("scr.wait")); await sleep(600 * 2 ** fails); continue; }
             screenMsg(e ? errText(e) : scr.frames.length ? "" : t("scr.wait")); screenOffErr(e); await sleep(200); continue; }
           if (!r.ok) { const j = await r.json().catch(() => ({})); screenMsg(t("errX", j.error || "HTTP " + r.status)); await sleep(2000); continue; }
-          const blob = await r.blob(); if (!alive()) break;
+          const blob = await r.blob(); if (!fbOn || !alive()) break;
           scr.seq = +r.headers.get("X-KG-Seq") || scr.seq; fails = 0;
           showFrame(blob, +r.headers.get("X-KG-Age") || 0);
-        } catch { if (alive()) screenMsg(t("scr.retry")); await sleep(2000); }
+        } catch { if (fbOn && alive()) screenMsg(t("scr.retry")); await sleep(2000); }
       }
     })();
   }
@@ -146,6 +222,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) scree
 
 async function sendInput(o, show = m => toast("warn|" + m)) {
   if (scr.view || !cur || screenOff()) return false;
+  if (scr.dc && scr.dc.readyState === "open") { try { scr.dc.send(JSON.stringify({ t: "in", i: o })); return true; } catch {} }
   if (scr.ws && scr.ws.readyState === 1) { try { scr.ws.send(JSON.stringify({ t: "in", i: o })); return true; } catch {} }
   try {
     let r;

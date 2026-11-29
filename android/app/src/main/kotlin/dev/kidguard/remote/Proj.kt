@@ -56,8 +56,8 @@ object Proj {
         }
     }
 
-    /** A JPEG of the screen, longest side <= [maxSide]; null + [err] ("need consent" | "denied" | "timeout" | "capture failed"). Not on the main thread. */
-    fun capture(ctx: Context, maxSide: Int, quality: Int): Acc.Frame? {
+    /** One frame of the screen (JPEG or WebP), longest side <= [maxSide]; null + [err]. Not on the main thread. */
+    fun capture(ctx: Context, maxSide: Int, quality: Int, webp: Boolean = false): Acc.Frame? {
         app = ctx.applicationContext
         lastUse = System.currentTimeMillis()
         val p = mp
@@ -83,17 +83,17 @@ object Proj {
             val now = System.currentTimeMillis()
             last?.let { if (now - lastShot < ProjLogic.GAP_MS) return it }
             // nothing new from the reader = the screen did not change: the last frame is still right
-            var tries = if (last == null) 15 else 1
+            var tries = if (last == null) 30 else 1
             while (tries-- > 0) {
-                val f = grab(w, h, quality)
+                val f = grab(w, h, quality, webp)
                 if (f != null) { last = f; lastShot = System.currentTimeMillis(); err = ""; return f }
-                if (tries > 0) Thread.sleep(100)
+                if (tries > 0) Thread.sleep(40)
             }
             return last ?: run { err = "timeout"; null }
         }
     }
 
-    private fun grab(w: Int, h: Int, quality: Int): Acc.Frame? {
+    private fun grab(w: Int, h: Int, quality: Int, webp: Boolean): Acc.Frame? {
         val img = runCatching { reader?.acquireLatestImage() }.getOrNull() ?: return null
         try {
             val pl = img.planes[0]
@@ -102,9 +102,7 @@ object Proj {
                 full.copyPixelsFromBuffer(pl.buffer)
                 val b = if (full.width != img.width) Bitmap.createBitmap(full, 0, 0, img.width, img.height) else full
                 try {
-                    val out = ByteArrayOutputStream()
-                    b.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                    return Acc.Frame(out.toByteArray(), w, h)
+                    return Acc.Frame(Acc.encode(b, quality, webp), w, h)
                 } finally { if (b !== full) b.recycle() }
             } finally { full.recycle() }
         } catch (e: Throwable) { Log.w("KidGuard", "proj grab", e); return null } finally { img.close() }

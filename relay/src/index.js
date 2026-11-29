@@ -125,7 +125,7 @@ async function route(req, env) {
   const url = new URL(req.url);
   // someone opens the relay address in a browser (2026-11-20: a user read {"error":"not found"} as "broken"): say it works + what next
   if (req.method === "GET" && url.pathname === "/") return new Response(
-    `KidGuard relay: OK.\nThis address is not a page. Paste it into the parent page: search "relay", Own relay, Turn on:\n  ${url.origin}\nGuide: https://kidguard.asia/en/guide#relay\n\nRelay KidGuard: chạy tốt.\nĐây không phải trang web. Dán địa chỉ này vào trang bố mẹ: tìm "relay", Relay riêng, Bật:\n  ${url.origin}\nHướng dẫn: https://kidguard.asia/guide#relay\n`,
+    `KidGuard relay: OK.\nThis address is not a page. Open the parent page:\n  https://kidguard.nikhil-s-archive.workers.dev/\nOr paste this relay into Settings -> Relay -> Turn on:\n  ${url.origin}\n\nRelay KidGuard: chạy tốt.\nĐây không phải trang web. Mở trang phụ huynh tại:\n  https://kidguard.nikhil-s-archive.workers.dev/\nHoặc dán địa chỉ relay này vào Cài đặt -> Relay -> Bật:\n  ${url.origin}\n`,
     { headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" } });
   const th = req.method === "POST" && env.TG_BOT ? url.pathname.match(/^\/tg\/([0-9a-f]{32})$/) : null;
   if (th) return tgHook(req, env, th[1]);
@@ -677,7 +677,8 @@ export class Kid {
       if (buf.byteLength > MAX_FRAME) return json({ error: "too big" }, 413);
       const err = (req.headers.get("x-kg-err") || "").slice(0, 60);
       const jpeg = buf.byteLength ? buf : null;
-      this.frame = { seq: ++this.seq, jpeg, w: +req.headers.get("x-kg-w") || 0, h: +req.headers.get("x-kg-h") || 0, at: now, err: jpeg ? "" : err || "no frame" };
+      const ct = (req.headers.get("content-type") || "").includes("webp") ? "image/webp" : "image/jpeg";
+      this.frame = { seq: ++this.seq, jpeg, ct, w: +req.headers.get("x-kg-w") || 0, h: +req.headers.get("x-kg-h") || 0, at: now, err: jpeg ? "" : err || "no frame" };
       for (const w of this.waiters) w();
       const pars = this.parWs();   // a page on the screen socket and a phone on HTTP (older app / no socket): same message as phoneFrame
       if (pars.length) {
@@ -701,7 +702,7 @@ export class Kid {
       const f = this.frame;
       if (f && f.jpeg && f.seq > after) {
         return new Response(f.jpeg, { headers: {
-          "content-type": "image/jpeg", "cache-control": "no-store", "x-content-type-options": "nosniff",
+          "content-type": f.ct || "image/jpeg", "cache-control": "no-store", "x-content-type-options": "nosniff",
           "x-kg-seq": String(f.seq), "x-kg-w": String(f.w), "x-kg-h": String(f.h), "x-kg-age": String(Date.now() - f.at),
         } });
       }
@@ -1377,12 +1378,16 @@ export class Kid {
     if (op === "offer") {
       // the phone's own token (an old shared link) starts nothing once parents have tokens or the PIN is known
       if (phone && (Object.keys(await this.parents()).length || ((await this.s.get("pv")) || {}).h)) return json({ error: "join" }, 403);
-      if (c && c.st !== "end" && c.id !== id) return json({ error: "busy", by: c.by }, 409);
+      if (c && c.st !== "end" && c.id !== id && (c.kind !== "scr" || b.kind === "scr")) return json({ error: "busy", by: c.by }, 409);
       if (b.kind === "cam") {
         const ks = await this.getK("state");
         if (ks && ks.version && /^\d/.test(ks.version) && vOlder(ks.version, CAM_KID)) return json({ error: "old", need: CAM_KID }, 409);
       }
-      const kind = b.kind === "listen" || b.kind === "cam" ? b.kind : "";
+      if (b.kind === "scr") {
+        const ks = await this.getK("state");
+        if (!ks || !ks.scrRtc) return json({ error: "old" }, 409);
+      }
+      const kind = b.kind === "listen" || b.kind === "cam" || b.kind === "scr" ? b.kind : "";
       c = await this.callSet({ id, st: "ring", by: who || "", at: now, offer: sdp, ...(kind ? { kind } : {}),
         ...(kind === "cam" ? { face: b.face === "back" ? "back" : "front", snd: b.snd === true } : {}) });
       this.kickPhone(now);

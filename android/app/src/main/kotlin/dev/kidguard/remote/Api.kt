@@ -143,9 +143,10 @@ class Api(private val g: Guard) {
             }
             p == "/screen" && r.query["stop"] == "1" -> { Acc.stopViewing(g); Res.json("""{"ok":true}""") }   // 0.9.60: parent pressed Stop
             p == "/screen" -> {
-                val f = Acc.capture((r.query["max"]?.toIntOrNull() ?: 720).coerceIn(320, 1600), (r.query["q"]?.toIntOrNull() ?: 50).coerceIn(20, 90))
+                val webp = r.query["fmt"] == "webp"
+                val f = Acc.capture((r.query["max"]?.toIntOrNull() ?: 540).coerceIn(320, 1600), (r.query["q"]?.toIntOrNull() ?: 45).coerceIn(20, 90), webp)
                 if (f == null) Res.json(JSONObject().put("error", Acc.lastError).toString(), 503)
-                else Res(200, "image/jpeg", f.jpeg, mapOf("X-KG-W" to f.w.toString(), "X-KG-H" to f.h.toString()))
+                else Res(200, if (webp) "image/webp" else "image/jpeg", f.jpeg, mapOf("X-KG-W" to f.w.toString(), "X-KG-H" to f.h.toString()))
             }
             p == "/input" && r.method == "POST" -> Res.json(JSONObject().put("result",
                 runCatching { Acc.input(JSONObject(r.text)) }.getOrDefault("bad input")).toString())

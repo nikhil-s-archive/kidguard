@@ -819,7 +819,12 @@ sy=await S3();ck("sync carries kind cam + face + snd + SDP",sy.call&&sy.call.kin
 ck("a listen while the camera is on 409 busy",(await C("POST",{op:"offer",id:"a3".repeat(8),sdp:"v=0",kind:"listen"})).status==409);
 x=await (await C("POST",{op:"end",id:"a2".repeat(8),why:"screen off"})).json();ck("cam end keeps the camera why",x.call&&x.call.st==="end"&&x.call.why==="screen off");
 x=await (await C("POST",{op:"offer",id:"a4".repeat(8),sdp:"v=0",kind:"cam",face:"sideways"})).json();ck("cam face clamped to front, snd false",x.call&&x.call.face==="front"&&x.call.snd===false);
-await C("POST",{op:"end",id:"a4".repeat(8)});}
+await C("POST",{op:"end",id:"a4".repeat(8)});
+x=await C("POST",{op:"offer",id:"a5".repeat(8),sdp:"v=0",kind:"scr"});ck("scr offer without state.scrRtc 409 old",x.status==409&&(await x.json()).error==="old");
+await fetch(`${B}/c/${k3}/sync`,{method:"POST",headers:H(),body:JSON.stringify({state:{version:"0.9.78",scrRtc:true}})});
+x=await (await C("POST",{op:"offer",id:"a5".repeat(8),sdp:"v=0 scr",kind:"scr"})).json();ck("scr offer -> ring with kind scr",x.call&&x.call.st==="ring"&&x.call.kind==="scr");
+x=await (await C("POST",{op:"offer",id:"a6".repeat(8),sdp:"v=0 listen",kind:"listen"})).json();ck("listen supersedes active scr",x.call&&x.call.id==="a6".repeat(8)&&x.call.kind==="listen");
+await C("POST",{op:"end",id:"a6".repeat(8)});}
 { // Parent accounts: register, login, sync kids, change password, logout
   const A=(p,m,b,u,t)=>fetch(`${B}/auth${p}`,{method:m,headers:{"content-type":"application/json",...(u?{"x-kg-user":u}:{}),...(t?{"x-kg-auth":t}:{})},body:b?JSON.stringify(b):undefined});
   const kid1={id:"0123456789abcdef",token:"ab".repeat(24),name:"An",via:"relay",target:B.replace("http://","https://")};

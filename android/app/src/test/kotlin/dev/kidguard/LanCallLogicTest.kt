@@ -75,4 +75,14 @@ class LanCallLogicTest {
         // a ring that ran out frees the slot for the next offer
         assertEquals(200, LanCallLogic.post(r, offer(id2), false, "", false, LanCallLogic.RING_MS + 5).code)
     }
+
+    @Test fun scrChannelAndSupersede() {
+        val s = ring(0, "scr")
+        assertEquals("scr", s.kind)
+        // second screen session gets 409 busy, while a call/listen/cam supersedes active scr
+        assertEquals(409, LanCallLogic.post(s, offer(id2, "scr"), false, "", false, 10).code)
+        val l = LanCallLogic.post(s, offer(id2, "listen"), false, "", false, 10)
+        assertEquals(200, l.code)
+        assertEquals("listen", l.slot!!.kind)
+    }
 }

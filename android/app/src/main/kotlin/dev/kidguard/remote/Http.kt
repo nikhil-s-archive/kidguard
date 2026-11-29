@@ -108,11 +108,12 @@ class Http(private val tag: Any, private val handler: (Req) -> Res) {
             (if (res.headers.containsKey("Cache-Control")) "" else "Cache-Control: ${if (res.type == "image/png") "private, max-age=86400" else "no-store"}\r\n") + "Connection: close\r\nX-Content-Type-Options: nosniff\r\n" +
             (if (res.type.startsWith("text/html")) "X-Frame-Options: DENY\r\nContent-Security-Policy: frame-ancestors 'none'; connect-src 'self' http://*:8770; img-src 'self' data: blob: https://tile.openstreetmap.de https://tile.openstreetmap.org http://*:8770; frame-src https://maps.google.com https://www.google.com\r\n" else "") +
             res.headers.entries.joinToString("") { (k, v) -> "$k: $v\r\n" } + "\r\n"
+        it.tcpNoDelay = true
         val out = it.getOutputStream()
         val s = res.stream
         if (s == null) { out.write(head.toByteArray()); out.write(res.body); out.flush(); return }
         // a stream owns something (the mic): it must run even if the client is already gone, so it can clean up
-        val sink = try { it.tcpNoDelay = true; out.write(head.toByteArray()); out.flush(); out }
+        val sink = try { out.write(head.toByteArray()); out.flush(); out }
             catch (e: java.io.IOException) { object : java.io.OutputStream() { override fun write(b: Int) = throw java.io.IOException("closed") } }
         s(sink)
         } finally { if (held) longSlots.release() }

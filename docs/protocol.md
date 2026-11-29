@@ -271,7 +271,7 @@ The first capture / first input of a session is logged in the phone log.
 ```
 
 ### LAN (phone HTTP server, token header `X-KG-Token`)
-- `GET /api/screen?max=720&q=50` -> `200 image/jpeg` with headers `X-KG-W`, `X-KG-H`; or `503 {"error": "<lastError>"}`.
+- `GET /api/screen?max=720&q=50[&fmt=webp]` -> `200 image/jpeg` (or `image/webp` when `fmt=webp`; default `max=540`, `q=45`) with headers `X-KG-W`, `X-KG-H`; or `503 {"error": "<lastError>"}`.
 - `GET /api/screen?stop=1` (0.9.60) -> `{"ok":true}`: the parent stopped viewing; notice + projection off now.
 - `POST /api/input` body = input object -> `{"result": "ok"}` or `{"result": "<error>"}`.
 - Capacity: 16 worker threads + 32 queued connections; long-running routes (`/api/listen`, `/api/screen`, file bodies) share
@@ -823,6 +823,12 @@ The page uses it when it reaches the kid on LAN / Tailscale (`via: "lan"`) and t
 the relay as before (a LAN kid with an older app and a relay link), else "needs the relay". The channel is fixed per session.
 A plain-http LAN page can watch the camera (receive only); a video call needs the parent's camera + mic, so it still needs a
 secure page (the parent app's `127.0.0.1`, or the relay's https page). Listen on a LAN kid keeps `GET /api/listen`.
+
+### Direct P2P screen share (`kind: "scr"`, `state.scrRtc: true`)
+Same `/call` slot (relay and LAN) with `kind: "scr"` to accelerate live screen viewing via an unordered WebRTC `RTCDataChannel`
+(`"scr"`, `ordered: false, maxRetransmits: 0`, binary frames `[2-byte BE header len][JSON][WebP]` + `{t:"in", i}` inputs).
+Headless phone WebView `ui/scr.html` (`ScrCall.kt`) captures compact 540px WebP frames with backpressure (`bufferedAmount` cap)
+while LAN HTTP or Relay WS/long-poll runs until the first P2P frame arrives. Gated on `state.scrRtc === true` (`409 old` on older APKs). Any incoming `call` / `listen` / `cam` offer supersedes an active `kind: "scr"` slot cleanly.
 
 ## Instant push via FCM (v0.5, optional, relay kids only)
 - "Relay kid" = saved with `via: "relay"`, or a LAN / Tailscale kid saved with `relay {url, id, token}` (the parent app

@@ -72,8 +72,8 @@ object LanCallLogic {
             "offer" -> {
                 if (phone) return err(c, 400, "bad op")
                 if (c != null && c.id == id) return ok(c)   // a retried offer: same slot
-                if ((c != null && c.st != "end") || busy) return Out(c, 409, JSONObject().put("error", "busy").put("by", c?.by ?: ""))
-                val kind = b.optString("kind").takeIf { it == "listen" || it == "cam" } ?: ""
+                val kind = b.optString("kind").takeIf { it == "listen" || it == "cam" || it == "scr" } ?: ""
+                if ((c != null && c.st != "end" && (c.kind != "scr" || kind == "scr")) || busy) return Out(c, 409, JSONObject().put("error", "busy").put("by", c?.by ?: ""))
                 val n = Slot(id, "ring", who.take(40), now, kind, if (b.optString("face") == "back") "back" else "front",
                     kind == "cam" && b.optBoolean("snd"), offer = sdp)
                 return ok(n, tell = true)

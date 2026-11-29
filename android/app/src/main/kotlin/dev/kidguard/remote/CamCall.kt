@@ -67,6 +67,7 @@ object CamCall {
         when (c.optString("st")) {
             "ring" -> {
                 if (id == cur || done.split(' ').contains(id)) return
+                ScrCall.stop("hangup", tell = false)
                 if (base.isNotEmpty()) Call.relay = Triple(base, rid, token)   // "" = a LAN call (LanCall): its answer / end stay on the phone
                 if (Flavor.HOME) return
                 if (cur.isNotEmpty() || MediaBusy.busy("cam")) { mark(id); Thread({ Call.post(g, "end", id, "", "busy") }, "cam-busy").start(); return }

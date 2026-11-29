@@ -9,8 +9,8 @@ object WakeLogic {
 object ProjLogic {
     /** Below this API level frames come from MediaProjection (Acc.takeScreenshot is API 30+). */
     const val ACC_SHOT_API = 30
-    /** Min ms between two real frames from the projection (~1 fps: old phones, every few seconds is enough). */
-    const val GAP_MS = 1_000L
+    /** Min ms between two real frames from the projection (~8 fps). */
+    const val GAP_MS = 120L
     /** Projection stops this long after the last capture (the parent stopped viewing). */
     const val IDLE_MS = 20_000L
     /** After "Cancel" (or a dialog that never answered) wait this long before asking again. */

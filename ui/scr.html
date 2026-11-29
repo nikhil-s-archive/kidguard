@@ -1,0 +1,71 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<!-- Direct WebRTC DataChannel live screen stream (child phone side): headless WebView (ScrCall.kt)
+     loads https://appassets.androidplatform.net/scr.html, opens a peer connection from KG.offer(),
+     streams compact WebP frames via same-origin /frame over an unordered DataChannel, and forwards
+     parent touch/key inputs to KG.input(). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self'">
+<title>KidGuard</title></head><body>
+<script>
+"use strict";
+const O = JSON.parse(KG.offer() || "null");
+let pc = null, dc = null, over = false;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+function end(why, tell) {
+  if (over) return; over = true;
+  try { if (dc && dc.readyState === "open") dc.send(JSON.stringify({ t: "bye" })); } catch {}
+  try { if (dc) dc.close(); } catch {}
+  try { if (pc) pc.close(); } catch {}
+  if (tell) try { KG.signal("end", "", why); } catch {}
+  setTimeout(() => KG.close(why), 250);
+}
+window.kgEnd = why => end(why || "hangup", false);
+async function gather(p) {
+  if (p.iceGatheringState === "complete") return;
+  await new Promise(res => {
+    const t = setTimeout(res, 2500);
+    p.onicegatheringstatechange = () => { if (p.iceGatheringState === "complete") { clearTimeout(t); res(); } };
+    p.onicecandidate = e => { if (!e.candidate) { clearTimeout(t); res(); } };
+  });
+}
+async function pump(ch) {
+  while (!over && ch.readyState === "open") {
+    if (ch.bufferedAmount > 196608) { await wait(25); continue; }
+    let r;
+    try { r = await fetch("/frame", { cache: "no-store" }); } catch { break; }
+    if (!r.ok) break;
+    const buf = await r.arrayBuffer();
+    if (over || ch.readyState !== "open") break;
+    if (buf.byteLength > 2) { try { ch.send(buf); } catch { break; } await wait(40); }
+    else await wait(70);
+  }
+}
+(async () => {
+  if (!O) return end("", false);
+  try {
+    pc = new RTCPeerConnection({ iceServers: O.ice || [] });
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "closed") end("failed", true);
+    };
+    pc.ondatachannel = ev => {
+      dc = ev.channel; dc.binaryType = "arraybuffer";
+      dc.onopen = () => pump(dc);
+      dc.onclose = () => end("hangup", true);
+      dc.onmessage = ev => {
+        if (typeof ev.data !== "string") return;
+        let m; try { m = JSON.parse(ev.data); } catch { return; }
+        if (m.t === "in" && m.i) KG.input(JSON.stringify(m.i));
+        else if (m.t === "stop" || m.t === "bye") end("hangup", true);
+      };
+    };
+    await pc.setRemoteDescription({ type: "offer", sdp: O.sdp });
+    const ans = await pc.createAnswer();
+    await pc.setLocalDescription(ans);
+    await gather(pc);
+    if (over) return pc.close();
+    const r = JSON.parse(KG.signal("answer", pc.localDescription.sdp, "") || "{}");
+    if (r.error) end("failed", false);
+  } catch { end("failed", true); }
+})();
+</script>
+</body></html>

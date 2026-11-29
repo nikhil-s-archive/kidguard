@@ -503,7 +503,7 @@ const qrSvg = text => {   // dark modules on a white quiet zone: scanners need d
     const q = qrcode(0, "M"); q.addData(text, "Byte"); q.make();
     const n = q.getModuleCount(); let d = "";
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + 4} ${r + 4}h1v1h-1z`;
-    return `<svg viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${n + 8}" height="${n + 8}" viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
   } catch { return ""; }
 };
 const totpHtml = s => `<div class="alert warn" style="margin-top:10px">${s.phase === "sent" && s.queued && !(st && st.totpOn && Date.now() - lastSeen() < 120000) ? `<p><b>${ic("clock")} ${t("totp.queued")}</b></p>` : ""}<b>${ic("key-round")} ${t("totp.addNow")}</b> ${t("totp.once")}

@@ -531,31 +531,42 @@ class Acc : AccessibilityService() {
             NavGest.restore(ctx)
         }
 
-        /** Pause between two relay frames: projection frames (API < 30) come at most once a second. */
-        fun frameGapMs(): Long = if (ProjLogic.useProjection(Build.VERSION.SDK_INT)) ProjLogic.GAP_MS else 333
+        /** Pause between two live frames (projection on API < 30, AccessibilityService on 30+). */
+        fun frameGapMs(): Long = if (ProjLogic.useProjection(Build.VERSION.SDK_INT)) ProjLogic.GAP_MS else 80L
 
-        /** One JPEG of the screen, longest side <= [maxSide]. Blocks up to 3 s. Null + [lastError] when it cannot. */
-        fun capture(maxSide: Int = 720, quality: Int = 50): Frame? {
+        /** Compresses [b] to JPEG or WebP (lossy) for streaming. Shared by [Acc] and [Proj]. */
+        @Suppress("DEPRECATION")
+        fun encode(b: Bitmap, quality: Int, webp: Boolean): ByteArray {
+            val out = ByteArrayOutputStream()
+            val fmt = if (!webp) Bitmap.CompressFormat.JPEG
+            else if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY
+            else Bitmap.CompressFormat.WEBP
+            b.compress(fmt, quality, out)
+            return out.toByteArray()
+        }
+
+        /** One frame of the screen (JPEG or WebP), longest side <= [maxSide]. Blocks up to 3 s. Null + [lastError] when it cannot. */
+        fun capture(maxSide: Int = 720, quality: Int = 50, webp: Boolean = false): Frame? {
             val svc = running ?: run { lastError = "acc off"; return null }
             if (Looper.myLooper() == Looper.getMainLooper()) { lastError = "busy"; return null }
             if (!(svc.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive) { lastError = "screen off"; return null }
             // Android 8-10: no takeScreenshot, frames come from MediaProjection (child consents once, see Proj.kt)
             if (ProjLogic.useProjection(Build.VERSION.SDK_INT)) {
-                val f = Proj.capture(svc, maxSide, quality)
+                val f = Proj.capture(svc, maxSide, quality, webp)
                 if (f == null) lastError = Proj.err else { lastError = ""; noteViewing(svc) }
                 return f
             }
             synchronized(lock) {
-                val key = "$maxSide/$quality"
+                val key = "$maxSide/$quality/$webp"
                 val now = System.currentTimeMillis()
-                lastFrame?.let { if (now - lastFrameAt < 350 && key == lastFrameKey) { noteViewing(svc); return it } }
-                val f = shoot(svc, maxSide, quality)
+                lastFrame?.let { if (now - lastFrameAt < 60 && key == lastFrameKey) { noteViewing(svc); return it } }
+                val f = shoot(svc, maxSide, quality, webp)
                 if (f != null) { lastFrame = f; lastFrameAt = System.currentTimeMillis(); lastFrameKey = key; lastError = ""; noteViewing(svc) }
                 return f
             }
         }
 
-        private fun shoot(svc: Acc, maxSide: Int, quality: Int): Frame? {
+        private fun shoot(svc: Acc, maxSide: Int, quality: Int, webp: Boolean): Frame? {
             var bmp: Bitmap? = null
             var err = ""
             val latch = CountDownLatch(1)
@@ -582,9 +593,8 @@ class Acc : AccessibilityService() {
                 val (w, h) = realSize(svc)
                 val k = maxSide.toFloat() / maxOf(b.width, b.height)
                 val s = if (k < 1f) Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true) else b
-                val out = ByteArrayOutputStream()
-                try { s.compress(Bitmap.CompressFormat.JPEG, quality, out) } finally { if (s !== b) s.recycle() }
-                return Frame(out.toByteArray(), w, h)
+                val data = try { encode(s, quality, webp) } finally { if (s !== b) s.recycle() }
+                return Frame(data, w, h)
             } catch (e: Throwable) { lastError = "capture failed"; return null } finally { b.recycle() }
         }
 

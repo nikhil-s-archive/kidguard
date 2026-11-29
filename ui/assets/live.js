@@ -122,9 +122,10 @@ function updateLive() {
   const RANK = { bad: 0, warn: 1 }, B2 = B.filter(x => !(x[3] && banHid.has(x[3]))).map((x, i) => [x, i]).sort((a, c) => ((RANK[a[0][0]] ?? 2) - (RANK[c[0][0]] ?? 2)) || a[1] - c[1]).map(x => x[0]);
   const ban = x => `<div class="ban t-${x[0]}" role="status"><span class="bi">${ic(x[1])}</span><div class="x">${x[2]}${x[4] ? ` <button type="button" class="banlink" data-band="${x[3]}">${t("ban.why")}</button>` : ""}</div>${x[5] || ""}${x[4] ? `<button type="button" class="banx" data-banx="${x[3]}" aria-label="${esc(t("ban.hide"))}" title="${esc(t("ban.hide"))}">${ic("x")}</button>` : ""}</div>`;
   const strip = $("#strip") ? "" : stripHtml();   // home has its own spot under the grid buttons
-  const showAllBans = banAll || tab === "home";
+  const btmBans = tab === "home" || tab === "where" || tab === "apps" || tab === "rules";
+  const showAllBans = banAll || btmBans;
   el.innerHTML = sosHtml() + ciHtml() + strip + (showAllBans ? B2 : B2.slice(0, 1)).map(ban).join("")
-    + (tab !== "home" && B2.length > 1 ? `<button type="button" class="more-ban" id="banMore" aria-expanded="${banAll}">${ic(banAll ? "chevron-down" : "chevron-right")} ${banAll ? t("ban.less") : t("ban.more", B2.length - 1)}</button>` : "");
+    + (!btmBans && B2.length > 1 ? `<button type="button" class="more-ban" id="banMore" aria-expanded="${banAll}">${ic(banAll ? "chevron-down" : "chevron-right")} ${banAll ? t("ban.less") : t("ban.more", B2.length - 1)}</button>` : "");
   el.querySelectorAll("[data-band]").forEach(x => x.onclick = () => { const d = B.find(y => y[3] === x.dataset.band); if (d) ask(d[4], "OK", false, "", "", null, d[2]); });
   el.querySelectorAll("[data-banx]").forEach(x => x.onclick = () => { banHid.add(x.dataset.banx); updateLive(); });
   if ($("#goneDel")) $("#goneDel").onclick = forgetKid;

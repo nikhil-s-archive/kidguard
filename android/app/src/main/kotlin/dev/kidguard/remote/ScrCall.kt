@@ -1,0 +1,155 @@
+package dev.kidguard
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.util.concurrent.Executors
+import java.util.zip.CRC32
+
+/**
+ * Direct P2P WebRTC DataChannel live screen stream (`call.kind == "scr"`).
+ * Reuses the `/call` signaling slot (relay or LAN) to open a direct DataChannel ("scr") from the phone's headless
+ * WebView (ui/scr.html) to the parent's browser: frames go phone -> parent without waiting on HTTP polls or relay hops,
+ * paced automatically by the DataChannel buffer, and parent touch/key inputs come straight back over the same channel.
+ * Requires no extra permissions beyond Accessibility/Projection used by [Acc.capture].
+ */
+object ScrCall {
+    private const val MAX_MS = 10 * 60_000L
+    @Volatile private var cur = ""
+    @Volatile private var offer: JSONObject? = null
+    @Volatile private var done = ""
+    @Volatile private var app: Context? = null
+    private var web: WebView? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val cap = Runnable { stop("timeout") }
+    private val inputRun = Executors.newSingleThreadExecutor { Thread(it, "scr-in").apply { isDaemon = true } }
+    private val frameLock = Object()
+    private var lastSig = -1L
+    private var lastAt = 0L
+    private var lastErr = ""
+
+    val active get() = cur.isNotEmpty()
+
+    /** From [Call.fromRelay] when `call.kind == "scr"`. */
+    fun fromRelay(g: Guard, c: JSONObject, base: String, rid: String, token: String) {
+        val id = c.optString("id"); if (id.isEmpty()) return
+        when (c.optString("st")) {
+            "ring" -> {
+                if (Flavor.HOME) return
+                if (id == cur || done.split(' ').contains(id)) return
+                if (base.isNotEmpty()) Call.relay = Triple(base, rid, token)
+                if (cur.isNotEmpty() || Call.cur != null || ListenCall.active || CamCall.active) {
+                    Thread({ Call.post(g, "end", id, "", "busy") }, "scr-busy").start()
+                    return
+                }
+                cur = id; offer = c; app = g.applicationContext
+                synchronized(frameLock) { lastSig = -1L; lastAt = 0L; lastErr = "" }
+                main.post { startWeb(g.applicationContext) }
+                main.postDelayed(cap, MAX_MS)
+            }
+            "end" -> if (id == cur) stop(c.optString("why"), tell = false)
+        }
+    }
+
+    private fun mark(id: String) { done = (done.split(' ').takeLast(4) + id).joinToString(" ") }
+
+    /** Ends the P2P screen session and stops viewing notice / projection when idle. Safe to call twice. */
+    fun stop(why: String, tell: Boolean = true) {
+        val ctx = app ?: return
+        val id = synchronized(this) { val i = cur; cur = ""; i }
+        if (id.isEmpty()) return
+        mark(id)
+        main.removeCallbacks(cap)
+        main.post {
+            val w = web; web = null
+            if (w != null) {
+                runCatching { w.evaluateJavascript("kgEnd('')", null) }
+                main.postDelayed({ runCatching { w.destroy() } }, 500)
+            }
+        }
+        if (tell) Thread({ Call.post(ctx, "end", id, "", why.ifEmpty { "hangup" }) }, "scr-end").start()
+        Acc.stopViewing(ctx)
+    }
+
+    /** Captures one WebP frame for the P2P DataChannel, skipping unchanged frames until [LiveLogic.RESEND_MS]. */
+    private fun nextPacket(): ByteArray {
+        val f = Acc.capture(540, 45, webp = true)
+        val now = System.currentTimeMillis()
+        synchronized(frameLock) {
+            if (f != null) {
+                val crc = CRC32().apply { update(f.jpeg) }.value
+                if (!LiveLogic.send(crc != lastSig, now - lastAt)) return ByteArray(0)
+                lastSig = crc; lastAt = now; lastErr = ""
+                return LiveLogic.wsFrame(f.w, f.h, "", f.jpeg)
+            }
+            val err = Acc.lastError
+            if (err != "busy" && LiveLogic.send(err != lastErr, now - lastAt)) {
+                lastErr = err; lastAt = now; lastSig = -1L
+                return LiveLogic.wsFrame(0, 0, err.take(60), null)
+            }
+            return ByteArray(0)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    private fun startWeb(ctx: Context) {
+        if (cur.isEmpty() || web != null) return
+        runCatching {
+            val w = WebView(ctx).apply {
+                settings.javaScriptEnabled = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                addJavascriptInterface(Bridge(ctx), "KG")
+                webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
+                        val u = r.url
+                        if (u.scheme != "https" || u.host != "appassets.androidplatform.net")
+                            return WebResourceResponse("text/plain", "utf-8", 404, "no", emptyMap(), null)
+                        return when (u.path) {
+                            "/scr.html" -> runCatching { WebResourceResponse("text/html", "utf-8", ctx.assets.open("scr.html")) }.getOrNull()
+                            "/frame" -> {
+                                if (cur.isEmpty()) return WebResourceResponse("text/plain", "utf-8", 410, "gone", emptyMap(), null)
+                                val pkt = nextPacket()
+                                WebResourceResponse("application/octet-stream", null, 200, "OK",
+                                    mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(pkt))
+                            }
+                            else -> WebResourceResponse("text/plain", "utf-8", 404, "no", emptyMap(), null)
+                        }
+                    }
+                    override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true
+                }
+            }
+            web = w
+            w.onResume(); w.resumeTimers()
+            w.loadUrl(Call.ORIGIN + "/scr.html")
+        }.onFailure { Log.w("KidGuard", "scr webview", it); stop("failed") }
+    }
+
+    private class Bridge(private val ctx: Context) {
+        @JavascriptInterface fun offer(): String {
+            val c = ScrCall.offer ?: return ""
+            return JSONObject().put("id", c.optString("id")).put("sdp", c.optString("sdp"))
+                .put("ice", c.optJSONArray("ice") ?: JSONArray()).toString()
+        }
+        @JavascriptInterface fun signal(op: String, sdp: String, why: String): String {
+            val i = cur; if (i.isEmpty()) return """{"error":"no session"}"""
+            if (op != "answer" && op != "end") return """{"error":"bad op"}"""
+            return Call.post(ctx, op, i, sdp, why)
+        }
+        @JavascriptInterface fun input(json: String) {
+            if (cur.isEmpty()) return
+            inputRun.execute { runCatching { Acc.input(JSONObject(json)) } }
+        }
+        @JavascriptInterface fun close(why: String) { stop(why, tell = false) }
+    }
+}

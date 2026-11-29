@@ -383,16 +383,16 @@ class Relay(private val g: Guard) {
             var live = false
             var gap = 0L
             try {
-                val f = Acc.capture(720, 50)
+                val f = Acc.capture(540, 45, webp = true)
                 val c = open("$base/c/$rid/frame", token).apply {
                     if (f != null) {
-                        setRequestProperty("Content-Type", "image/jpeg")
+                        setRequestProperty("Content-Type", "image/webp")
                         setRequestProperty("X-KG-W", f.w.toString()); setRequestProperty("X-KG-H", f.h.toString())
                     } else {
                         val err = Acc.lastError
                         setRequestProperty("X-KG-Err", err.take(60).filter { it.code in 32..126 })
-                        // "busy" = another capture is running: try again at once; acc/screen off: long gap
-                        gap = if (err == "busy") 150 else 1_000
+                        // "busy" = another capture is running: try again shortly; acc/screen off: long gap
+                        gap = if (err == "busy") 60 else 1_000
                     }
                 }
                 try {
@@ -409,7 +409,7 @@ class Relay(private val g: Guard) {
                 gap = 1_000
             }
             if (!live) { Acc.stopViewing(g); return }   // parent pressed Stop / stopped asking: notice + projection off now
-            val wait = maxOf(gap, if (gap == 150L) 0 else Acc.frameGapMs() - (System.currentTimeMillis() - t0))
+            val wait = maxOf(gap, if (gap == 60L) 0 else Acc.frameGapMs() - (System.currentTimeMillis() - t0))
             if (wait > 0) Thread.sleep(wait)
         }
     }
@@ -430,7 +430,7 @@ class Relay(private val g: Guard) {
                 val t0 = System.currentTimeMillis()
                 if (liveStop || t0 - liveOk > LiveLogic.LIVE_OK_MS) { Acc.stopViewing(g); return true }
                 if (!ws.open) return false
-                val f = Acc.capture(720, 50)
+                val f = Acc.capture(540, 45, webp = true)
                 var gap = 0L
                 if (f != null) {
                     crc.reset(); crc.update(f.jpeg); val sig = crc.value
@@ -440,13 +440,13 @@ class Relay(private val g: Guard) {
                     }
                 } else {
                     val err = Acc.lastError
-                    gap = if (err == "busy") 150 else 1_000
+                    gap = if (err == "busy") 60 else 1_000
                     if (err != "busy" && LiveLogic.send(err != lastErr, t0 - lastAt)) {
                         if (!ws.sendBinary(LiveLogic.wsFrame(0, 0, err.take(60), null))) return false
                         lastErr = err; lastAt = t0; lastSig = -1
                     }
                 }
-                val wait = maxOf(gap, if (gap == 150L) 0 else Acc.frameGapMs() - (System.currentTimeMillis() - t0))
+                val wait = maxOf(gap, if (gap == 60L) 0 else Acc.frameGapMs() - (System.currentTimeMillis() - t0))
                 if (wait > 0) Thread.sleep(wait)
             }
         } finally { ws.onLive = null; ws.onInputs = null }
@@ -466,11 +466,10 @@ class Relay(private val g: Guard) {
             try { c.outputStream.use { it.write("{}".toByteArray()) }; c.responseCode in 200..299 } finally { c.disconnect() }
         }.getOrDefault(false)
 
-        /** [forget] with a second chance: the other name of the shared relay (some networks filter *.workers.dev), then the first again after 2 s. */
+        /** [forget] with a second chance after 2 s. */
         fun forgetRetry(base: String, rid: String, token: String): Boolean {
             if (forget(base, rid, token)) return true
-            val b = base.trim().trimEnd('/')
-            if (b.equals(DEFAULT_URL, true) && forget(ALT_URL, rid, token)) return true
+            other(base)?.let { if (forget(it, rid, token)) return true }
             runCatching { Thread.sleep(2_000) }
             return forget(base, rid, token)
         }
@@ -507,11 +506,11 @@ class Relay(private val g: Guard) {
         const val DEFAULT_URL = "https://kg-relay.nikhil-s-archive.workers.dev"
         /** the killed worker (docs/decisions/remote.md 2026-11-17): Store.defaultRelay moves a phone off it, same id/token */
         const val OLD_URL = "https://kidguard.99-hoangtran.workers.dev"
-        /** The same worker on our own domain (2026-11-20): some networks filter *.workers.dev. Never stored: [base] swaps to it. */
+        /** Alternate relay swap is disabled for the custom default relay; kept for legacy upstream URLs if configured. */
         const val ALT_URL = "https://relay.kidguard.asia"
         /** True = the other name of the shared relay answers, this one did not (set by the sync loop, read by Files etc.). */
         @Volatile var useAlt = false
-        fun other(u: String): String? = when (u.trim().trimEnd('/')) { DEFAULT_URL -> ALT_URL; ALT_URL -> DEFAULT_URL; else -> null }
+        fun other(u: String): String? = when (u.trim().trimEnd('/')) { "https://kg-relay.99-hoangtran.workers.dev" -> ALT_URL; ALT_URL -> "https://kg-relay.99-hoangtran.workers.dev"; else -> null }
         /** The address to call for a stored relay url: the other name of the shared relay while [useAlt]. */
         fun base(stored: String): String { val u = stored.trim().trimEnd('/'); return if (useAlt) other(u) ?: u else u }
     }

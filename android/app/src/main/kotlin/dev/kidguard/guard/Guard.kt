@@ -217,7 +217,7 @@ class Guard : Service() {
         runCatching { unregisterReceiver(userPresent) }
         runCatching { contentResolver.unregisterContentObserver(locObserver) }
         runCatching { contentResolver.unregisterContentObserver(dnsObserver) }
-        Listen.stopAll(); CamCall.stop("hangup"); Proj.stop(this); Ring.stop(this)
+        Listen.stopAll(); CamCall.stop("hangup"); ScrCall.stop("hangup"); Proj.stop(this); Ring.stop(this)
         wifiLock(false); motionOff()
         http?.stop(); LanAd.stop(); relay?.stop(); relayPair?.stop(); Tg.stop()
         work.looper.quitSafely()
@@ -560,6 +560,7 @@ class Guard : Service() {
         return JSONObject()
             .put("id", store.id).put("t", now).put("day", today)
             .put("model", "${Build.MANUFACTURER} ${Build.MODEL}").put("android", Build.VERSION.RELEASE).put("sdk", Build.VERSION.SDK_INT).put("version", BuildConfig.VERSION_NAME)
+            .put("scrRtc", !Flavor.HOME)
             .put("pairUntil", store.pairOpenUntil())
             .put("pinResetAt", store.pinResetAt)
             .put("totpOn", store.totpSecret.isNotBlank()).put("unlockUntil", store.unlockUntil.takeIf { it > now } ?: 0)
@@ -879,7 +880,7 @@ class Guard : Service() {
         work.postAtFrontOfQueue {
             stopped = true
             work.removeCallbacks(loopRun); work.removeCallbacks(pokeRun)
-            Listen.stopAll(); CamCall.stop("hangup"); Monitoring.release(this); NotifSync.clear(); LocNag.clear(this); RemoteSnap.clear(this); CamClip.clear(this); runCatching { store.clearListenHist() }; Sms.clear(this); Proj.stop(this); Ring.stop(this); wifiLock(false); motionOff(); FixPerms.release(this)
+            Listen.stopAll(); CamCall.stop("hangup"); ScrCall.stop("hangup"); Monitoring.release(this); NotifSync.clear(); LocNag.clear(this); RemoteSnap.clear(this); CamClip.clear(this); runCatching { store.clearListenHist() }; Sms.clear(this); Proj.stop(this); Ring.stop(this); wifiLock(false); motionOff(); FixPerms.release(this)
             // C8: the parents hear of it (event -> relay + Telegram) BEFORE the tokens go; the relay creds are kept for the forget call
             val creds = Triple(store.relayUrl, store.relayId, store.relayToken)
             runCatching {

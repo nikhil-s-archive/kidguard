@@ -236,12 +236,11 @@ const gLink = (id, k = "gd.open") => `<a class="glink" href="${SITE}${lang === "
 const httpsOrigin = v => { try { const u = new URL(v); return u.protocol === "https:" ? u.origin : ""; } catch { return ""; } };
 let RELAY = DEFAULT_RELAY;
 const OLD_RELAY = "https://kidguard.99-hoangtran.workers.dev";   // killed 2026-11-17 (docs/decisions/remote.md): read as DEFAULT_RELAY
-try { RELAY = httpsOrigin(localStorage.getItem("kg.relay") || "") || RELAY; if (RELAY === OLD_RELAY) RELAY = DEFAULT_RELAY; } catch {}
-const setRelay = r => { r = httpsOrigin(r || ""); if (!r) return; RELAY = r; try { localStorage.setItem("kg.relay", r); } catch {} };
-/** A browser relay kid's relay: its own (target), else this page's. */
-const relayOf = k => { const t = k && k.target, u = t === OLD_RELAY ? DEFAULT_RELAY : t || RELAY; return relayOf.alt ? relayOf.swap(u) : u; };
-// the shared relay also answers on our own domain (2026-11-20): a network filtering *.workers.dev gets the other name (call1)
-relayOf.swap = u => u === "https://kg-relay.99-hoangtran.workers.dev" ? "https://relay.kidguard.asia" : u === "https://relay.kidguard.asia" ? "https://kg-relay.99-hoangtran.workers.dev" : u;
+const relayOf = k => { const u = relayOf.norm((k && k.target) || RELAY); return relayOf.alt ? relayOf.swap(u) : u; };
+relayOf.norm = u => (u === OLD_RELAY || u === "https://kg-relay.99-hoangtran.workers.dev" || u === "https://kidguard-relay.nikhil-s-archive.workers.dev") ? DEFAULT_RELAY : u;
+try { RELAY = relayOf.norm(httpsOrigin(localStorage.getItem("kg.relay") || "") || RELAY); } catch {}
+const setRelay = r => { r = httpsOrigin(r || ""); if (!r) return; RELAY = relayOf.norm(r); try { localStorage.setItem("kg.relay", RELAY); } catch {} };
+relayOf.swap = u => u;
 /** The relay a pasted / scanned link names: #r=, else (a link to the website) the page's relay, else the link's own origin (an old relay link). */
 const relayOfLink = (u, h) => httpsOrigin(h.get("r") || "") || (u.origin === SITE || u.origin === OLD_SITE || u.origin === "https://kidguard.asia" || u.origin === location.origin ? RELAY : u.origin);
 /** The link that always opens: the website's /go page (core.js goBoot); r= only for a relay other than the author's. */
@@ -503,12 +502,13 @@ async function boot() {
   if (navLvl()) try { history.replaceState(null, ""); } catch {}   // a reload keeps the old entry state
   if (APP) return appBoot();
   if (LOCAL) return localBoot();
-  // a link from the child: #c=<id>&k=<token>&n=<name>[&r=<relay>]
-  const h = new URLSearchParams(location.hash.slice(1));
+  // a link from the child: #c=<id>&k=<token>&n=<name>[&r=<relay>] (also accept ? fallback if scanner stripped #)
+  const rawHash = location.hash.slice(1) || location.search.slice(1);
+  const h = new URLSearchParams(rawHash);
   if (h.get("r")) setRelay(h.get("r"));
   // QR from the child's screen: #pair=<6 digits> prefills the code; drop the hash so a reload does not reuse it
   const pc = /^\d{6}$/.test(h.get("pair") || "") ? h.get("pair") : "";
-  if (h.has("pair")) history.replaceState(null, "", location.pathname + location.search);
+  if (h.has("pair")) history.replaceState(null, "", location.pathname);
   // from a relay /go link: this phone's own page with the relay token (also a LAN token on the phone)
   if (h.get("inv") && h.get("rc")) { const o = inviteOf(h); if (o) { history.replaceState(null, "", location.pathname + location.search); isRelayOrigin = true; return inviteScreen(o); } }
   if (/^[0-9a-f]{48}$/.test(h.get("lk") || "")) return lanFromGo(h);
@@ -644,7 +644,7 @@ const anyCard = () => `<div class="card"><h2>${ic("globe")} ${t("any.h")}</h2><p
   <input id="ap2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="${esc(t("pair.pin2"))}" aria-label="${esc(t("pair.pin2"))}">
 </div>
   <details class="ownr"${!APP && RELAY !== DEFAULT_RELAY ? " open" : ""}><summary>${ic("link")} <span class="sp">${t("any.own")}</span>${ic("chevron-down")}</summary><p class="mute">${t("any.ownP")} ${gLink("relay", "gd.relay")}</p>
-  <input id="aR" type="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://kidguard.….workers.dev" aria-label="${esc(t("any.own"))}" value="${!APP && RELAY !== DEFAULT_RELAY ? esc(RELAY) : ""}"></details>
+  <input id="aR" type="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://kg-relay.nikhil-s-archive.workers.dev" aria-label="${esc(t("any.own"))}" value="${!APP && RELAY !== DEFAULT_RELAY ? esc(RELAY) : ""}"></details>
   <button class="pri" id="aGo" style="width:100%;margin-top:12px">${ic("globe")} ${t("pair.go")}</button><p class="err" id="eA"></p></div>`;
 function anyWire() {
   const go = $("#aGo"); if (!go) return;
@@ -733,7 +733,7 @@ addScreen.far = (code, miss) => {
 // Internet (pros and cons on each); not found within 5 s / no Wi-Fi on the kid -> straight to the Internet way.
 addScreen.pick = async (code, lan) => {
   addScreen.enter();
-  if (!lan) return addScreen.far(code);
+  if (!lan || (!APP && location.protocol === "https:" && /^http:/.test(lan))) return addScreen.far(code);
   reScreen = null;
   $("#app").innerHTML = head(t("addKid"), true) + `<div class="card"><p><i class="spin"></i> ${t("pk.look")}</p></div>`;
   addScreen.bk();
@@ -782,7 +782,7 @@ function inviteScreen(o) {
 // the one parser for a relay link (typed, pasted or scanned): https + #c=<id>&k=<token>[&n=<name>]; anything else is refused
 function addRelayLink(text) {
   try {
-    const u = new URL(String(text).trim()), h = new URLSearchParams(u.hash.slice(1));
+    const u = new URL(String(text).trim()), h = new URLSearchParams(u.hash.slice(1) || u.search.slice(1));
     if (u.protocol === "https:" && h.get("inv")) { const o = inviteOf(h); if (!o) return false; inviteScreen(o); return true; }
     if (u.protocol !== "https:" || !h.get("c") || !h.get("k")) return false;
     const k = { id: h.get("c"), token: h.get("k"), name: h.get("n") || t("kid"), via: "relay", target: relayOfLink(u, h) };
@@ -795,11 +795,16 @@ function addRelayLink(text) {
 window.kgScan = o => {
   if (o && o.st === "none") return toast("err|" + t("scan.noQr"));
   if (!o || !o.text) return;
-  if (addRelayLink(o.text)) return;
+  const raw = String(o.text).trim();
+  if (/^\d{6}$/.test(raw) && anyOk()) return addScreen.far(raw);
+  if (addRelayLink(raw)) return;
   try {
-    const u = new URL(o.text.trim()), h = new URLSearchParams(u.hash.slice(1)), c = h.get("pair") || "", l = h.get("lan") || "";
+    const u = new URL(raw), h = new URLSearchParams(u.hash.slice(1) || u.search.slice(1)), c = h.get("pair") || "", l = h.get("lan") || "";
     if (u.protocol === "https:" && /^\d{6}$/.test(c)) return addScreen.pick(c, /^[A-Za-z0-9.-]+:\d{1,5}$/.test(l) ? "http://" + l : "");
-    if (u.protocol === "http:" && /^[A-Za-z0-9.-]+$/.test(u.hostname) && /^\d{6}$/.test(c)) return lanHello("http://" + u.hostname + ":" + (u.port || 8770), c);
+    if (u.protocol === "http:" && /^[A-Za-z0-9.-]+$/.test(u.hostname) && /^\d{6}$/.test(c)) {
+      if (!APP && location.protocol === "https:") return addScreen.far(c);
+      return lanHello("http://" + u.hostname + ":" + (u.port || 8770), c);
+    }
   } catch {}
   toast("err|" + t("scan.bad"));
 };
@@ -982,7 +987,7 @@ const auth = {
         <input id="auP1" type="password" autocomplete="${up ? "new-password" : "current-password"}" placeholder="${esc(t("auth.pw"))}" aria-label="${esc(t("auth.pw"))}">
         ${up ? `<input id="auP2" type="password" autocomplete="new-password" placeholder="${esc(t("auth.pw2"))}" aria-label="${esc(t("auth.pw2"))}">` : ""}</div>
         <p class="mute" style="font-size:12px;margin:4px 0 8px">${t(up ? "auth.userH" : "auth.p")}</p>
-        <details class="ownr"${!APP && RELAY !== DEFAULT_RELAY ? " open" : ""}><summary>${ic("link")} <span class="sp">${t("any.own")}</span>${ic("chevron-down")}</summary><input id="auR" type="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://kidguard-relay.….workers.dev" value="${esc(RELAY !== DEFAULT_RELAY ? RELAY : "")}"></details>
+        <details class="ownr"${!APP && RELAY !== DEFAULT_RELAY ? " open" : ""}><summary>${ic("link")} <span class="sp">${t("any.own")}</span>${ic("chevron-down")}</summary><input id="auR" type="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://kg-relay.nikhil-s-archive.workers.dev" value="${esc(RELAY !== DEFAULT_RELAY ? RELAY : "")}"></details>
         <button type="button" class="pri" id="auGo" style="width:100%;margin-top:12px">${ic(up ? "user-plus" : "log-in")} ${t(up ? "auth.up" : "auth.in")}</button><p class="err" id="auE"></p></div>`;
     };
     sheet(form(mode), (pop, done) => {
