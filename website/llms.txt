@@ -1,16 +1,16 @@
 # KidGuard
 
-> Free, open-source parental control for Android. The child's phone runs the KidGuard app as Device Owner (the Android role companies use for work phones); parents manage it from any browser (home Wi-Fi, or away from home through Tailscale or a Cloudflare Worker relay) or from an optional parent app. No account, no server you must run, rules run on the child's phone even offline, every change undoable. Site: https://kidguard.asia · Source: https://github.com/HoangTran0410/kidguard
+> Free, open-source parental control for Android. The child's phone runs the KidGuard app as Device Owner (the Android role companies use for work phones); parents manage it from any browser (home Wi-Fi, or away from home through Tailscale or a Cloudflare Worker relay) or from an optional parent app. No account, no server you must run, rules run on the child's phone even offline, every change undoable. Site: https://kidguard.nikhil-s-archive.workers.dev · Source: https://github.com/nikhil-s-archive/kidguard
 
-Step-by-step user guide, one small page per topic (Vietnamese / English): https://kidguard.asia/ai/vi/ · https://kidguard.asia/ai/en/
+Step-by-step user guide, one small page per topic (Vietnamese / English): https://kidguard.nikhil-s-archive.workers.dev/ai/vi/ · https://kidguard.nikhil-s-archive.workers.dev/ai/en/
 
 Android 8+ on the child's phone. Parent: any browser (iPhone included) or the Android parent app. iOS child phones are not supported (Apple does not allow it; use Screen Time + Family Sharing and Find My). The site is in Vietnamese and English.
 
 ## Two apps and a web page
 
-- **Child app** (kidguard.apk, on the child's phone): enforces the rules, suspends apps, sends location, serves the parent page on port 8770 of the phone. Download: https://github.com/HoangTran0410/kidguard/releases/latest/download/kidguard.apk
+- **Child app** (kidguard.apk, on the child's phone): enforces the rules, suspends apps, sends location, serves the parent page on port 8770 of the phone. Download: https://github.com/nikhil-s-archive/kidguard/releases
 - **Parent page**: plain HTML served by the child's phone. At home open `http://<phone IP>:8770` and type the 6-digit pairing code (the last setup screen shows it with a QR for 10 minutes; later hold "Bố mẹ: hiện mã ghép" for 5 s) or scan the QR. Away from home use Tailscale (recommended, direct, end-to-end encrypted), your own Cloudflare Worker relay (free, run `scripts/relay.sh` or `scripts/relay.ps1`), or the author's shared relay (quota shared by everyone). Set a parent PIN in the pairing form: without it the phone refuses to pair another browser.
-- **Parent app** (kidguard-parent.apk, optional, Android): the browser is enough, but the app adds notifications (SOS, time requests, accessibility turned off) and shows the last data when the child's phone is offline. Download: https://github.com/HoangTran0410/kidguard/releases/latest/download/kidguard-parent.apk
+- **Parent app** (kidguard-parent.apk, optional, Android): the browser is enough, but the app adds notifications (SOS, time requests, accessibility turned off) and shows the last data when the child's phone is offline. Download: https://github.com/nikhil-s-archive/kidguard/releases
 - **KidGuard Home** (kidguard-home.apk, < 1 MB, Android 8+): the kid launcher alone (iOS-style home, App Library, Today page, widgets), its own package dev.kidguard.home; no parental control, no Device Owner, no special permissions.
 
 ## Setup in short
@@ -22,8 +22,8 @@ Order (v0.9.8). Only step 4 needs the child's phone accounts (Google, Samsung, X
 3. Grant permissions as needed, following the table below: accessibility, usage access, device admin, location, battery...
 4. Optional, strongest: Device Owner. Android only allows it while the phone has no accounts. App accounts (Zalo, Facebook...) are kept (the setup turns those apps off, restarts the phone once, turns them on); phone accounts (Google, Samsung, Xiaomi...) must be removed first, then sign back in after setup. Ways:
    - On the phone itself (Android 11+, Wi-Fi): tap the full-setup button; turn on Developer options > Wireless debugging > Pair with code and type the 6 digits into KidGuard's notification. The phone runs adb against itself.
-   - QR provisioning (new or factory-reset phone, stock-like Android): on the welcome screen tap 6 times on an empty spot, scan the QR at https://kidguard.asia/qr. Some skins drop the 6-tap screen (e.g. Oppo / Realme ColorOS on Android 8-9): use the USB way.
-   - Browser + USB cable (Chrome or Edge on a computer): turn on USB debugging, plug in, open https://kidguard.asia/install (WebUSB installer, no adb needed).
+   - QR provisioning (new or factory-reset phone, stock-like Android): on the welcome screen tap 6 times on an empty spot, scan the QR at https://kidguard.nikhil-s-archive.workers.dev/qr. Some skins drop the 6-tap screen (e.g. Oppo / Realme ColorOS on Android 8-9): use the USB way.
+   - Browser + USB cable (Chrome or Edge on a computer): turn on USB debugging, plug in, open https://kidguard.nikhil-s-archive.workers.dev/install (WebUSB installer, no adb needed).
    - Command line: `scripts/setup.sh` (macOS / Linux) or `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1` (Windows); downloads adb if missing.
 5. Pair the parent's phone or browser (home Wi-Fi or relay).
 
@@ -74,12 +74,12 @@ Which feature works with which permission, so the child app and the web page can
 
 ## Docs
 
-- [Home page, Vietnamese](https://kidguard.asia/)
-- [Home page, English](https://kidguard.asia/en/)
-- [User guide, Vietnamese](https://kidguard.asia/guide): step by step for setup, rules, away from home, troubleshooting
-- [User guide, English](https://kidguard.asia/en/guide)
-- [README (English)](https://github.com/HoangTran0410/kidguard/blob/main/README.md): setup for each way, features, Tailscale, relay, privacy
-- [Protocol](https://github.com/HoangTran0410/kidguard/blob/main/docs/protocol.md): JSON, endpoints and commands between the phone, the parent page and the relay; the section "Features and permissions" has the table above
-- [Privacy](https://github.com/HoangTran0410/kidguard/blob/main/PRIVACY.md)
-- [Releases](https://github.com/HoangTran0410/kidguard/releases)
-- [Issues](https://github.com/HoangTran0410/kidguard/issues)
+- [Home page, Vietnamese](https://kidguard.nikhil-s-archive.workers.dev/)
+- [Home page, English](https://kidguard.nikhil-s-archive.workers.dev/en/)
+- [User guide, Vietnamese](https://kidguard.nikhil-s-archive.workers.dev/guide): step by step for setup, rules, away from home, troubleshooting
+- [User guide, English](https://kidguard.nikhil-s-archive.workers.dev/en/guide)
+- [README (English)](https://github.com/nikhil-s-archive/kidguard/blob/main/README.md): setup for each way, features, Tailscale, relay, privacy
+- [Protocol](https://github.com/nikhil-s-archive/kidguard/blob/main/docs/protocol.md): JSON, endpoints and commands between the phone, the parent page and the relay; the section "Features and permissions" has the table above
+- [Privacy](https://github.com/nikhil-s-archive/kidguard/blob/main/PRIVACY.md)
+- [Releases](https://github.com/nikhil-s-archive/kidguard/releases)
+- [Issues](https://github.com/nikhil-s-archive/kidguard/issues)

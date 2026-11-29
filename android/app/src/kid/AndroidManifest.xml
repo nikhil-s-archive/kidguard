@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Kid flavor only: push wake from the relay (KidPush.kt). Merged over src/main/AndroidManifest.xml. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<!-- Kid flavor only: push wake from the relay (KidPush.kt) and no home launcher components. Merged over src/main/AndroidManifest.xml. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <application>
+        <activity android:name=".HomeEntry" tools:node="remove" />
+        <activity android:name=".HomeActivity" tools:node="remove" />
+        <activity android:name=".CustomActivity" tools:node="remove" />
+        <activity android:name=".PinShortcutActivity" tools:node="remove" />
         <service android:name=".KidPushService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
         </service>

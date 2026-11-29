@@ -94,7 +94,7 @@
         android:name=".App"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="KidGuard"
+        android:label="GameBoost"
         android:localeConfig="@xml/locales_config"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
@@ -460,7 +460,7 @@
         <service
             android:name=".NotifDots"
             android:exported="true"
-            android:label="KidGuard"
+            android:label="GameBoost"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -509,7 +509,7 @@
         <service
             android:name=".Acc"
             android:exported="false"
-            android:label="KidGuard"
+            android:label="GameBoost"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

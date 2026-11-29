@@ -142,8 +142,7 @@ class Relay(private val g: Guard) {
                 val tk = if (store.relayShared) rekey(url, rid, token) else token
                 ensureWs(url, rid, tk); busy = sync(url, rid, tk); fails = 0; netFails = 0; runCatching { uploadIcons(url, rid, tk) } }.onFailure {
                 lastError = it.message ?: it.javaClass.simpleName; Log.w("KidGuard", "relay", it)
-                // the shared relay has 2 names (workers.dev + relay.kidguard.asia, same worker): a network blocking one
-                // (company Wi-Fi filters, DNS) is tried on the other after 2 network failures in a row
+                // custom / alternate relay swap hook (no alternate host configured by default)
                 if (it is java.io.IOException && other(store.relayUrl.trim().trimEnd('/')) != null && ++netFails >= 2) {
                     netFails = 0; useAlt = !useAlt; ws.close(); Log.i("KidGuard", "relay: trying ${base(store.relayUrl)}")
                 }
@@ -506,11 +505,9 @@ class Relay(private val g: Guard) {
         const val DEFAULT_URL = "https://kg-relay.nikhil-s-archive.workers.dev"
         /** the killed worker (docs/decisions/remote.md 2026-11-17): Store.defaultRelay moves a phone off it, same id/token */
         const val OLD_URL = "https://kidguard.99-hoangtran.workers.dev"
-        /** Alternate relay swap is disabled for the custom default relay; kept for legacy upstream URLs if configured. */
-        const val ALT_URL = "https://relay.kidguard.asia"
-        /** True = the other name of the shared relay answers, this one did not (set by the sync loop, read by Files etc.). */
+        /** Alternate relay swap is disabled for the configured default relay. */
         @Volatile var useAlt = false
-        fun other(u: String): String? = when (u.trim().trimEnd('/')) { "https://kg-relay.99-hoangtran.workers.dev" -> ALT_URL; ALT_URL -> "https://kg-relay.99-hoangtran.workers.dev"; else -> null }
+        fun other(u: String): String? = null
         /** The address to call for a stored relay url: the other name of the shared relay while [useAlt]. */
         fun base(stored: String): String { val u = stored.trim().trimEnd('/'); return if (useAlt) other(u) ?: u else u }
     }

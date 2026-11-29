@@ -209,7 +209,7 @@
     <string name="basic_battery_d">Nếu không, máy có thể tắt KidGuard để tiết kiệm pin.</string>
     <string name="basic_update">Cho KidGuard tự cập nhật</string>
     <string name="basic_update_d">Bật "Cho phép từ nguồn này". Bản mới sẽ tự cài, bé không phải bấm gì.</string>
-    <string name="steps_pc">Có máy tính? Cắm cáp USB, mở kidguard.asia/install bằng Chrome (chọn Cơ bản để giữ tài khoản): máy tính bật hết các bước dưới.</string>
+    <string name="steps_pc">Có máy tính? Cắm cáp USB, mở kidguard.nikhil-s-archive.workers.dev/install bằng Chrome (chọn Cơ bản để giữ tài khoản): máy tính bật hết các bước dưới.</string>
     <string name="basic_play_protect">Bị Google Play Protect chặn? Mở CH Play → ảnh đại diện → Play Protect → ⚙ → tắt \"Quét ứng dụng bằng Play Protect\". Cài xong thì bật lại.</string>
 
     <!-- Device Owner checklist -->

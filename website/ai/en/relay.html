@@ -8,7 +8,7 @@ A small Cloudflare Worker in your own free Cloudflare account relays commands, s
 
 Needs: a computer with [Node.js](<a href="https://nodejs.org">https://nodejs.org</a>) 18+. The Cloudflare account can be made for free at login.
 
-1. On the computer, run: ``` git clone https://github.com/HoangTran0410/kidguard &amp;&amp; cd kidguard scripts/relay.sh # Windows powershell -ExecutionPolicy Bypass -File scripts\relay.ps1 ```
+1. On the computer, run: ``` git clone https://github.com/nikhil-s-archive/kidguard &amp;&amp; cd kidguard scripts/relay.sh # Windows powershell -ExecutionPolicy Bypass -File scripts\relay.ps1 ```
 2. The script does 3 steps: installs its tools (about a minute the first time), opens the Cloudflare login in your browser (if you're not logged in), then deploys.
 3. A new account may be asked to pick a `workers.dev` subdomain: answer it, it becomes part of the relay address.
 4. It prints the address: `Relay ready: https://kidguard.&lt;you&gt;.workers.dev` .
@@ -20,14 +20,14 @@ Needs: a computer with [Node.js](<a href="https://nodejs.org">https://nodejs.org
 
 ## Shared relay
 
-Address `https://relay.kidguard.asia`, on by default. The free daily quota is shared by everyone, so on a rare day it can run out: then use the Telegram bot, Tailscale or your own relay.
+Address `https://kg-relay.nikhil-s-archive.workers.dev`, on by default. The free daily quota is shared by everyone, so on a rare day it can run out: then use the Telegram bot, Tailscale or your own relay.
 
 ## Parent watch (preview)
 
 The watch app lets a parent see time left, answer requests, lock, ring and see the location from the wrist.
 
 - **Amazfit (Zepp OS)** : runs on a real watch. Being prepared for the Zepp App Store. Once it is there: open the Zepp app on your phone, go to the app store, search **KidGuard** .
-- **Wear OS** (Galaxy Watch 4 or newer, Pixel Watch): online by itself over Wi-Fi or SIM. [Download kidguard-wear.apk](<a href="https://github.com/HoangTran0410/kidguard/releases/latest/download/kidguard-wear.apk">https://github.com/HoangTran0410/kidguard/releases/latest/download/kidguard-wear.apk</a>) . Install from an Android phone: on the watch tap **Build number** 7 times, turn on **ADB debugging** + **Debug over Wi-Fi** ; on the phone install **Wear Installer 2** , type the watch IP, pick the file. Runs on the emulator, not tried on a real watch yet.
+- **Wear OS** (Galaxy Watch 4 or newer, Pixel Watch): online by itself over Wi-Fi or SIM. [Download kidguard-wear.apk](<a href="https://github.com/nikhil-s-archive/kidguard/releases">https://github.com/nikhil-s-archive/kidguard/releases</a>) . Install from an Android phone: on the watch tap **Build number** 7 times, turn on **ADB debugging** + **Debug over Wi-Fi** ; on the phone install **Wear Installer 2** , type the watch IP, pick the file. Runs on the emulator, not tried on a real watch yet.
 - **Garmin, Apple Watch** : later.
 
 Connect it like pairing a TV: open KidGuard on the watch and tap **Connect** to get a 6-digit code. On the parent page search `watch`, enter the code and tap **Connect**. The relay must be on for that kid. The code expires after 10 minutes and the watch shows a new one. To look around before connecting, tap **Try demo** on the watch.

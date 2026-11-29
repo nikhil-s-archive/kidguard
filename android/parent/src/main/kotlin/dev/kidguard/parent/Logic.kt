@@ -71,9 +71,8 @@ object Logic {
     const val DEFAULT_RELAY = "https://kg-relay.nikhil-s-archive.workers.dev"
     /** The relay killed 2026-11-17 (docs/decisions/remote.md): a kid saved with it can't be reached (its parent tokens died with it). */
     const val OLD_RELAY = "https://kidguard.99-hoangtran.workers.dev"
-    /** The same worker on our own domain (2026-11-20; some networks filter *.workers.dev). Proxy falls back to it, never stored. */
-    const val ALT_RELAY = "https://relay.kidguard.asia"
-    fun otherRelay(target: String): String? = when (target) { "https://kg-relay.99-hoangtran.workers.dev" -> ALT_RELAY; ALT_RELAY -> "https://kg-relay.99-hoangtran.workers.dev"; else -> null }
+    /** Alternate relay hostname swap disabled cleanly for the configured default relay. */
+    fun otherRelay(target: String): String? = null
     private val PAIR_PATH = Regex("^/p/(inv|\\d{6}/join|(\\d{6}|[0-9a-f]{16})/result)$")
     fun isPairPath(method: String, rest: String): Boolean = PAIR_PATH.matches(rest.substringBefore("?")) && (method == "POST") == !rest.endsWith("/result")
     private val AUTH_PATH = Regex("^/auth/(register|login|logout|kids|password)$")
@@ -448,11 +447,11 @@ object Logic {
     }
 
     // --- app update (same rules as the child's UpdateLogic) ---
-    const val RELEASES = "https://github.com/HoangTran0410/kidguard/releases/latest"
+    const val RELEASES = "https://github.com/nikhil-s-archive/kidguard/releases"
     /** The fixed-name asset of that tag (the app saves it as kidguard-parent-<tag>.apk itself). */
-    fun parentApk(tag: String) = "https://github.com/HoangTran0410/kidguard/releases/download/v$tag/kidguard-parent.apk"
+    fun parentApk(tag: String) = "https://github.com/nikhil-s-archive/kidguard/releases/download/v$tag/kidguard-parent.apk"
     /** The release's checksum list (build.sh writes it: SHA-256 of every APK). */
-    fun manifest(tag: String) = "https://github.com/HoangTran0410/kidguard/releases/download/v$tag/${dev.kidguard.Release.MANIFEST}"
+    fun manifest(tag: String) = "https://github.com/nikhil-s-archive/kidguard/releases/download/v$tag/${dev.kidguard.Release.MANIFEST}"
     /** First token of a `shasum` line, lower-case hex, or null. */
     fun sha256Of(text: String): String? = dev.kidguard.Release.sha256Of(text)
 

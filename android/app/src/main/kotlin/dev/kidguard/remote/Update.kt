@@ -22,9 +22,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Pure parts of the self-update (unit-tested). */
 object UpdateLogic {
-    const val REPO = "HoangTran0410/kidguard"
+    const val REPO = "nikhil-s-archive/kidguard"
     const val GH = "https://github.com"
-    const val LATEST = "$GH/$REPO/releases/latest"
+    const val LATEST = "$GH/$REPO/releases"
     const val DAY_MS = 24 * 3_600_000L
 
     /** "0.9.0" from a `Location: …/releases/tag/v0.9.0` redirect, or null. */

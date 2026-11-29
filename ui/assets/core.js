@@ -237,12 +237,12 @@ const httpsOrigin = v => { try { const u = new URL(v); return u.protocol === "ht
 let RELAY = DEFAULT_RELAY;
 const OLD_RELAY = "https://kidguard.99-hoangtran.workers.dev";   // killed 2026-11-17 (docs/decisions/remote.md): read as DEFAULT_RELAY
 const relayOf = k => { const u = relayOf.norm((k && k.target) || RELAY); return relayOf.alt ? relayOf.swap(u) : u; };
-relayOf.norm = u => (u === OLD_RELAY || u === "https://kg-relay.99-hoangtran.workers.dev" || u === "https://kidguard-relay.nikhil-s-archive.workers.dev") ? DEFAULT_RELAY : u;
+relayOf.norm = u => String(u || "").replace(/\/+$/, "") === OLD_RELAY ? DEFAULT_RELAY : u;
 try { RELAY = relayOf.norm(httpsOrigin(localStorage.getItem("kg.relay") || "") || RELAY); } catch {}
 const setRelay = r => { r = httpsOrigin(r || ""); if (!r) return; RELAY = relayOf.norm(r); try { localStorage.setItem("kg.relay", RELAY); } catch {} };
 relayOf.swap = u => u;
-/** The relay a pasted / scanned link names: #r=, else (a link to the website) the page's relay, else the link's own origin (an old relay link). */
-const relayOfLink = (u, h) => httpsOrigin(h.get("r") || "") || (u.origin === SITE || u.origin === OLD_SITE || u.origin === "https://kidguard.asia" || u.origin === location.origin ? RELAY : u.origin);
+/** The relay a pasted / scanned link names: #r=, else (a link to the home site) the page's relay, else the link's own origin (an old relay link). */
+const relayOfLink = (u, h) => httpsOrigin(h.get("r") || "") || (u.origin === SITE || u.origin === OLD_SITE || u.origin === location.origin ? RELAY : u.origin);
 /** The link that always opens: the website's /go page (core.js goBoot); r= only for a relay other than the author's. */
 const goLink = (url, id, token, name, relay) => `${url}/go#c=${encodeURIComponent(id)}&k=${encodeURIComponent(token)}&n=${encodeURIComponent(name || "")}${relay && relay !== DEFAULT_RELAY ? "&r=" + encodeURIComponent(relay) : ""}`;
 const lanLink = (base, id, token, name) => `${base}/#lk=${token}&rc=${encodeURIComponent(id)}&ru=${encodeURIComponent(RELAY)}&n=${encodeURIComponent(name || "")}`;
@@ -515,7 +515,7 @@ async function boot() {
   if (location.pathname === "/go" && h.get("c") && h.get("k")) return goBoot(h);
   if (h.get("c") && h.get("k")) {
     isRelayOrigin = true;
-    const k = { id: h.get("c"), token: h.get("k"), name: h.get("n") || t("kid"), via: "relay", target: RELAY };
+    const k = { id: h.get("c"), token: h.get("k"), name: h.get("n") || t("kid"), via: "relay", target: relayOf.norm(RELAY) };
     kids = kids.filter(x => !(x.id === k.id && x.via === "relay")).concat(k); save(kids);
     history.replaceState(null, "", location.pathname);
     return open(k);
@@ -721,7 +721,7 @@ function addScreen() {   // addScreen.on = it is showing (no new top-level names
   if ($("#scanFile")) $("#scanFile").onchange = e => auth.scanFile(e.target.files && e.target.files[0]);
 }
 addScreen.enter = () => { if (!addScreen.on) { addScreen.on = true; try { if (!navLvl()) history.pushState({ kg: 1, add: 1 }, ""); } catch {} } };
-addScreen.bk = () => { $("#appSetBack").onclick = () => { if (history.state && history.state.add) history.back(); else { addScreen.on = false; appBoot(); } }; };
+addScreen.bk = () => { $("#appSetBack").onclick = () => { if (history.state && history.state.add) history.back(); else { addScreen.on = false; APP ? appBoot() : boot(); } }; };
 // "Pair from anywhere" alone, the code filled in: only the PIN is left (miss = the kid's phone was not found on this Wi-Fi)
 addScreen.far = (code, miss) => {
   addScreen.enter(); reScreen = () => addScreen.far(code, miss);
@@ -755,7 +755,7 @@ addScreen.pick = async (code, lan) => {
 };
 // invite link (tab-set.js "Invite another parent"): #ri=<relay origin>&rc=<id>&inv=<code>&n=<kid name>; asks only a name, no PIN
 function inviteOf(h) {
-  const ri = httpsOrigin(h.get("ri") || (APP ? DEFAULT_RELAY : RELAY));
+  const ri = relayOf.norm(httpsOrigin(h.get("ri") || (APP ? DEFAULT_RELAY : RELAY)));
   const rc = h.get("rc") || "", inv = h.get("inv") || "";
   return ri && /^[0-9a-f]{16}$/.test(rc) && /^[0-9a-f]{32}$/.test(inv) ? { ri, rc, inv, n: (h.get("n") || "").slice(0, 40) } : null;
 }
@@ -810,8 +810,8 @@ window.kgScan = o => {
 };
 // plain screens (list / add / pair): one centred column (#app.solo); render() and the overview clear it
 // back: a sub-screen (app settings) shows a back arrow instead of the logo, and no settings gear
-// on kidguard.asia/app/ (owner 2026-11-20: no way back to the site): a house button to the home page
-const head = (title, back) => { $("#app").className = "solo"; return `<div class="row" style="margin-bottom:14px">${back ? `<button type="button" class="rb" id="appSetBack" aria-label="${esc(t("back"))}" title="${esc(t("back"))}">${ic("arrow-left")}</button>` : `<span class="badge">${ic("shield")}</span>`}<h1 class="sp" style="margin:0">${title}</h1>${!back && !APP && [SITE, OLD_SITE, "https://kidguard.asia"].includes(location.origin) && location.pathname !== "/" ? `<a class="rb btn" href="/" aria-label="${esc(t("st.home"))}" title="${esc(t("st.home"))}">${ic("house")}</a>` : ""}${back ? "" : APP ? `<button type="button" class="rb" id="appSetBtn" aria-label="${esc(t("au.h"))}" title="${esc(t("au.h"))}">${ic("settings")}</button>` : `<button type="button" class="rb" data-view-set aria-label="${esc(t("vs.h"))}" title="${esc(t("vs.h"))}">${ic("settings")}</button>`}</div>`; };
+// a house button back to the parent home page when on a sub-path
+const head = (title, back) => { $("#app").className = "solo"; return `<div class="row" style="margin-bottom:14px">${back ? `<button type="button" class="rb" id="appSetBack" aria-label="${esc(t("back"))}" title="${esc(t("back"))}">${ic("arrow-left")}</button>` : `<span class="badge">${ic("shield")}</span>`}<h1 class="sp" style="margin:0">${title}</h1>${!back && !APP && [SITE, OLD_SITE].includes(location.origin) && location.pathname !== "/" ? `<a class="rb btn" href="/" aria-label="${esc(t("st.home"))}" title="${esc(t("st.home"))}">${ic("house")}</a>` : ""}${back ? "" : APP ? `<button type="button" class="rb" id="appSetBtn" aria-label="${esc(t("au.h"))}" title="${esc(t("au.h"))}">${ic("settings")}</button>` : `<button type="button" class="rb" data-view-set aria-label="${esc(t("vs.h"))}" title="${esc(t("vs.h"))}">${ic("settings")}</button>`}</div>`; };
 document.addEventListener("click", e => { if (APP && e.target.closest && e.target.closest("#appSetBtn")) appSettings(); });
 async function lanHello(target, code = "") {
   const e = $("#e1"); if (e) e.textContent = t("connecting");

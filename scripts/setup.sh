@@ -38,7 +38,7 @@ if [ -z "$APK" ]; then
 fi
 if [ -z "$APK" ]; then
   echo "[..] Không thấy file kidguard.apk, tải bản mới nhất…"
-  REL=https://github.com/HoangTran0410/kidguard/releases/latest/download
+  REL=https://github.com/nikhil-s-archive/kidguard/releases
   APK="$(mktemp -d)/kidguard.apk"
   curl -fL -o "$APK" "$REL/kidguard.apk"
   # fail closed: no checksum = stop, unless KG_ALLOW_UNVERIFIED=1 (you accept installing an unverified APK)

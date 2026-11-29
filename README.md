@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://kidguard.asia/en/">Website</a> ·
+  <a href="https://kidguard.nikhil-s-archive.workers.dev/en/">Website</a> ·
   <a href="#get-it">Get it</a> ·
   <a href="#install">Install</a> ·
   <a href="#features">Features</a> ·
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/HoangTran0410/kidguard/releases/latest"><img src="https://img.shields.io/github/v/release/HoangTran0410/kidguard?style=flat-square&label=release&color=2563eb&labelColor=15181e" alt="Latest release"></a>
+  <a href="https://github.com/nikhil-s-archive/kidguard/releases"><img src="https://img.shields.io/github/v/release/nikhil-s-archive/kidguard?style=flat-square&label=release&color=2563eb&labelColor=15181e" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Android-8%2B-2563eb?style=flat-square&labelColor=15181e" alt="Android 8+">
   <img src="https://img.shields.io/badge/parents-any%20browser-2563eb?style=flat-square&labelColor=15181e" alt="Any browser">
   <img src="https://img.shields.io/badge/APK-4%20MB-2563eb?style=flat-square&labelColor=15181e" alt="4 MB">
@@ -52,12 +52,12 @@ KidGuard becomes the phone's **Device Owner**, the same Android role a company u
 
 | You need | Where |
 |---|---|
-| The app for the child's phone | [kidguard.apk](https://github.com/HoangTran0410/kidguard/releases/latest/download/kidguard.apk) |
-| QR code for a new or factory-reset phone | [kidguard.asia/qr](https://kidguard.asia/qr) |
-| Install from a computer's browser (USB, no adb) | [kidguard.asia/install](https://kidguard.asia/install) |
+| The app for the child's phone | [kidguard.apk](https://github.com/nikhil-s-archive/kidguard/releases) |
+| QR code for a new or factory-reset phone | [kidguard.nikhil-s-archive.workers.dev/qr](https://kidguard.nikhil-s-archive.workers.dev/qr) |
+| Install from a computer's browser (USB, no adb) | [kidguard.nikhil-s-archive.workers.dev/install](https://kidguard.nikhil-s-archive.workers.dev/install) |
 | The parent page | the phone shows its address after setup: `http://<phone IP>:8770` |
-| The parent app (Android, optional) | [kidguard-parent.apk](https://github.com/HoangTran0410/kidguard/releases/latest/download/kidguard-parent.apk) |
-| Just the kid launcher, no parental control (any phone, < 1 MB) | [kidguard-home.apk](https://github.com/HoangTran0410/kidguard/releases/latest/download/kidguard-home.apk) |
+| The parent app (Android, optional) | [kidguard-parent.apk](https://github.com/nikhil-s-archive/kidguard/releases) |
+| Just the kid launcher, no parental control (any phone, < 1 MB) | [kidguard-home.apk](https://github.com/nikhil-s-archive/kidguard/releases) |
 
 ## Install
 
@@ -66,8 +66,8 @@ Android only lets an app become Device Owner while the phone has **no accounts**
 | Way | Needs | Steps |
 |---|---|---|
 | 📱 **On the phone itself** | Android 11+, Wi-Fi | Install the APK, open KidGuard, tap **Full setup without a computer (Android 11+)**. Turn on Developer options → **Wireless debugging** → *Pair with code*, type the 6 digits into KidGuard's notification. It does the rest and turns wireless debugging off again. Oppo / Realme / OnePlus (ColorOS): also turn on **Disable permission monitoring** (last item in Developer options) when KidGuard asks; setup then carries on by itself. |
-| 🔳 **Scan a QR** | a new or factory-reset phone, stock-like Android (Pixel, Samsung, Nokia…). Some skins drop the 6-tap screen (e.g. Oppo / Realme ColorOS on Android 8–9): use the USB way | On the welcome screen tap 6 times on an empty spot, scan the [QR](https://kidguard.asia/qr). The phone downloads KidGuard over Wi-Fi and sets it up; open it and finish the short checklist. |
-| 🌐 **Browser + USB cable** | Chrome or Edge on a computer | Turn on **USB debugging**, plug in, open [/install](https://kidguard.asia/install), press Connect. No adb needed. |
+| 🔳 **Scan a QR** | a new or factory-reset phone, stock-like Android (Pixel, Samsung, Nokia…). Some skins drop the 6-tap screen (e.g. Oppo / Realme ColorOS on Android 8–9): use the USB way | On the welcome screen tap 6 times on an empty spot, scan the [QR](https://kidguard.nikhil-s-archive.workers.dev/qr). The phone downloads KidGuard over Wi-Fi and sets it up; open it and finish the short checklist. |
+| 🌐 **Browser + USB cable** | Chrome or Edge on a computer | Turn on **USB debugging**, plug in, open [/install](https://kidguard.nikhil-s-archive.workers.dev/install), press Connect. No adb needed. |
 | ⌨️ **Command line** | macOS, Linux or Windows | `scripts/setup.sh` (downloads adb if missing, `-y` skips questions) or `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1` |
 | 🟡 **Basic mode** (no Device Owner) | any Android 8+, nothing else. For old phones with no QR screen and no computer / cable | Install the APK, open KidGuard, follow the **To do** list and turn on each item (device admin, accessibility, usage access, location, battery). Accounts can stay. |
 
@@ -80,7 +80,7 @@ when you can; a basic phone can be switched later with any of the ways above.
 Then the last setup screen on the child's phone shows a **6-digit pairing code** and a **QR code** for 10 minutes (later: hold **Bố mẹ: hiện mã ghép** for 5 s). On the parent's phone (same Wi-Fi) scan the QR with the camera (it opens the page with the code filled in), or open `http://<phone IP>:8770` and type the code, and set a **parent PIN** in the pairing form (without it the phone refuses to pair another browser).
 
 **Parent app (Android, optional).** The browser is enough, but the app adds notifications (SOS, time requests, accessibility
-turned off) and shows the last data when the child's phone is offline. Install [kidguard-parent.apk](https://github.com/HoangTran0410/kidguard/releases/latest/download/kidguard-parent.apk) on the
+turned off) and shows the last data when the child's phone is offline. Install [kidguard-parent.apk](https://github.com/nikhil-s-archive/kidguard/releases) on the
 parent's phone, open it, tap **Add kid's phone**, type the address shown on the child's phone and then
 the 6-digit pairing code (away from home: paste the Worker link from the child's Settings). iPhone: use the browser ([below](#iphone--ipad)).
 
@@ -91,7 +91,7 @@ Xiaomi, Oppo, Vivo, Samsung: on the child's phone tap **Battery / autostart sett
 | Feature | What it does |
 |---|---|
 | ⏱️ **Daily limit** | One number, or one per weekday. When time is up every app (except "Always allowed") locks until midnight. +15 / +30 / +60 min for today |
-| 🏠 **Kid launcher** | KidGuard is also the child's home screen: pages with widgets (clock, timer, streak, now playing, timetable, notes), a **Today** page (time left, schedule, chores, notes, files with parents, SOS / call), an App Library, its own **control center** (Wi-Fi, Bluetooth, torch, sound, study mode), **Customize** (wallpapers, icon size and shape, label size, fonts, light/dark) with **saved layouts** to switch the whole home in one tap. Blocked apps grey out; **Hidden apps** tells the child why each one is gone. Also shipped alone as [KidGuard Home](https://github.com/HoangTran0410/kidguard/releases/latest/download/kidguard-home.apk) |
+| 🏠 **Kid launcher** | KidGuard is also the child's home screen: pages with widgets (clock, timer, streak, now playing, timetable, notes), a **Today** page (time left, schedule, chores, notes, files with parents, SOS / call), an App Library, its own **control center** (Wi-Fi, Bluetooth, torch, sound, study mode), **Customize** (wallpapers, icon size and shape, label size, fonts, light/dark) with **saved layouts** to switch the whole home in one tap. Blocked apps grey out; **Hidden apps** tells the child why each one is gone. Also shipped alone as [KidGuard Home](https://github.com/nikhil-s-archive/kidguard/releases) |
 | 📚 **Study mode** | The child starts a study session: only study apps stay on the home screen and Do Not Disturb turns on (if allowed); it ends when the child stops it |
 | 🤖 **Telegram bot** | Your own bot runs on the child's phone: alerts, answer time requests, block apps, screenshot, camera photo (`/snap`), short video (`/clip`), your kid's notifications (`/notif`), files both ways, from Telegram anywhere. [Setup](#telegram-bot-optional-easiest) |
 | 📸 **Camera on request** | Parent page, **What you can see**: take a photo or watch the camera live (up to 10 min, one way, sound optional); Telegram `/snap` and `/clip`. The kid gets a notice every time. If the item is still off, the page asks once (**Turn on and continue** for a photo, **Turn on camera** for live; the bot: **Turn on and take photo**) and tells the kid |
@@ -178,7 +178,7 @@ The key is only accepted on home Wi-Fi and stays on the child's phone (never sen
 A small **Cloudflare Worker** in your own free Cloudflare account relays commands, state and the live screen. Frames stay in the Worker's memory only, never stored. On a computer with [Node.js](https://nodejs.org) 18+:
 
 ```bash
-git clone https://github.com/HoangTran0410/kidguard && cd kidguard
+git clone https://github.com/nikhil-s-archive/kidguard && cd kidguard
 scripts/relay.sh          # Windows: powershell -ExecutionPolicy Bypass -File scripts\relay.ps1
 ```
 
@@ -188,7 +188,7 @@ Then in the parent page (on home Wi-Fi): search `relay` → *Use your own Cloudf
 
 ### Shared relay
 
-Same as above with the author's relay: paste `https://relay.kidguard.asia` instead. Nothing to install, but your kid's state passes through someone else's Cloudflare account and the free daily quota is shared by everyone using it. Fine to try; switch to Tailscale or your own relay for daily use.
+Same as above with the author's relay: paste `https://kg-relay.nikhil-s-archive.workers.dev` instead. Nothing to install, but your kid's state passes through someone else's Cloudflare account and the free daily quota is shared by everyone using it. Fine to try; switch to Tailscale or your own relay for daily use.
 
 ### Instant SOS notifications (optional)
 
@@ -223,7 +223,7 @@ An app like this cannot exist on iOS: Apple does not let third-party apps see th
 | Need | Go to |
 |---|---|
 | How the parts talk to each other | [docs/protocol.md](docs/protocol.md) |
-| A bug or an idea | [Issues](https://github.com/HoangTran0410/kidguard/issues) |
+| A bug or an idea | [Issues](https://github.com/nikhil-s-archive/kidguard/issues) |
 
 **"App blocked to protect your device" (Google Play Protect)?** Play Protect blocks apps installed from a browser
 or file manager when they use accessibility (basic mode needs it). On the child's phone: Play Store → your avatar →

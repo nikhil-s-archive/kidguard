@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://kidguard.asia/sitemap.xml
+Sitemap: https://kidguard.nikhil-s-archive.workers.dev/sitemap.xml

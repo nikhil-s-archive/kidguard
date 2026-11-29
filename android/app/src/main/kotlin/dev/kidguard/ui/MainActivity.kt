@@ -62,7 +62,7 @@ class MainActivity : Activity() {
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(android.widget.ImageView(this).apply {
             background = u.shape(u.tint, 14); scaleType = android.widget.ImageView.ScaleType.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setImageDrawable(Ic.get(this@MainActivity, R.drawable.li_shield, u.accent, dp(24)))
+            setImageDrawable(Ic.get(this@MainActivity, if (Flavor.HOME) R.drawable.li_house else R.drawable.li_gamepad_2, u.accent, dp(24)))
         }, LinearLayout.LayoutParams(dp(44), dp(44)))
         val names = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(48); isClickable = true; isFocusable = true
@@ -70,7 +70,7 @@ class MainActivity : Activity() {
             background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(40, 128, 128, 128)), null, u.shape(Color.WHITE, 12))
             setOnClickListener { showStatus() }
         }
-        names.addView(u.label("KidGuard", 20f, u.text, true).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+        names.addView(u.label(if (Flavor.HOME) getString(R.string.home_app) else "GameBoost", 20f, u.text, true).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
         health = u.label("", 13f, u.sub).apply { compoundDrawablePadding = dp(6); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         names.addView(health)
         healthBox = names

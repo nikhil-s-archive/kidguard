@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 V=$(sed -n 's/^kg.version=//p' android/gradle.properties)
 TAG=${1:-v$V}; [ "$TAG" = --legacy ] && TAG=v$V; N=${TAG#v}
 REPO=$(git remote get-url origin 2>/dev/null | sed -E 's#^git@github.com:#https://github.com/#; s#\.git$##')
-case "$REPO" in https://github.com/*) ;; *) REPO=https://github.com/HoangTran0410/kidguard ;; esac
+case "$REPO" in https://github.com/*) ;; *) REPO=https://github.com/nikhil-s-archive/kidguard ;; esac
 miss=0
 for f in kidguard.apk kidguard-parent.apk kidguard-home.apk kidguard-wear.apk version.json; do
   code=$(curl -s -o /dev/null -L -I -w '%{http_code}' "$REPO/releases/download/$TAG/$f" || echo 000)
@@ -30,7 +30,7 @@ done
 # version.json on the release must be this tag's (a failed build once left the previous one there: 0.9.66)
 GOT=$(curl -s -L "$REPO/releases/download/$TAG/version.json" | sed -nE 's/.*"version": *"([^"]+)".*/\1/p')
 if [ "$GOT" = "$N" ]; then echo "ok       version.json = $N"; else echo "WRONG    version.json says ${GOT:-?}, tag is $N (rebuild + gh release upload --clobber)"; miss=1; fi
-# the tag must also be the "latest" release (updater, QR and site use /releases/latest/download/)
-LATEST=$(curl -s -o /dev/null -L -w '%{url_effective}' "$REPO/releases/latest" || true)
+# the tag must also be the "latest" release (updater, QR and site use /releases)
+LATEST=$(curl -s -o /dev/null -L -w '%{url_effective}' "$REPO/releases" || true)
 case "$LATEST" in */tag/"$TAG") echo "ok       latest = $TAG" ;; *) echo "WARN     latest is ${LATEST##*/}, not $TAG"; miss=1 ;; esac
 exit $miss

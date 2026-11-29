@@ -46,7 +46,7 @@ object FeaturesSheet {
      *  MainActivity and re-add the dead one's views (crash 2026-11-18, launcher.md INCIDENT). */
     fun close() { runCatching { cur?.dismiss() }; closed() }
 
-    const val GUIDE = "https://kidguard.asia/guide#install"
+    const val GUIDE = "https://kidguard.nikhil-s-archive.workers.dev/guide#install"
 
     private val ICON = mapOf(
         "launcher" to R.drawable.li_house, "launcherLock" to R.drawable.li_lock, "debloat" to R.drawable.li_eraser,
@@ -103,8 +103,7 @@ object FeaturesSheet {
             }
             "notify" -> act.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 43)
             "home" -> {
-                // no Device Owner: make sure the HOME component is enabled right now, so KidGuard is in the list that opens
-                if (!Policy.isOwner(act)) LauncherSafe.setLocal(act, true)
+                if (Flavor.HOME) LauncherSafe.setLocal(act, true)
                 open(act, *Intents.forCap(act, "home").toTypedArray())
             }
             "owner" -> tamper(act, u)
@@ -193,6 +192,7 @@ object FeaturesSheet {
         if (feats.none { !it.ok }) tamperCard()
         for ((i, f) in feats.withIndex()) {
             if (i > 0 && f.ok && !feats[i - 1].ok) tamperCard()
+            if (!Flavor.HOME && (f.id == "launcher" || f.id == "launcherLock")) continue
             val card = u.cardBox(14)
             val name = u.label(str(act, "ft_", f.id), 17f, u.text, true).apply {
                 setCompoundDrawablesRelative(u.badge(ICON[f.id] ?: R.drawable.li_settings, u.accent, u.tint, 36, 20, 11), null, null, null)

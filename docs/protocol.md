@@ -56,7 +56,7 @@ shape, say so in your report instead of silently diverging.
                                    //      LAN `GET /api/shot/<id>` -> image/jpeg (404 gone); relay: command `shotUp {shot: <id>}` ->
                                    //      the phone posts it on the file channel (fid = id, to = parent, n = 1). Device Owner grants
                                    //      CAMERA; basic mode asks once after a right admin PIN. Not in the Home flavor.
-  "accPause": ["com.VCB", "…"],    // NEW: apps that refuse to run while any accessibility service is on (banks by default; parents add any package). The phone also adds new entries from kidguard.asia/data/bank-apps.json once a day (never re-adds one the parent removed); that file is `{"v":1,"apps":[{"pkg","name","acc":true,"vpn":false}],"drop":[]}`. Absent = the phone's
+  "accPause": ["com.VCB", "…"],    // NEW: apps that refuse to run while any accessibility service is on (banks by default; parents add any package). The phone also adds new entries from kidguard.nikhil-s-archive.workers.dev/data/bank-apps.json once a day (never re-adds one the parent removed); that file is `{"v":1,"apps":[{"pkg","name","acc":true,"vpn":false}],"drop":[]}`. Absent = the phone's
   "vpnPause": ["xyz.be.cake"],    // NEW (v0.9.13): apps that refuse to run with a VPN up: Tailscale DISCONNECT_VPN while used (owner mode also lifts always-on VPN, put back after); independent of accPause. Absent = ["xyz.be.cake"]. Also fed by the website list (apps[].vpn).
   "devPause": ["vms.com.vn.mymobifone"], // NEW (0.9.14): apps that refuse USB / wireless debugging: Developer options + adb off while used, exactly what was on comes back after (DevOpts.pause); the launcher holds the start until adbd is down. Absent = old phone: accPause also pauses debugging
   "tcpPause": ["vms.com.vn.mymobifone", "com.mservice.momotransfer"], // NEW (2026-11-13; website list field `tcp` since 2026-11-20): apps that also refuse adb over the network: `adb usb` while used (service.adb.tcp.port -> 0). The port is NOT restored on mobile data; Shell reopens 5555 (rule-less adbTcp) once on Wi-Fi. Kid home asks first (what goes off, how it comes back). Absent = old phone: devPause also closed the port
@@ -167,7 +167,7 @@ v0.4:
 - While pairing is open the child screen also shows a QR of `http://<ip>:8770/#pair=<code>`; the page prefills the code
   from `#pair=` (6 digits) and drops the hash.
 - 0.9.59: when the code is also offered on the relay ("Pair over relay"), the QR is one link for every way:
-  `https://kidguard.asia/app/#pair=<code>[&lan=<ip>:<port>]` (`RelayPairLogic.qrLink`; `lan` only while on Wi-Fi, a QR
+  `https://kidguard.nikhil-s-archive.workers.dev/#pair=<code>[&lan=<ip>:<port>]` (`RelayPairLogic.qrLink`; `lan` only while on Wi-Fi, a QR
   shows even without Wi-Fi). Parent app scan: `GET <lan>/api/hello` within 5 s -> the parent picks home Wi-Fi (LAN pair)
   or the Internet (relay pair, code filled in); not found -> relay pair. A browser (camera) opens the website page, which
   can't reach http LAN from https: relay pair with the code filled in. Else (self-hosted relay) the old LAN QR.
@@ -308,7 +308,7 @@ The first capture / first input of a session is logged in the phone log.
   `DEFAULT_RELAY` in `core.js`) with a new relay id/token (device row "relay"). `relay{url:""}` = relay off: the url is
   stored empty, the token kept, no default again. Home flavor: never. The page's relay section prefills the default url,
   shows the `/go` link and a "Tắt relay" button; self-hosting (`scripts/relay.sh|ps1`) is the advanced line.
-- **`/go` link** = `https://kidguard.asia/go#c=<relay id>&k=<relay token>&n=<name>[&r=<relay origin>]` (the parent
+- **`/go` link** = `https://kidguard.nikhil-s-archive.workers.dev/go#c=<relay id>&k=<relay token>&n=<name>[&r=<relay origin>]` (the parent
   page on the website, plan B: the relay serves no page; `r` only when not `DEFAULT_RELAY`, the page keeps it in localStorage
   `kg.relay` and stores `target` = relay origin on the kid; `/go` = `/app/` via `website/_redirects`). `core.js goBoot`
   asks `GET /c/<id>/where` -> `{seen, lan, ts, same, mode}` (`same` = the parent's public address equals one of the
@@ -407,10 +407,7 @@ relay (`relay`, `tailscale`) have no code. A new relay command = a new row here,
 | `installApk` | `ia` |
 
 ### Relay (worker), token header `X-KG-Token`, id = 16 hex
-The shared relay has two names for the same worker (0.9.62): `https://kg-relay.99-hoangtran.workers.dev` (stored in phones
-and links) and `https://relay.kidguard.asia` (custom domain, never stored). Some networks filter `*.workers.dev`: the phone
-(`Relay.base`, after 2 network failures in a row), the parent app proxy and the browser page (`relayOf.swap`) switch to the
-other name. A self-hosted relay has one name.
+The shared relay uses `https://kg-relay.nikhil-s-archive.workers.dev` (stored in phones and links). Alternate relay swap (`Relay.base` / `Proxy` / `relayOf.swap`) is disabled by default. A self-hosted relay has one name.
 JSON only since plan B (2026-11-18): no page, `/ui`, `/install`, `/qr` or APK (all `404 {"error":"not found"}`; the website
 serves them: `scripts/site-app.mjs`). Every reply carries CORS `*` (the page runs on another origin; tokens are headers, never
 cookies), `OPTIONS` = `204`. Command `type`s are codes ("Command codes" above).
@@ -470,7 +467,7 @@ cookies), `OPTIONS` = `204`. Command `type`s are codes ("Command codes" above).
   shows "the kid's phone removed management at …" with a Remove button.
 - Input `ms` (swipe duration) is clamped to **50..3000** by both the worker and `Acc.kt`.
 - `GET /c/<id>/state` already returns `seen` (ms of the phone's last sync): the page warns when `now - seen > 5 min`.
-- `/install` and `/qr` are website pages (`kidguard.asia`, copies of `ui/install.html` / `ui/qr.html`); `qr.html` makes its
+- `/install` and `/qr` are website pages (`kidguard.nikhil-s-archive.workers.dev`, copies of `ui/install.html` / `ui/qr.html`); `qr.html` makes its
   invite on `DEFAULT_RELAY` (cross-origin).
 
 ### Parents (2026-11-17): own relay token per parent, family PIN, invites
@@ -527,7 +524,7 @@ cookies), `OPTIONS` = `204`. Command `type`s are codes ("Command codes" above).
 
 ### UI pack (2026-11-17: the page updates without an app update; `android/shared/UiPack.kt`, `scripts/ui-pack.mjs`)
 - Why: the page lives in 3 copies (APK of the phone, APK of the parent app, worker). The worker is redeployed at once; the apps used to show the page of their own build. Now the phone and the parent app serve the newest **verified** pack, else their bundled page.
-- Files on Pages (`https://kidguard.asia/ui/`, built by `scripts/ui-pack.mjs`, deployed by `scripts/deploy.sh`): `manifest.json`, `manifest.sig`, `pack-<ver>.zip`. `manifest.json` = `{"v":1,"ver":<12 hex>,"seq":<unix s, rises>,"minKid":<n>,"minParent":<n>,"files":{"index.html":<sha256>,"assets/<name>.js|css":<sha256>}}`; `ver` = first 12 hex of sha256 over the sorted `name:sha\n` lines (content hash). `manifest.sig` = base64 DER ECDSA P-256 / SHA-256 over the exact manifest bytes. The zip holds `manifest.json`, `manifest.sig` and exactly the files named in the manifest (names `index.html` or `assets/[a-z0-9-]+.(js|css)` only).
+- Files on Pages (`https://kidguard.nikhil-s-archive.workers.dev/ui/`, built by `scripts/ui-pack.mjs`, deployed by `scripts/deploy.sh`): `manifest.json`, `manifest.sig`, `pack-<ver>.zip`. `manifest.json` = `{"v":1,"ver":<12 hex>,"seq":<unix s, rises>,"minKid":<n>,"minParent":<n>,"files":{"index.html":<sha256>,"assets/<name>.js|css":<sha256>}}`; `ver` = first 12 hex of sha256 over the sorted `name:sha\n` lines (content hash). `manifest.sig` = base64 DER ECDSA P-256 / SHA-256 over the exact manifest bytes. The zip holds `manifest.json`, `manifest.sig` and exactly the files named in the manifest (names `index.html` or `assets/[a-z0-9-]+.(js|css)` only).
 - Accept rules (phone and parent app, `UiPackStore`): signature by one of the baked public keys (`UiPackCfg.KEYS`: the signing key + an offline backup); every file's sha256; `seq` > the current pack's and >= the highest seq ever installed (`floor`: no replay of an older pack, even after the cache was dropped); `ver` not on the bad list; `minKid` <= the phone's versionCode (parent app: `minParent` <= its versionCode). `minKid` / `minParent` are set by hand in `scripts/ui-pack.json`: raise when the page starts to need a native bridge method, endpoint or CSP origin an older app lacks.
 - Storage: `cur/` + `prev/` + `meta.json` in the app's files dir (phone: device-protected). Written to a temp dir, renamed. Re-verified when loaded after a restart; a bad cache is dropped (previous pack, else bundled). An app update drops the cache (the new APK's bundled page is at least as new).
 - Rollback: a new pack is *pending* until the page it served reports `GET /ui/ok?v=<ver>` (sent by `uiPackBoot()` after `boot()` ran); the 3rd index load without that report blacklists the pack and the previous one comes back. A bad published pack is also replaced by publishing a newer one (a rollback = a new pack with the old content and a higher seq).
@@ -991,7 +988,7 @@ while LAN HTTP or Relay WS/long-poll runs until the first P2P frame arrives. Gat
   phone re-binds on its next sync. An id bound but never heard again (no second sync, no rules, no queue) within 7 days is
   deleted too (`UNUSED_MS`, `born`).
 - No APK on the relay (plan B). `ui/install.html` fetches `kidguard.apk` + `version.json` relative: : the website has none, so it shows "download
-  the latest from GitHub (`releases/latest/download/kidguard.apk`), then pick the file" (GitHub assets have no CORS).
+  the latest from GitHub (`https://github.com/nikhil-s-archive/kidguard/releases`), then pick the file" (GitHub assets have no CORS).
 - Resume drops a queued `lock` (`lk`): a rules PUT with `pausedUntil` not in the future, while the stored rules or the phone's state
   had one in the future ("Resume all" only PUTs rules), deletes every still-queued `lock` of that kid (other commands stay).
 - First bind cap (audit H4): a first sync that would create an id counts against the client network (`netKey`: IPv4 or
@@ -1348,7 +1345,7 @@ Only volume, brightness, screen timeout and Do Not Disturb; anything else goes t
 - Relay `cmd` ignores commands older than 24 h when checking the queue limit; the state limit counts bytes.
 
 ## Self-update (v0.9)
-- **Source**: `HEAD https://github.com/HoangTran0410/kidguard/releases/latest` (no redirects followed): the `Location`
+- **Source**: `HEAD https://github.com/nikhil-s-archive/kidguard/releases` (no redirects followed): the `Location`
   header ends in `/tag/v<x.y.z>`. Then `releases/download/v<x.y.z>/version.json` (`{"version", "code", "files":
   {"kidguard.apk": "<hex SHA-256>", "kidguard-home.apk": …, "kidguard-parent.apk": …}}`, 0.9.49+) and `kidguard.apk`. The APK must hash to it, have package `dev.kidguard` and a higher versionCode; Android itself
   refuses an update signed with another key, so a fork's or a tampered release can't replace the app.
@@ -1730,7 +1727,7 @@ Pairs a watch with a kid by a 6-digit code. Worker routes (relay only, no phone 
 - `GET /w/<code>` header `X-KG-Secret: <secret hex, 32-128 chars>`: `403 forbidden` (missing / wrong secret; never reveals whether the code exists with another secret), `404` (unknown / expired / already fetched), `200 {"waiting": true, "exp": ms}` until attached, then `200 {"url","id","token","name"}` ONCE: the entry is deleted with that reply.
 - Expiry: lazy on every access plus a Durable Object alarm at exp + 1 s (`deleteAll`). No listing route. Credentials of an expired, never-fetched code are deleted, not handed out.
 - Token choice (2026-11-17): the watch gets a parent token of its own (kind "watch", named as typed; see "Parents"), listed and revocable in the page's parents list and (2026-11-19) in the watch card itself (`GET /parents`, kind "watch"; "Ngắt kết nối" = `POST parents {revoke}`); "renew relay link" (a new relay id) cuts it off. A revoked watch gets `401 not paired`: its side service drops that kid and the watch shows "disconnected by the parent".
-- Watch side service: default relay `https://kg-relay.99-hoangtran.workers.dev` (= `DEFAULT_RELAY`), overridable in the Zepp settings page; polls ~3 s while the connect screen is open; appends `{url,id,token,name}` to settingsStorage `kids` (the shape the Zepp settings page stores).
+- Watch side service: default relay `https://kg-relay.nikhil-s-archive.workers.dev` (= `DEFAULT_RELAY`), overridable in the Zepp settings page; polls ~3 s while the connect screen is open; appends `{url,id,token,name}` to settingsStorage `kids` (the shape the Zepp settings page stores).
 - Parent page: Settings > "Đồng hồ" / "Watch" (`s-watch`): 6-digit input + Connect; shown only when the kid has a relay (relay kid, or LAN kid with `relay` on).
 - `GET /c/<id>/tile?z=&x=&y=` (watch map, after 0.9.21): one OpenStreetMap tile (PNG) fetched by the worker and edge-cached 7 days. Auth like every parent route (`X-KG-Token`); `z` 13-18, `x`/`y` inside the zoom (else 400 `bad tile`); 502 `tile <status>` when OSM fails. Why: some networks block `tile.openstreetmap.org` (DNS -> 127.0.0.1) while the relay works; the watch side service falls back to OSM directly.
   Also accepted without `X-KG-Token` when `k=<tileKey>` is in the query (`tileKey = sha256hex("tile:" + token)`, given by `state?watch=1`): for watches whose image request cannot send headers (Garmin `makeImageRequest`). The key only fetches OSM tiles; wrong / other kid's key = 401.

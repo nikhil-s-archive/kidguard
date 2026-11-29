@@ -16,7 +16,7 @@ Paths are relative to the repo root. Protocol headings below are `##`/`###` titl
 | On-device parent page | `ParentSession` cookie instead of a token (`Api.kt`); `LOCAL` flag in `UI/core.js` |
 
 URL shapes (`UI/core.js`): LAN = `<origin|target>/api/<x>`; relay = `<origin>/c/<id>/<x>`; app = `/k/<b64u(target)>` + either.
-Two names (0.9.62): the shared relay also answers on `relay.kidguard.asia`; `Relay.base` (phone), `Proxy.forward` (parent app), `relayOf.swap` + `call1` (browser) switch on network failure.
+Alternate relay swap (`Relay.base` phone, `Proxy.forward` parent app, `relayOf.swap` + `call1` browser) is disabled by default (`Relay.other` / `Logic.otherRelay` return null).
 Same page, same `call()`; the phone routes under `/api/*`, the worker under `/c/<id>/(sync|state|rules|cmd|live|frame|input|icons|icon|push|device|file)` (regex `index.js`).
 Auth everywhere: header `X-KG-Token` (icon GET + LAN `/listen` + files may use `?k=`; `index.js`, `Api.kt`).
 
@@ -125,7 +125,7 @@ Auth everywhere: header `X-KG-Token` (icon GET + LAN `/listen` + files may use `
 
 ### 2.8 Self-update
 - Trigger: rule `autoUpdate` (daily, `Update.maybe` `remote/Update.kt` from `Guard.kt`) or `cmd update` (ONCE) from `tab-set.js` -> `Guard.run "update"` -> `Update.start(force=true)` (`Update.kt`).
-- Steps (`Update.kt run`): `HEAD github.com/HoangTran0410/kidguard/releases/latest` (no redirect) -> tag; `newer()`; download `version.json` + `kidguard.apk`, hash check; `verifyPackage` (same package, higher versionCode; bad tag remembered); Device Owner = silent PackageInstaller session, else notify child ("ready").
+- Steps (`Update.kt run`): `HEAD github.com/nikhil-s-archive/kidguard/releases` (no redirect) -> tag; `newer()`; download `version.json` + `kidguard.apk`, hash check; `verifyPackage` (same package, higher versionCode; bad tag remembered); Device Owner = silent PackageInstaller session, else notify child ("ready").
 - The automatic (daily) silent install waits for the screen to be off (`UpdateLogic.installNow`, re-checked every Guard minute pass, 24 h cap): it replaces the process, i.e. the kid's launcher. `cmd update` never waits.
 - HyperOS refuses the quiet (basic-mode) install (`PKMSImpl.assertCallerAndPackage`, Poco 2026-11-20): `installQuiet` stores `quietNo = Build.FINGERPRINT` when `UpdateLogic.quietDenied(res)`, so that OS build is never tried quietly again (each try = a Play Protect scan + a dead session); `status = "ready"` + child notification (tap installs via `installInteractive`). A parent `cmd update` (`force`) also opens the system confirm screen at once (a blocked background start opens on the next `MainActivity`). Device Owner is unaffected.
 - State `update {latest,status,err,checkedAt}` -> page card. Release assets must keep fixed names (`kidguard.apk`, `kidguard-parent.apk`, `version.json`).

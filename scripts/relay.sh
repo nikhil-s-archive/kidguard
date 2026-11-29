@@ -15,7 +15,7 @@ npm ci --silent --no-audit --no-fund
 echo "2/3 Cloudflare login (a browser window opens if you are not logged in yet)…"
 npx wrangler whoami 2>/dev/null | grep -q "associated with the email" || npx wrangler login
 
-# your copy of wrangler.toml: our worker name and our custom domain (relay.kidguard.asia) out, else the deploy fails
+# your copy of wrangler.toml: remove our worker name and custom routes out, else the deploy fails
 # on your account (2026-11-20, a user's deploy broke). KG_RELAY_NAME picks another worker name.
 name="${KG_RELAY_NAME:-kidguard}"
 grep -v '^routes *=' wrangler.toml | awk -v n="$name" '!d && /^name = /{print "name = \"" n "\""; d=1; next} 1' > wrangler.self.toml   # first name = the worker (later ones = bindings)

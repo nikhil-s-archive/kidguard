@@ -14,8 +14,8 @@ import java.net.URL
  * Offline / site down: the bundled list still counts. A listed app that is blocked never pauses (AccPause.pause).
  */
 object BankList {
-    const val URL = "https://kidguard.asia/data/bank-apps.json"
-    private val URLS = listOf(URL, "https://kid-guard.pages.dev/data/bank-apps.json")   // own domain, Pages as mirror
+    const val URL = "https://kidguard.nikhil-s-archive.workers.dev/data/bank-apps.json"
+    private val URLS = listOf(URL, "https://kid-guard.pages.dev/data/bank-apps.json")   // own site, Pages as mirror
     private const val RETRY_MS = 3_600_000L
     @Volatile private var triedAt = 0L
     @Volatile private var bundledDone = false

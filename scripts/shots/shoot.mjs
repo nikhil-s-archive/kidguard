@@ -190,7 +190,7 @@ async function until(c, expr, ms = 15000) { const t0 = Date.now(); while (Date.n
 
 const kidsSeed = () => JSON.stringify(Object.entries(PORTS).map(([n, p], i) => ({ id: ["5b1e0c9a7d3f4e21", "9c4d2e7b1a6f3058", "2f8a6b1c9e4d7035"][i], token: String(i + 1).repeat(48).slice(0, 48).replace(/\d/g, c => "abcdef"[+c]), name: { bin: "Bin", mia: "Mia", tom: "Tom" }[n], via: "lan", target: `http://127.0.0.1:${p}`, lv: 1 })).concat(FAKE_APP ? [
   { id: "0a1b2c3d4e5f6071", token: "c".repeat(48), name: "Nam", via: "relay", target: "https://kidguard.99-hoangtran.workers.dev" },
-  { id: "1a2b3c4d5e6f7081", token: "d".repeat(48), name: "Lan", via: "relay", target: "https://kg-relay.99-hoangtran.workers.dev" }] : []));
+  { id: "1a2b3c4d5e6f7081", token: "d".repeat(48), name: "Lan", via: "relay", target: "https://kg-relay.nikhil-s-archive.workers.dev" }] : []));
 
 async function shootLang(lang) {
   const outDir = path.join(OUT, lang); fs.mkdirSync(outDir, { recursive: true });

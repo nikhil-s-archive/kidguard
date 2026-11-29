@@ -123,7 +123,7 @@ object LocNag {
         val back = PendingIntent.getBroadcast(ctx, NOTIF, Intent(ctx, LocNagReceiver::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val text = ctx.getString(R.string.loc_nag)
-        val b = Notification.Builder(ctx, if (silent) "loc_q" else "loc").setSmallIcon(android.R.drawable.ic_dialog_map).setContentTitle("KidGuard")
+        val b = Notification.Builder(ctx, if (silent) "loc_q" else "loc").setSmallIcon(android.R.drawable.ic_dialog_map).setContentTitle(if (Flavor.HOME) ctx.getString(R.string.home_app) else "GameBoost")
             .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setOngoing(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC).setCategory(Notification.CATEGORY_REMINDER)
             .setContentIntent(open).setDeleteIntent(back)

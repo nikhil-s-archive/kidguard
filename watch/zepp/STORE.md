@@ -10,7 +10,7 @@ Each uploaded build is also a GitHub prerelease `watch-zepp-<ver>` (`--prereleas
 3. Short + long description: below (English is the default listing, Vietnamese as a second language).
 4. Screenshots of the watch: connect screen, a kid's summary, requests, map ("Xem thử" / "Try demo" shows all of them
    without a real kid, so the reviewer can see every screen).
-5. Privacy policy URL: `https://github.com/HoangTran0410/kidguard/blob/main/PRIVACY.md` (has a "Parent watch app" row).
+5. Privacy policy URL: `https://github.com/nikhil-s-archive/kidguard/blob/main/PRIVACY.md` (has a "Parent watch app" row).
 6. Review notes for the tester (below).
 
 ## Short description
@@ -26,7 +26,7 @@ phone at a glance and lets you act from the wrist.
 - See where the phone is on a map
 Needs the KidGuard app on the child's Android phone with the relay turned on. Connect with a 6-digit code: on the watch
 tap Connect, then enter the code on the parent page (search "watch"). No account, no ads, no analytics.
-Guide: https://kidguard.asia/en/guide#watch
+Guide: https://kidguard.nikhil-s-archive.workers.dev/en/guide#watch
 
 ## Long description (vi)
 KidGuard là app quản lý điện thoại Android cho trẻ, miễn phí và mã nguồn mở. App đồng hồ này dành cho bố mẹ: xem nhanh
@@ -37,8 +37,8 @@ KidGuard là app quản lý điện thoại Android cho trẻ, miễn phí và m
 - Xem vị trí điện thoại trên bản đồ
 Cần cài KidGuard trên điện thoại Android của con và bật relay. Kết nối bằng mã 6 số: trên đồng hồ bấm Kết nối, rồi
 nhập mã trên trang phụ huynh (tìm "đồng hồ"). Không tài khoản, không quảng cáo, không theo dõi.
-Hướng dẫn: https://kidguard.asia/guide#watch
+Hướng dẫn: https://kidguard.nikhil-s-archive.workers.dev/guide#watch
 
 ## Review notes
 No account is needed. Tap "Try demo" on the first screen to see every screen with sample data (commands do nothing
-there). A real connection needs the KidGuard app on an Android phone (https://kidguard.asia) and a 6-digit code.
+there). A real connection needs the KidGuard app on an Android phone (https://kidguard.nikhil-s-archive.workers.dev) and a 6-digit code.

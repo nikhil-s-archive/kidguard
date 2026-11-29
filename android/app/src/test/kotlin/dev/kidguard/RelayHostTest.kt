@@ -7,7 +7,6 @@ import org.junit.Test
 class RelayHostTest {
     @Test fun customDefaultRelayDoesNotSwapToUpstream() {
         assertNull(Relay.other(Relay.DEFAULT_URL + "/"))
-        assertEquals(Relay.ALT_URL, Relay.other("https://kg-relay.99-hoangtran.workers.dev"))
         assertNull(Relay.other("https://my.own.relay"))
     }
 

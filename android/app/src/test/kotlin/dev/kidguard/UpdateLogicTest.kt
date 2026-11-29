@@ -6,7 +6,7 @@ import org.junit.Test
 
 class UpdateLogicTest {
     @Test fun tagFromRedirect() {
-        assertEquals("0.9.0", UpdateLogic.tagFromLocation("https://github.com/HoangTran0410/kidguard/releases/tag/v0.9.0"))
+        assertEquals("0.9.0", UpdateLogic.tagFromLocation("https://github.com/nikhil-s-archive/kidguard/releases/tag/v0.9.0"))
         assertEquals("1.2.3.4", UpdateLogic.tagFromLocation("https://github.com/x/y/releases/tag/1.2.3.4"))
         assertNull(UpdateLogic.tagFromLocation("https://github.com/x/y/releases"))   // no release yet
         assertNull(UpdateLogic.tagFromLocation("https://github.com/x/y/releases/tag/v1.0-beta"))
@@ -26,7 +26,7 @@ class UpdateLogicTest {
     }
 
     @Test fun apkUrlUsesTag() {
-        assertEquals("https://github.com/HoangTran0410/kidguard/releases/download/v0.9.0/version.json",
+        assertEquals("https://github.com/nikhil-s-archive/kidguard/releases/download/v0.9.0/version.json",
             UpdateLogic.apkUrl("0.9.0", dev.kidguard.Release.MANIFEST))
     }
 

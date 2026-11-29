@@ -566,7 +566,7 @@ function watchCard() {
     <details style="margin:4px 0 8px"><summary>${ic("book-open")} ${t("wg.h")}</summary>
       <p style="margin:8px 0 4px"><b>${t("wg.which")}</b></p>
       <p style="margin:6px 0 4px">${t("wg.wear")}</p>
-      <a class="btn pri" href="https://github.com/HoangTran0410/kidguard/releases/latest/download/kidguard-wear.apk" target="_blank" rel="noopener" style="margin:4px 0 6px">${ic("download")} ${t("wg.dl")}</a>
+      <a class="btn pri" href="https://github.com/nikhil-s-archive/kidguard/releases" target="_blank" rel="noopener" style="margin:4px 0 6px">${ic("download")} ${t("wg.dl")}</a>
       <ol style="margin:4px 0 0;padding-left:18px">${["wg.w1", "wg.w2", "wg.w3"].map(k => `<li style="margin:4px 0">${t(k)}</li>`).join("")}</ol>
       <p style="margin:10px 0 4px">${t("wg.zepp")}</p>
       <p style="margin:10px 0 4px"><b>${t("wg.how")}</b></p>
@@ -631,7 +631,7 @@ function aiCfg(k, token) {
   // a whole prompt, not bare JSON: pasted into an AI chat it must say what it is and how to install it (owner 2026-11-16:
   // the bare config with a /path/to placeholder left the AI asking "what do you want done with it?")
   env.KG_AI_TOKEN = token;
-  const file = "~/kidguard-mcp.mjs", url = "https://raw.githubusercontent.com/HoangTran0410/kidguard/main/mcp/kidguard-mcp.mjs";
+  const file = "~/kidguard-mcp.mjs", url = "https://raw.githubusercontent.com/nikhil-s-archive/kidguard/main/mcp/kidguard-mcp.mjs";
   const cli = "claude mcp add kidguard " + Object.entries(env).map(([n, v]) => `-e ${n}=${v}`).join(" ") + " -- node " + file;
   const json = JSON.stringify({ mcpServers: { kidguard: { command: "node", args: ["<ABSOLUTE PATH>/kidguard-mcp.mjs"], env } } }, null, 2);
   return t("ai.prompt", k.name, url, file, cli, json);

@@ -8,7 +8,7 @@ Một Cloudflare Worker nhỏ trong tài khoản Cloudflare miễn phí của b�
 
 Cần: máy tính có [Node.js](<a href="https://nodejs.org">https://nodejs.org</a>) 18+. Tài khoản Cloudflare tạo miễn phí lúc đăng nhập.
 
-1. Trên máy tính, chạy: ``` git clone https://github.com/HoangTran0410/kidguard &amp;&amp; cd kidguard scripts/relay.sh # Windows powershell -ExecutionPolicy Bypass -File scripts\relay.ps1 ```
+1. Trên máy tính, chạy: ``` git clone https://github.com/nikhil-s-archive/kidguard &amp;&amp; cd kidguard scripts/relay.sh # Windows powershell -ExecutionPolicy Bypass -File scripts\relay.ps1 ```
 2. Script làm 3 bước: cài công cụ (lần đầu khoảng 1 phút), mở trang đăng nhập Cloudflare trên trình duyệt (nếu chưa đăng nhập), rồi deploy.
 3. Tài khoản mới có thể được hỏi chọn tên miền con `workers.dev` : trả lời, tên này nằm trong địa chỉ relay.
 4. Script in ra địa chỉ: `Relay ready: https://kidguard.&lt;tên-bạn&gt;.workers.dev` .
@@ -20,14 +20,14 @@ Cần: máy tính có [Node.js](<a href="https://nodejs.org">https://nodejs.org<
 
 ## Relay chung
 
-Địa chỉ `https://relay.kidguard.asia`, bật sẵn. Hạn mức miễn phí mỗi ngày dùng chung với mọi người nên hiếm khi có thể hết trong ngày: khi đó dùng bot Telegram, Tailscale hoặc relay riêng.
+Địa chỉ `https://kg-relay.nikhil-s-archive.workers.dev`, bật sẵn. Hạn mức miễn phí mỗi ngày dùng chung với mọi người nên hiếm khi có thể hết trong ngày: khi đó dùng bot Telegram, Tailscale hoặc relay riêng.
 
 ## Đồng hồ cho bố mẹ (thử nghiệm)
 
 App đồng hồ cho bố mẹ xem giờ còn lại, duyệt xin thêm giờ, khóa, đổ chuông và xem vị trí ngay trên cổ tay.
 
 - **Amazfit (Zepp OS)** : đã chạy trên đồng hồ thật. Đang chuẩn bị đăng lên Zepp App Store. Khi có: mở app Zepp trên điện thoại, vào cửa hàng app, tìm **KidGuard** .
-- **Wear OS** (Galaxy Watch 4 trở lên, Pixel Watch): tự lên mạng bằng Wi-Fi hoặc SIM. [Tải kidguard-wear.apk](<a href="https://github.com/HoangTran0410/kidguard/releases/latest/download/kidguard-wear.apk">https://github.com/HoangTran0410/kidguard/releases/latest/download/kidguard-wear.apk</a>) . Cài từ điện thoại Android: trên đồng hồ bấm **Số hiệu bản dựng** 7 lần, bật **Gỡ lỗi ADB** + **Gỡ lỗi qua Wi-Fi** ; trên điện thoại cài app **Wear Installer 2** , nhập IP đồng hồ, chọn file. Chạy được trên máy ảo, chưa thử trên đồng hồ thật.
+- **Wear OS** (Galaxy Watch 4 trở lên, Pixel Watch): tự lên mạng bằng Wi-Fi hoặc SIM. [Tải kidguard-wear.apk](<a href="https://github.com/nikhil-s-archive/kidguard/releases">https://github.com/nikhil-s-archive/kidguard/releases</a>) . Cài từ điện thoại Android: trên đồng hồ bấm **Số hiệu bản dựng** 7 lần, bật **Gỡ lỗi ADB** + **Gỡ lỗi qua Wi-Fi** ; trên điện thoại cài app **Wear Installer 2** , nhập IP đồng hồ, chọn file. Chạy được trên máy ảo, chưa thử trên đồng hồ thật.
 - **Garmin, Apple Watch** : sẽ có sau.
 
 Kết nối (giống ghép TV): trên đồng hồ mở KidGuard, bấm **Kết nối** để lấy mã 6 số. Trên trang phụ huynh tìm `đồng hồ`, nhập mã, bấm **Kết nối**. Cần bật relay cho bé đó. Mã hết hạn sau 10 phút, đồng hồ tự lấy mã mới. Muốn xem trước khi kết nối: bấm **Xem thử** trên đồng hồ.
