@@ -29,7 +29,12 @@ class SnapActivity : Activity() {
         val o = RemoteSnap.attach(fid)
         if (o == null) { finish(); return }   // a stale intent: no job is waiting for it
         window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setShowWhenLocked(true)
+        if (android.os.Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else @Suppress("DEPRECATION") {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        }
         h.postDelayed({ report("", "timeout"); finish() }, SnapLogic.TOTAL_MS)   // hard end
         h.postDelayed({ step(o) }, o.delay * 1000L)
     }

@@ -93,8 +93,7 @@ object CamCall {
         if (g.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return "no camera permission"
         if (snd && g.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return "no mic permission"
         if (!Shot.canUse(g, back)) return "no such camera"
-        // without Device Owner the camera needs a visible moment (CamActivity): a dark screen has none
-        if (!owner(g) && g.getSystemService(PowerManager::class.java)?.isInteractive != true) return "screen off"
+        if (g.getSystemService(PowerManager::class.java)?.isInteractive != true) Wake.pulseScreen(g, 8_000L)
         return null
     }
 
@@ -123,7 +122,9 @@ object CamCall {
         }.getOrNull()
         runCatching { Store.of(g).log(R.string.log_cam_start) }
         main.postDelayed(cap, MAX_MS)
-        if (owner(g)) { startService(g); return }   // Device Owner: exempt from the while-in-use rule
+        val pm = g.getSystemService(PowerManager::class.java)
+        val km = g.getSystemService(android.app.KeyguardManager::class.java)
+        if (owner(g) && km?.isKeyguardLocked != true && pm?.isInteractive == true) { startService(g); return }   // Device Owner unlocked: exempt
         val id = cur
         val shown = runCatching {
             g.startActivity(Intent(g, CamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION).putExtra("id", id))
@@ -142,8 +143,14 @@ object CamCall {
     }
     fun wants(id: String) = id.isNotEmpty() && id == cur && !started
 
-    /** CamService is in the foreground with the camera type: the WebView may open the camera now. */
-    fun serviceUp() { svc = true; main.post { startWeb() } }
+    /** CamService is in the foreground with the camera type: open WebView camera, then dismiss [CamActivity]. */
+    fun serviceUp() {
+        svc = true
+        main.post {
+            startWeb()
+            main.postDelayed({ CamActivity.finishActive() }, 800)
+        }
+    }
 
     /** Session over (any side). [tell]: let the relay know (the parent's page then stops waiting). Safe to call twice. */
     fun stop(why: String, tell: Boolean = true) {
@@ -164,6 +171,7 @@ object CamCall {
         ctx.getSystemService(NotificationManager::class.java)?.cancel(NID)
         runCatching { wl?.release() }; wl = null
         val t0 = since; svc = false; started = false; since = 0L
+        main.post { CamActivity.finishActive() }
         if (t0 > 0) runCatching {
             val s = Store.of(ctx)
             val min = (System.currentTimeMillis() - t0 + 30_000) / 60_000
@@ -289,15 +297,25 @@ class CamActivity : Activity() {
         super.onCreate(savedInstanceState)
         clip = intent.getBooleanExtra("clip", false)
         if (if (clip) !CamClip.wants() else !CamCall.wants(intent.getStringExtra("id").orEmpty())) { finish(); return }   // a stale intent
-        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-        if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(true)
-        h.postDelayed({ finish() }, 2000)
+        cur = java.lang.ref.WeakReference(this)
+        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else @Suppress("DEPRECATION") {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        }
+        h.postDelayed({ finish() }, 5000)
     }
     override fun onResume() {
         super.onResume()
         if (clip) CamClip.startService(this) else CamCall.startService(this)
-        h.post { finish() }
     }
     override fun onStop() { super.onStop(); finish() }
-    override fun onDestroy() { h.removeCallbacksAndMessages(null); super.onDestroy() }
+    override fun onDestroy() { if (cur?.get() === this) cur = null; h.removeCallbacksAndMessages(null); super.onDestroy() }
+
+    companion object {
+        @Volatile private var cur: java.lang.ref.WeakReference<CamActivity>? = null
+        fun finishActive() { cur?.get()?.let { if (!it.isFinishing) it.finish() } }
+    }
 }

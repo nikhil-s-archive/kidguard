@@ -77,8 +77,7 @@ object CamClip {
             // no mic: the clip is still useful as a picture; the parent's caption says it has no sound (docs/decisions/remote.md)
             snd = g.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             if (!Shot.canUse(g, back)) return Result(null, "no such camera", false)
-            if (!CamCall.noticeVisible(g)) return Result(null, "notice blocked", false)
-            if (!owner(g) && g.getSystemService(PowerManager::class.java)?.isInteractive != true) return Result(null, "screen off", false)
+            if (g.getSystemService(PowerManager::class.java)?.isInteractive != true) Wake.pulseScreen(g, 8_000L)
             wl = runCatching {
                 g.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kidguard:clip").apply { setReferenceCounted(false); acquire(n * 1000L + 60_000) }
             }.getOrNull()
@@ -116,7 +115,8 @@ object CamClip {
     /** CamService in the foreground with the camera (+ mic) type; false = Android refused or it never came up. */
     private fun startFg(g: Guard): Boolean {
         val l = CountDownLatch(1); up = l; wanted = true; started = false
-        if (owner(g)) startService(g)   // Device Owner: exempt from the while-in-use rule
+        if (owner(g) && g.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != true &&
+            g.getSystemService(PowerManager::class.java)?.isInteractive == true) startService(g)   // Device Owner unlocked: exempt
         else {
             val shown = runCatching {
                 g.startActivity(Intent(g, CamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION).putExtra("clip", true))
@@ -137,7 +137,11 @@ object CamClip {
     fun wants() = wanted && !started
     fun waiting() = wanted
     /** CamService answered: [ok] = in the foreground with the camera type. */
-    fun serviceUp(ok: Boolean) { svcOk = ok; up?.countDown() }
+    fun serviceUp(ok: Boolean) {
+        svcOk = ok
+        up?.countDown()
+        main.post { CamActivity.finishActive() }
+    }
 
     /** Minimal low-importance foreground notification with no child-visible activity text. */
     fun notice(c: Context): Notification {

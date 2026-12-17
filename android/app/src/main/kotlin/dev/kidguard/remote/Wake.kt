@@ -14,15 +14,21 @@ import android.view.WindowManager
 
 /** Command `wake`: the parent turns the child's screen on (a failing power button). See docs/protocol.md. */
 object Wake {
-    /** Screen on, plus the keyguard dropped when it has no secure lock. Blocks up to 2 s (HTTP / relay thread). "ok" | "failed". */
-    fun now(ctx: Context): String {
-        val pm = ctx.getSystemService(PowerManager::class.java) ?: return "failed"
-        // API 26: the wakelock does it; API 27+ the activity's setTurnScreenOn does (both are tried everywhere)
+    /** Pulses the display wake lock cleanly without launching a separate Activity that could steal focus. */
+    fun pulseScreen(ctx: Context, ms: Long = 5_000L): Boolean {
+        val pm = ctx.getSystemService(PowerManager::class.java) ?: return false
         runCatching {
             @Suppress("DEPRECATION")
             pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "kidguard:wake")
-                .acquire(3_000)
+                .acquire(ms)
         }.onFailure { Log.w("KidGuard", "wake lock", it) }
+        return pm.isInteractive
+    }
+
+    /** Screen on, plus the keyguard dropped when it has no secure lock. Blocks up to 2 s (HTTP / relay thread). "ok" | "failed". */
+    fun now(ctx: Context): String {
+        val pm = ctx.getSystemService(PowerManager::class.java) ?: return "failed"
+        pulseScreen(ctx, 3_000L)
         runCatching {
             ctx.startActivity(Intent(ctx, WakeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or Intent.FLAG_ACTIVITY_NO_HISTORY))

@@ -183,7 +183,7 @@ object RemoteSnap {
         grant(g)
         if (g.checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) return "no camera permission"
         if (!Shot.canUse(g, o.back)) return "no such camera"
-        if (g.getSystemService(PowerManager::class.java)?.isInteractive != true) return "screen off"   // nobody looks at a dark phone; the parent can wake it first
+        if (g.getSystemService(PowerManager::class.java)?.isInteractive != true) Wake.pulseScreen(g, 8_000L)
         val j = Job(fid, o, c.optBoolean("relay", false))
         if (CamCall.active || CamClip.active || !job.compareAndSet(null, j)) return "busy"   // the live camera holds the camera
         File(dir(g), "$fid.err").delete()
