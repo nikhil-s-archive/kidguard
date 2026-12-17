@@ -35,7 +35,7 @@ object Debloat {
     val SUGGEST = setOf(
         // Oppo / Realme / OnePlus (ColorOS, HeyTap)
         "com.heytap.market", "com.heytap.browser", "com.heytap.music", "com.heytap.cloud", "com.heytap.themestore",
-        "com.heytap.habit.analysis", "com.heytap.pictorial", 
+        "com.heytap.habit.analysis", "com.heytap.pictorial", "com.oplus.statistics.rom", "com.oplus.pictorial",
         "com.oppo.market", "com.oppo.music", "com.oppo.browser", "com.oppo.themestore", "com.oppo.community",         "com.coloros.gamespace", "com.coloros.video", "com.coloros.assistantscreen",
         "com.coloros.childrenspace", "com.coloros.soundrecorder", "com.nearme.gamecenter", "com.nearme.instant.platform",
         "com.nearme.statistics.rom", "com.realme.store", "com.realme.link", "com.realmecomm.app", "com.opos.ads", "com.opos.cs",
@@ -82,14 +82,19 @@ object Debloat {
         
     )
 
-    fun isSuggest(pkg: String) = pkg in SUGGEST
+    /** App-push installers OEM stores drop in as ordinary (non-system) apps, e.g. AppLovin "App Hub" from the Oppo store:
+     *  listed even though user-installed (seen 2026-12-14 on a realme 12). */
+    private val AD_PREFIX = listOf("com.applovin.array.apphub.", "com.dti.", "com.aura.oobe.", "com.ironsource.appcloud.")
+    fun isAdware(pkg: String) = AD_PREFIX.any { pkg.startsWith(it) }
+
+    fun isSuggest(pkg: String) = pkg in SUGGEST || isAdware(pkg)
 
     /** Listed in state.preinstalled: system apps with an icon or on the suggest list, plus anything we hid. Never user-installed apps (unless hidden by us). */
     fun listed(system: Boolean, hasIcon: Boolean, pkg: String, hiddenByUs: Boolean): Boolean =
-        hiddenByUs || (system && (hasIcon || isSuggest(pkg)))
+        hiddenByUs || isAdware(pkg) || (system && (hasIcon || isSuggest(pkg)))
 
     /** `suggest` flag of a row: on the curated list AND a system app (a user's own TikTok is never suggested). */
-    fun suggested(system: Boolean, pkg: String): Boolean = system && isSuggest(pkg)
+    fun suggested(system: Boolean, pkg: String): Boolean = isAdware(pkg) || (system && isSuggest(pkg))
 
     data class Diff(val hide: Set<String>, val show: Set<String>)
 

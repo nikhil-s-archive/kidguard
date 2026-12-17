@@ -4,8 +4,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** One thing worth telling the parent (protocol v0.6 "events"). [zone] is set for zoneIn / zoneOut. */
-/** [key]: a condition the parent app clears its notification for once it is gone from state `tamperOn` (accoff, usageoff, home). */
-data class Ev(val kind: String, val text: String, val zone: String? = null, val key: String? = null)
+/** [pkg] / [ms] / [avg]: app events (`unusual`: today and 7-day average ms; `watchOpen`: pkg only), -1 = absent. [key]: a condition the parent app clears its notification for once it is gone from state `tamperOn` (accoff, usageoff, home). */
+data class Ev(val kind: String, val text: String, val zone: String? = null, val key: String? = null, val pkg: String? = null, val ms: Long = -1, val avg: Long = -1,
+              val kmh: Int = -1, val lat: Double = Double.NaN, val lng: Double = Double.NaN)   // `speed`: km/h and where (0.9.90)
 
 /** Pure event logic: zones, battery, clock, the rule-change summary, the answer text. Android-free, unit-tested. */
 object Events {
@@ -17,21 +18,23 @@ object Events {
     const val CLOCK_JUMP_MS = 2 * 60_000L
 
     /** Alert level (C7): these kinds are "important" (Telegram /quiet, parent app channels); every other kind is info. */
-    val IMPORTANT = setOf("sos", "tamper", "lost", "request", "word", "watchTg")
+    val IMPORTANT = setOf("sos", "tamper", "lost", "request", "word", "watchTg", "urgent", "speed")   // urgent = the child opened an app with protection paused (Urgent); speed = speedAlert (safety: rings on Telegram, passes /quiet important)
     /** Events that only go to the log, never to Telegram / FCM / the parent app's notifications (noise): Tailscale drop and return. */
-    val NO_PUSH = setOf("tsDown", "tsUp")
+    val NO_PUSH = setOf("tsDown", "tsUp", "histImport")   // histImport: the parent who imported already sees the result
     fun important(kind: String): Boolean = kind in IMPORTANT
 
     /**
      * Zones the fix is in, and the events it causes. Inside = distance <= r; a zone already inside is left only
      * beyond r + 50 m (no flapping at the edge). [record] = true (first fix after a rules change) only updates the set.
+     * [wifi] = zones whose Wi-Fi the phone is connected to: inside whatever the fix says ([WifiZoneLogic]); [lat] null = no fix
+     * (a Wi-Fi check): zones stay as they were unless the Wi-Fi puts the child inside.
      */
-    fun zoneStep(zones: List<Zone>, inside: Set<String>, lat: Double, lng: Double, record: Boolean, tr: Tr): Pair<Set<String>, List<Ev>> {
+    fun zoneStep(zones: List<Zone>, inside: Set<String>, lat: Double?, lng: Double?, record: Boolean, tr: Tr, wifi: Set<String> = emptySet()): Pair<Set<String>, List<Ev>> {
         val now = linkedSetOf<String>(); val out = mutableListOf<Ev>()
         for (z in zones) {
-            val d = Track.meters(z.lat, z.lng, lat, lng)
+            val d = if (lat != null && lng != null) Track.meters(z.lat, z.lng, lat, lng) else null
             val was = z.id in inside
-            val isIn = if (was) d <= z.r + LEAVE_EXTRA_M else d <= z.r
+            val isIn = WifiZoneLogic.inside(was, d, z.r, LEAVE_EXTRA_M, z.id in wifi)
             if (isIn) now += z.id
             if (!record && isIn != was) out += if (isIn) Ev("zoneIn", tr.s(T.ev_zone_in, z.name), z.id) else Ev("zoneOut", tr.s(T.ev_zone_out, z.name), z.id)
         }

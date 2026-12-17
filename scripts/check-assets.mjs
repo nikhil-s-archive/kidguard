@@ -19,7 +19,7 @@ for (const f of files) {
 }
 for (const m of html.matchAll(/(?:src|href)="\/assets\/([^"]+)"/g)) if (!files.includes(m[1])) errs.push(`ui/index.html loads /assets/${m[1]}: no such file`);
 
-const MAX_GLOBALS = 865, MAX_LETS = 70;   // 865: parent login / browser features (2026-11-26)
+const MAX_GLOBALS = 880, MAX_LETS = 70;   // 865 (parent login/browser) + 868 (upstream: xfer, rx, tt, hd)
 let lets = 0, globals = 0;
 // one top-level name per page: the scripts share globals, and a 2nd `function x` silently replaces the 1st
 // (INCIDENT 2026-11-17: chat's pendHtml(job) replaced shell.js's pendHtml(id, html): "NaN MB" under the bank list)

@@ -305,6 +305,7 @@ internal fun HomeActivity.emptyMenu(x: Int, y: Int) = menu(listOf(
     // KidGuard in the drawer (LauncherLogic.show keeps it): 6 rows with two same-looking icons were hard to scan (owner)
     Row(R.drawable.li_layout_grid, getString(R.string.hm_w_title), true) { openPicker() },
     Row(R.drawable.li_move, getString(R.string.hm_edit_home), true) { enterEdit() },
+    Row(R.drawable.li_sticky_note, getString(R.string.sn_title), true) { runCatching { startActivity(Intent(this, NoteActivity::class.java)) } },
     Row(R.drawable.li_sliders_horizontal, getString(R.string.hm_customize), true) { runCatching { startActivity(Intent(this, CustomActivity::class.java)) } },
 ).filterNotNull(), null, x, y)
 

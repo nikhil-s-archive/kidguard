@@ -62,11 +62,14 @@ class FilesActivity : Activity() {
     // back from the picker / a viewer: statuses may have changed
     override fun onResume() { super.onResume(); render() }
 
+    private var winN = 100
+
     private fun render() {
         col.removeAllViews()
-        val all = Files.all(this).sortedByDescending { it.at }
+        val (all, more) = Files.page(this, 0, winN)   // the index has no cap: show a window, the button asks for more
         section(R.string.files_out, all.filter { it.dir == FilesLogic.OUT }, R.string.files_empty_out)
         section(R.string.files_in, all.filter { it.dir == FilesLogic.IN }, R.string.files_empty_in)
+        if (more) col.addView(k.text(getString(R.string.files_older), 14f, pal.sub, true).apply { setPadding(dp(4), dp(16), 0, dp(16)); k.tap(this, 12f) { winN += 100; render() } })
     }
 
     private fun section(title: Int, list: List<FilesLogic.Entry>, empty: Int) {

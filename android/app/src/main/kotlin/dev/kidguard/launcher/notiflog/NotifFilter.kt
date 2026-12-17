@@ -22,7 +22,6 @@ object NotifQ {
     val KEEP_DAYS = listOf(7, 30, 90)
     const val KEEP_DEFAULT = 30
     const val IMG_DAYS = 7          // pictures / avatars: kept less long than the text (they are most of the bytes)
-    const val MAX_ROWS = 60_000     // ~ 650 a day for 90 days
     const val PAGE = 120
 
     const val K_MSG = "msg"; const val K_CALL = "call"; const val K_SOCIAL = "social"; const val K_TIME = "time"

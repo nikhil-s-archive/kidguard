@@ -147,6 +147,7 @@ object DeviceInfo {
             @Suppress("DEPRECATION")
             val wi = runCatching { ctx.getSystemService(WifiManager::class.java)?.connectionInfo }.getOrNull()
             wi?.ssid?.trim('"')?.takeIf { it.isNotBlank() && it != "<unknown ssid>" }?.let { o.put("ssid", it) }
+            WifiZoneLogic.norm(wi?.bssid)?.let { o.put("bssid", it) }   // 0.9.90 zone Wi-Fi: same permission as the name; absent = not readable
             wi?.frequency?.takeIf { it > 0 }?.let { o.put("ghz", if (it >= 5925) 6.0 else if (it >= 4900) 5.0 else 2.4) }
             wi?.linkSpeed?.takeIf { it > 0 }?.let { o.put("mbps", it) }
         }
@@ -157,6 +158,17 @@ object DeviceInfo {
         }.getOrNull()?.takeIf { it.isNotBlank() }?.let { o.put("hwMac", it) }
         return o
     }
+
+    /**
+     * The Wi-Fi the phone is connected to right now: normalised BSSID, or null (not on Wi-Fi, or Android hides it: no
+     * location permission / location off returns 02:00:00:00:00:00). ACCESS_FINE_LOCATION is the only permission needed
+     * (no NEARBY_WIFI_DEVICES): the same one that unlocks the name in [netState]. Cheap (one binder call), no scan.
+     */
+    fun bssidNow(ctx: Context): String? = runCatching {
+        @Suppress("DEPRECATION")
+        val wi = ctx.getSystemService(WifiManager::class.java)?.connectionInfo ?: return@runCatching null
+        if (wi.supplicantState != android.net.wifi.SupplicantState.COMPLETED) null else WifiZoneLogic.norm(wi.bssid)
+    }.getOrNull()
 
     private fun net(ctx: Context): DeviceLogic.Net {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)

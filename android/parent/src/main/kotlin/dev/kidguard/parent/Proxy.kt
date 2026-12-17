@@ -125,7 +125,18 @@ class Proxy(private val ctx: Context, val port: Int) {
         val url = (if (altRelay && other != null) other else target) + rest + q
         val fwd = HashMap<String, String>()
         for (h in listOf("X-KG-Token", "X-KG-Ticket", "X-KG-W", "X-KG-H", "X-KG-Name", "X-KG-Auth", "X-KG-User", "Content-Type")) r.header(h)?.let { fwd[h] = it }
-        if (Logic.isFilesPath(rest)) return filesForward(r, url, fwd)
+        if (Logic.isFilesPath(rest)) {
+            return try { filesForward(r, url, fwd) } catch (e: Exception) {
+                Log.w("KGParent", "files ${r.method} ${rest}", e)
+                // a buffered body (relay chunk, < 512 KB) can go again: the other relay name (filtered DNS / company Wi-Fi),
+                // the relay takes a repeat chunk as is. A streamed LAN body is gone once read.
+                if (r.bodyIn != null || other == null) return Res.json("{\"error\":\"offline\"}", 502)
+                altRelay = !altRelay
+                try { filesForward(r, (if (altRelay) other else target) + rest + q, fwd) } catch (e2: Exception) {
+                    Log.w("KGParent", "files retry", e2); Res.json("{\"error\":\"offline\"}", 502)
+                }
+            }
+        }
         if (r.method == "GET" && rest == "/api/listen") return listen(url, fwd)
         val cacheable = Logic.isStatePath(r.method, rest)
         // state answers in < 1 s; a hung phone or half-dead Wi-Fi accepts the TCP connect and then stalls,
@@ -151,7 +162,8 @@ class Proxy(private val ctx: Context, val port: Int) {
         return Res(res.status, Logic.safeType(res.type), res.body, h)
     }
 
-    /** Shared-files routes: request body streamed up, a LAN download streamed down (never buffered; docs/protocol.md "Shared files"). */
+    /** Shared-files routes: request body streamed up, a LAN download streamed down (never buffered; docs/protocol.md "Shared files").
+     *  Throws when the target can't be reached (the caller answers "offline"). */
     private fun filesForward(r: Req, url: String, fwd: Map<String, String>): Res {
         var c: java.net.HttpURLConnection? = null
         try {
@@ -180,8 +192,6 @@ class Proxy(private val ctx: Context, val port: Int) {
             }
             val bytes = (if (code >= 400) c.errorStream else c.inputStream)?.use { it.readBytes() } ?: ByteArray(0)
             return Res(code, type, bytes)
-        } catch (e: Exception) {
-            return Res.json("{\"error\":\"offline\"}", 502)
         } finally { runCatching { c?.disconnect() } }
     }
     private fun rest0(r: Req) = Logic.parseKidPath(r.path)?.second ?: ""

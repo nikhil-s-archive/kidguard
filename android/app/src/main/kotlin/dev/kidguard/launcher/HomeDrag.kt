@@ -134,7 +134,7 @@ internal fun HomeActivity.cellAt(x: Float, y: Float, d: DragSt): Triple<Int, Pai
     val w = minOf(d.w, m.cols); val h = minOf(d.h, m.rows)
     val ax = (fx - w / 2f).roundToInt().coerceIn(0, m.cols - w); val ay = (fy - h / 2f).roundToInt().coerceIn(0, m.rows - h)
     val pi = cl.page
-    val under = m.pages.getOrNull(pi)?.firstOrNull { it.id != d.id && it.covers(fx.toInt().coerceIn(0, m.cols - 1), fy.toInt().coerceIn(0, m.rows - 1)) }
+    val under = m.pages.getOrNull(pi)?.firstOrNull { it.id != d.id && it.id !in ghosts && it.covers(fx.toInt().coerceIn(0, m.cols - 1), fy.toInt().coerceIn(0, m.rows - 1)) }
     return Triple(pi, ax to ay, under)
 }
 
@@ -228,8 +228,11 @@ internal fun HomeActivity.magnet(x: Float, y: Float): Boolean {
     val cx = loc[0] - rl[0] - b.translationX + b.width / 2f; val cy = loc[1] - rl[1] - b.translationY + b.height / 2f
     val dist = if (x.isNaN()) Float.MAX_VALUE else kotlin.math.hypot(x - cx, y - cy)
     val k = (1f - dist / dpf(170f)).coerceIn(0f, 1f)
-    val hot = dist < dpf(64f)
-    hov.removeNear = k > 0.35f
+    // the circle sits over row 0: it only counts once the finger is above the grid's top edge, else the top row is
+    // unreachable (owner, Tâm 2026-12-15: the clock widget would not go back to the top)
+    val above = pageView()?.let { cl -> val pl = IntArray(2); cl.getLocationInWindow(pl); y < maxOf(pl[1] - rl[1] + cl.gridTop() + dpf(16f), cy + dpf(8f)) } ?: true   // the circle itself always counts (Oppo: its centre sits just below the grid top)
+    val hot = above && dist < dpf(64f)
+    hov.removeNear = above && k > 0.35f
     b.translationX = if (k > 0f) (x - cx) * 0.3f * k else 0f
     b.translationY = if (k > 0f) (y - cy) * 0.3f * k else 0f
     val sc = if (hot) 1.3f else 1f + 0.2f * k
@@ -317,8 +320,13 @@ internal fun HomeActivity.hover(x: Float, y: Float, d: DragSt) {
     if (hov.hoverId != null) clearCell()
     val t = taken(m, d) ?: return
     val w = minOf(d.w, m.cols); val h = minOf(d.h, m.rows)
-    val free = HomeLayout.free(t.m.pages.getOrNull(pi) ?: emptyList(), m.cols, m.rows, a.first, a.second, w, h)
-    val sw = if (free) null else HomeLayout.swapSpot(t, pi, a.first, a.second)
+    val free0 = HomeLayout.free(t.m.pages.getOrNull(pi) ?: emptyList(), m.cols, m.rows, a.first, a.second, w, h)
+    val sw0 = if (free0) null else HomeLayout.swapSpot(t, pi, a.first, a.second)
+    // taken cells, no swap: show the nearby free spot the drop will use (HomeLayout.dropNear)
+    val near = if (free0 || sw0 != null) null else HomeLayout.nearFree(t, pi, a.first, a.second)
+    val at = near ?: a
+    val free = free0 || near != null
+    val sw = if (near != null) null else sw0
     // re-arrange preview: the item in the way slides to where it will go
     if (sw?.first?.id != hov.swapId) {
         if (sw == null) { unswap(); hov.swapArm?.let { main.removeCallbacks(it) }; hov.swapArm = null; hov.swapWant = null }
@@ -338,7 +346,7 @@ internal fun HomeActivity.hover(x: Float, y: Float, d: DragSt) {
             }.also { main.postDelayed(it, HomeActivity.SWAP_MS) }
         }
     }
-    val hl = intArrayOf(a.first, a.second, w, h); val ok = free || sw != null
+    val hl = intArrayOf(at.first, at.second, w, h); val ok = free || sw != null
     val wid = d.kind == "widget"
     if (!(cl.hl contentEquals hl) || cl.hlOk != ok || cl.hlWidget != wid) { cl.hl = hl; cl.hlOk = ok; cl.hlWidget = wid; cl.invalidate() }
 }
@@ -349,8 +357,10 @@ internal fun HomeActivity.showTip(t: String) {
 
 internal fun HomeActivity.cancelFlip() { flip?.let { main.removeCallbacks(it) }; flip = null }
 
-internal fun HomeActivity.taken(m: HomeModel, d: DragSt): HomeLayout.Taken? =
-    if (d.src != null) HomeLayout.take(m, d.src) else d.pkg?.let { HomeLayout.detach(m, it) }
+internal fun HomeActivity.taken(m0: HomeModel, d: DragSt): HomeLayout.Taken? {
+    val m = HomeLayout.withoutGhosts(m0, ghosts)
+    return if (d.src != null) HomeLayout.take(m, d.src) else d.pkg?.let { HomeLayout.detach(m, it) }
+}
 
 internal fun HomeActivity.drop(x: Float, y: Float, d: DragSt): Boolean {
     cancelFlip()
@@ -368,7 +378,7 @@ internal fun HomeActivity.drop(x: Float, y: Float, d: DragSt): Boolean {
         magnet(x, y) -> if (d.src is Src.NewWidget || (d.pkg != null && d.pkg !in m.onHome())) m
             else HomeLayout.dropRemove(t).let { rm ->
                 // a folder or another app's widget costs the kid a layout: ask like the edit-mode minus badge does
-                if (t.item.kind == "folder" || (t.item.kind == "widget" && t.item.type == "app")) { askDropRemove(m, rm, t.item); m } else rm
+                if (t.item.kind == "folder" || (t.item.kind == "widget" && t.item.type == "app")) { askDropRemove(m, HomeLayout.keepGhosts(rm, m, ghosts), t.item); m } else rm
             }
         dockTarget(x, y, d) != null -> dockTarget(x, y, d)!!.let { (slot, k) -> if (slot >= 0) HomeLayout.dropDock(t, slot) else HomeLayout.insertDock(t, k) }
         dockSlot(x, y) >= 0 -> null
@@ -377,13 +387,13 @@ internal fun HomeActivity.drop(x: Float, y: Float, d: DragSt): Boolean {
                 HomeLayout.dropOnto(t, under.id, if (under.kind == "app" && t.item.kind == "app") autoName(under.pkg, t.item.pkg) else "")
                     // a full folder refuses the icon: say why instead of a silent spring back
                     ?: null.also { if (under.kind == "folder" && under.apps.size >= HomeLayout.FOLDER_MAX) toast(getString(R.string.hm_f_full)) }
-            else HomeLayout.dropMove(t, pi, a.first, a.second)
+            else HomeLayout.dropNear(t, pi, a.first, a.second)
         }
     }
     // the dragged item lands from where the finger let go: on its new cell, or back home (no room / same place)
     hov.land = if (hov.removeHot) null else Triple(d, x, y)
     if (out == null) return true   // no room there: it just springs home (the red cell already said so); true = our animation, not the system's
-    if (out !== m) { HomeFile.save(this, out); model = out; dropped = true }
+    if (out !== m) { val o = HomeLayout.keepGhosts(out, m, ghosts); if (o != m) { HomeFile.save(this, o); model = o; dropped = true } }
     return true
 }
 

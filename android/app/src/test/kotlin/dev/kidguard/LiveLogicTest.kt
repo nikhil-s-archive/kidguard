@@ -88,4 +88,26 @@ class LiveLogicTest {
         assertFalse(LiveLogic.send(false, 1_000))
         assertTrue(LiveLogic.send(false, LiveLogic.RESEND_MS))
     }
+
+    @Test fun scrProfilesAndAudioPacket() {
+        assertEquals(1080, LiveLogic.scrProfile("hd").maxSide)
+        assertEquals(960, LiveLogic.scrProfile("auto", 0).maxSide)
+        assertEquals(480, LiveLogic.scrProfile("auto", 200_000).maxSide)
+        val a = LiveLogic.audioFrame(24000, byteArrayOf(7, 8))
+        val n = ((a[0].toInt() and 0xff) shl 8) or (a[1].toInt() and 0xff)
+        assertEquals("""{"a":24000}""", String(a, 2, n))
+        assertEquals(listOf<Byte>(7, 8), a.drop(2 + n))
+        assertTrue(LiveLogic.Adpcm.isSilent(shortArrayOf(0, -10, 20), 3))
+        assertFalse(LiveLogic.Adpcm.isSilent(shortArrayOf(0, 1200, 0), 3))
+        val st = IntArray(2)
+        val enc = LiveLogic.Adpcm.encode(shortArrayOf(0, 500, 1000, -500), 4, st)
+        assertEquals(6, enc.size)
+        val sp = LiveLogic.audioStreamPacket(a)
+        assertEquals(4 + a.size, sp.size)
+        assertEquals(a.size, ((sp[0].toInt() and 0xff) shl 24) or ((sp[1].toInt() and 0xff) shl 16) or ((sp[2].toInt() and 0xff) shl 8) or (sp[3].toInt() and 0xff))
+        val h1 = LiveLogic.FrameDiff.sampleGrid(100, 200) { x, y -> x * 31 + y }
+        val h2 = LiveLogic.FrameDiff.sampleGrid(100, 200) { x, y -> if (x == 9 && y == 10) 999 else x * 31 + y }
+        assertEquals(h1, LiveLogic.FrameDiff.sampleGrid(100, 200) { x, y -> x * 31 + y })
+        assertFalse(h1 == h2)
+    }
 }

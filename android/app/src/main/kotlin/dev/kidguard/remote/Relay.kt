@@ -240,7 +240,7 @@ class Relay(private val g: Guard) {
             // the relay kicked, a command needs its ack, or the idle interval is over
             val coarse = JSONObject(stateText).apply {
                 // relayOk = this phone's last good sync: it changes on every sync, so keeping it made each tick a sync (2026-11-17: 1 msg / 20 s)
-                for (k in arrayOf("t", "usedMs", "leftMs", "current", "battery", "charging", "screenOn", "relayOk")) remove(k)
+                for (k in arrayOf("t", "usedMs", "leftMs", "current", "battery", "charging", "screenOn", "relayOk", "batLog")) remove(k)
                 optJSONObject("net")?.let { for (k in arrayOf("rssi", "bars", "mbps")) it.remove(k) }   // signal wobbles: not a reason to sync
                 optJSONArray("apps")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { it.remove("ms"); it.remove("mb") } }
             }.toString().hashCode()
@@ -258,7 +258,7 @@ class Relay(private val g: Guard) {
             optJSONArray("apps")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { it.put("ms", it.optLong("ms") / 60_000) } }
         }.toString().hashCode()
         val full = hash != lastHash || now - lastFull >= 5 * 60_000L || (viaWs && forced)
-        val req = JSONObject().put("acks", acks).put("ai", store.aiHash)   // the worker knows the AI token by this hash (AiScope)
+        val req = JSONObject().put("acks", acks).put("ai", store.aiHash).put("rSeq", store.relayRSeq)   // the worker knows the AI token by this hash (AiScope)
         // push wake (KidPush): the worker keeps this phone's FCM token and wakes it when it goes quiet. Sent until one sync took it.
         val fcm = KidPush.token
         if (fcm.isNotEmpty() && "$base/$rid $fcm" != fcmSent) req.put("fcm", fcm)
@@ -305,7 +305,12 @@ class Relay(private val g: Guard) {
                 val rules = Rules.fromJson(r).let { x ->
                     if (x.pinHash.isNotBlank() && pinAt > store.relayPinAt) x else x.copy(pinHash = "", pinSalt = "")
                 }
-                if (rules.rev > store.rules.rev) { g.setRules(rules, by = r.optString("by")); if (rules.pinHash.isNotBlank()) store.relayPinAt = pinAt }
+                val rSeq = r.optLong("rSeq", 0L)
+                if ((rSeq > 0L && rSeq > store.relayRSeq) || (rSeq == 0L && rules.rev > store.rules.rev)) {
+                    g.setRules(rules.copy(rev = maxOf(rules.rev, store.rules.rev + 1)), by = r.optString("by"))
+                    if (rSeq > 0L) store.relayRSeq = rSeq
+                    if (rules.pinHash.isNotBlank()) store.relayPinAt = pinAt
+                }
             } }.onFailure { Log.w("KidGuard", "relay rules", it) }
             val cmds = res.optJSONArray("cmds") ?: JSONArray()
             for (i in 0 until cmds.length()) {
@@ -323,6 +328,7 @@ class Relay(private val g: Guard) {
             if (res.optBoolean("device")) runCatching { DeviceInfo.upload(g, base, rid, token) }.onFailure { Log.w("KidGuard", "device", it) }
             res.optJSONObject("call")?.let { c -> runCatching { Call.fromRelay(g, c, base, rid, token) }.onFailure { Log.w("KidGuard", "call", it) } }
             res.optString("logday").takeIf { HistLogic.validDay(it) }?.let { d -> runCatching { HistDb.upload(g, base, rid, token, d) }.onFailure { Log.w("KidGuard", "logday", it) } }
+            res.optString("logday").takeIf { it.startsWith("stats:") }?.let { k -> runCatching { HistDb.uploadStats(g, base, rid, token, k) }.onFailure { Log.w("KidGuard", "logday stats", it) } }
             return acks.length() > 0 || res.has("rules") || res.optBoolean("full").also { if (it) forceSend = true }
         }
     }
@@ -371,6 +377,7 @@ class Relay(private val g: Guard) {
     @Volatile private var liveWs = false        // the worker takes frames on the socket (sync reply `lws`)
     @Volatile private var liveOk = 0L           // last {"t":"live","live":true} on the socket (the page says it every 15 s)
     @Volatile private var liveStop = false
+    @Volatile private var liveAud = ""
     private val inputRun = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private fun liveLoop(base: String, rid: String, token: String) {
@@ -382,7 +389,7 @@ class Relay(private val g: Guard) {
             var live = false
             var gap = 0L
             try {
-                val f = Acc.capture(540, 45, webp = true)
+                val f = Acc.captureCapped(760, 64, webp = true, 220_000)
                 val c = open("$base/c/$rid/frame", token).apply {
                     if (f != null) {
                         setRequestProperty("Content-Type", "image/webp")
@@ -420,16 +427,37 @@ class Relay(private val g: Guard) {
      */
     private fun wsLiveLoop(): Boolean {
         liveOk = System.currentTimeMillis(); liveStop = false
-        ws.onLive = { on -> if (on) liveOk = System.currentTimeMillis() else liveStop = true }
+        var activeAud = ""; var audThread: Thread? = null
+        fun syncAudio(want: String) {
+            val w = if ((want == "app" || want == "mic") && !ScrCall.active) want else ""
+            if (w == activeAud) return
+            activeAud = w
+            ScrAudio.stop()
+            audThread?.interrupt(); audThread = null
+            if (w.isEmpty()) return
+            ScrAudio.start(g, w)
+            audThread = Thread({
+                while (!liveStop && ws.open && activeAud == w && ScrAudio.active) {
+                    val pkt = ScrAudio.poll(120L)
+                    if (pkt.isNotEmpty() && !ws.sendBinary(pkt)) break
+                }
+            }, "relay-scr-aud").apply { isDaemon = true; start() }
+        }
+        ws.onLive = { on, aud ->
+            liveAud = aud
+            if (on) { liveOk = System.currentTimeMillis(); syncAudio(aud) }
+            else { liveStop = true; syncAudio("") }
+        }
         ws.onInputs = { a -> inputRun.execute { for (i in 0 until minOf(a.length(), 50)) runCatching { Acc.input(a.getJSONObject(i)) } } }
         val crc = java.util.zip.CRC32()
         var lastSig = -1L; var lastAt = 0L; var lastErr = ""
         try {
+            syncAudio(liveAud)
             while (true) {
                 val t0 = System.currentTimeMillis()
                 if (liveStop || t0 - liveOk > LiveLogic.LIVE_OK_MS) { Acc.stopViewing(g); return true }
                 if (!ws.open) return false
-                val f = Acc.capture(540, 45, webp = true)
+                val f = Acc.captureCapped(760, 64, webp = true, 220_000)
                 var gap = 0L
                 if (f != null) {
                     crc.reset(); crc.update(f.jpeg); val sig = crc.value
@@ -448,7 +476,7 @@ class Relay(private val g: Guard) {
                 val wait = maxOf(gap, if (gap == 60L) 0 else Acc.frameGapMs() - (System.currentTimeMillis() - t0))
                 if (wait > 0) Thread.sleep(wait)
             }
-        } finally { ws.onLive = null; ws.onInputs = null }
+        } finally { ws.onLive = null; ws.onInputs = null; liveAud = ""; syncAudio("") }
     }
 
     companion object {

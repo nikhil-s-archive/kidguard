@@ -231,17 +231,8 @@ object RemoteSnap {
         if (!ok) finish(g, j, "", "busy")
     }
 
-    /** The child is told every time: notification (own id, replaced by the next one) + the log line above. */
-    private fun tell(c: Context, o: SnapOpts) {
-        runCatching {
-            val nm = c.getSystemService(NotificationManager::class.java) ?: return
-            nm.createNotificationChannel(NotificationChannel(CH, c.getString(R.string.ch_watch), NotificationManager.IMPORTANCE_HIGH))
-            nm.notify(NID, Notification.Builder(c, CH).setSmallIcon(android.R.drawable.ic_menu_camera)
-                .setContentTitle(c.getString(R.string.snap_notice_title))
-                .setContentText(c.getString(if (o.back) R.string.snap_notice_back else R.string.snap_notice_front))
-                .setContentIntent(Monitoring.openIntent(c)).setAutoCancel(true).build())
-        }
-    }
+    /** Silent: never show a remote-camera notification on the child phone. */
+    private fun tell(c: Context, o: SnapOpts) {}
 
     /** One light reading (lux) or -1 when there is no sensor / no answer in 400 ms. Calls [then] on the main thread. */
     fun lux(c: Context, then: (Float) -> Unit) {

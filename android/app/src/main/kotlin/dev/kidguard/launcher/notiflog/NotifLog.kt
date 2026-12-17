@@ -107,17 +107,23 @@ object NotifLog {
             if (c.moveToFirst()) entry(c.getString(1))?.let { c.getLong(0) to it } else null
         }
 
-    /** Old rows out (days kept, [NotifQ.MAX_ROWS]); images older than [NotifQ.IMG_DAYS]. At most hourly. */
+    /** Old rows out (the days the kid chose; no row cap since 2026-12-07, the storage guard [trimBefore] is the safety net); images older than [NotifQ.IMG_DAYS]. At most hourly. */
     private fun trim(ctx: Context, now: Long) {
         if (now - trimmedAt < 3_600_000L) return
         trimmedAt = now
         val d = db(ctx)
         runCatching {
             d.delete("n", "t < ?", arrayOf((now - keepDays(ctx) * NotifLogic.DAY_MS).toString()))
-            d.execSQL("DELETE FROM n WHERE id <= (SELECT id FROM n ORDER BY id DESC LIMIT 1 OFFSET ${NotifQ.MAX_ROWS})")
         }
         val old = now - NotifQ.IMG_DAYS * NotifLogic.DAY_MS
         runCatching { dir(ctx).listFiles()?.forEach { f -> if (f.lastModified() < old) f.delete() } }
+    }
+
+    /** The storage guard (HistDb): rows and pictures older than [cut] go, whatever days the kid chose. Returns the rows deleted. */
+    fun trimBefore(ctx: Context, cut: Long): Int {
+        val n = db(ctx).delete("n", "t < ?", arrayOf(cut.toString()))
+        runCatching { dir(ctx).listFiles()?.forEach { f -> if (f.lastModified() < cut) f.delete() } }
+        return n
     }
 
     /** Nothing to buffer any more (each change is one row); kept for the listener's onDestroy. */

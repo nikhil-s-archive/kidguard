@@ -27,7 +27,30 @@ internal fun HomeActivity.hiddenList(): Pair<List<Pair<HomeActivity.AppE, String
             else -> out += a to why
         }
     }
+    out += disabledApps(r)
     return out.sortedBy { it.first.sortKey } to plumbing
+}
+
+/**
+ * Apps switched off on the phone (Settings > Apps > Disable, or "Ẩn app khỏi máy" in basic mode = pm disable-user) have
+ * no launcher entry, so launcherApps() never sees them and the kid had no way to find them (owner 2026-12-15).
+ * Ours (rules.hidden) say "parent"; the rest "off".
+ */
+private fun HomeActivity.disabledApps(r: Rules): List<Pair<HomeActivity.AppE, String>> {
+    val pm = packageManager; val have = launcherApps().keys
+    val off = setOf(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER)
+    @Suppress("DEPRECATION")
+    val ris = runCatching { pm.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER),
+        android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS) }.getOrDefault(emptyList())
+    val out = LinkedHashMap<String, Pair<HomeActivity.AppE, String>>()
+    for (ri in ris) {
+        val ai = ri.activityInfo ?: continue; val p = ai.packageName
+        if (p in have || p in out || p == packageName) continue
+        if (runCatching { pm.getApplicationEnabledSetting(p) }.getOrNull() !in off) continue
+        val label = runCatching { ri.loadLabel(pm).toString() }.getOrDefault(p)
+        out[p] = HomeActivity.AppE(p, ai.name, label) to (if (p in r.hidden) "parent" else "off")
+    }
+    return out.values.toList()
 }
 
 private fun HomeActivity.reasonText(why: String): String = getString(when (why) {
@@ -35,6 +58,7 @@ private fun HomeActivity.reasonText(why: String): String = getString(when (why) 
     "parent" -> R.string.hm_hid_parent
     "blocked" -> R.string.hm_hid_blocked
     "new" -> R.string.hm_hid_new
+    "off" -> R.string.hm_hid_off
     else -> R.string.hm_hid_study
 })
 
@@ -43,6 +67,7 @@ internal fun HomeActivity.reasonLong(why: String): String = getString(when (why)
     "parent" -> R.string.hm_hid_parent_l
     "blocked" -> R.string.hm_hid_blocked_l
     "new" -> R.string.hm_hid_new_l
+    "off" -> R.string.hm_hid_off_l
     else -> R.string.hm_hid_study_l
 })
 
@@ -98,7 +123,14 @@ private fun HomeActivity.hiddenCell(a: HomeActivity.AppE, why: String): View {
     box.addView(text(reason, 11f, pal.sub).apply { gravity = Gravity.CENTER; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END },
         LinearLayout.LayoutParams(-1, -2))
     box.contentDescription = a.label + ": " + reason
-    kit.tap(box, 12f) { toast(a.label.take(14) + ": " + reasonLong(why)) }
+    kit.tap(box, 12f) {
+        // switched off by hand and the kid may use Settings: open the app's page there, "Enable" is one tap. Only system apps:
+        // ColorOS (and stock Android) show no Enable button for a downloaded app, only Force stop / Uninstall (owner, Tâm 2026-12-15)
+        if (why == "off" && settingsOk(Store.of(this).rules) && sysApp(a.pkg) && runCatching {
+                startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + a.pkg))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) toast(getString(R.string.hm_hid_off_open))
+        else toast(a.label.take(14) + ": " + reasonLong(why))
+    }
     return box
 }
 
@@ -125,3 +157,7 @@ internal fun HomeActivity.openRelated(intent: android.content.Intent, from: View
 
 internal fun clockIntent() = android.content.Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
 internal fun calendarIntent() = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_APP_CALENDAR)
+
+private fun HomeActivity.sysApp(pkg: String): Boolean = runCatching {
+    packageManager.getApplicationInfo(pkg, android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0
+}.getOrDefault(false)

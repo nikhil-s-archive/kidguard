@@ -17,6 +17,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.ceil
 import dev.kidguard.HomeLayout.Src
@@ -76,6 +77,29 @@ internal class KgHostView(ctx: Context) : AppWidgetHostView(ctx) {
     override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
         val e = if (selfPads) 0 else edge
         super.setPadding(e, e, e, e)
+    }
+
+    // Some widgets draw a short bar at the TOP of a tall box (Google search 4x1: pill hugging the row above, empty strip
+    // below; owner's Poco 2026-12-15). Launcher3 rows are about the pill's height, ours are icon+label tall. After each
+    // layout we measure what the widget actually draws (backgrounds, images, text) and shift it down to sit centred.
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        val c = (if (childCount == 1) getChildAt(0) else null) ?: return
+        val u = IntArray(2).also { it[0] = Int.MAX_VALUE; it[1] = Int.MIN_VALUE }
+        drawnSpan(c, 0, u)
+        val boxTop = paddingTop; val boxBot = height - paddingBottom
+        if (u[0] == Int.MAX_VALUE || u[1] <= u[0]) { c.translationY = 0f; return }
+        val top = u[0] - boxTop; val bot = boxBot - u[1]
+        val dy = (bot - top) / 2f
+        c.translationY = if (top >= 0 && dy > 4 * resources.displayMetrics.density) dy else 0f
+    }
+    /** Vertical span (relative to [v]'s parent-space origin [oy]) of every view that draws: background, image or text. */
+    private fun drawnSpan(v: View, oy: Int, u: IntArray) {
+        if (v.visibility != View.VISIBLE || v.width == 0 || v.height == 0) return
+        val y = oy + v.top
+        val draws = v.background != null || (v is ImageView && v.drawable != null) || (v is TextView && !v.text.isNullOrEmpty())
+        if (draws) { u[0] = minOf(u[0], y); u[1] = maxOf(u[1], y + v.height) }
+        if (v is ViewGroup) for (i in 0 until v.childCount) drawnSpan(v.getChildAt(i), y, u)
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {

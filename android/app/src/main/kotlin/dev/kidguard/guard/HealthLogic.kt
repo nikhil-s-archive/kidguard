@@ -16,7 +16,10 @@ object HealthLogic {
         val bgApps: Int? = null,             // user apps allowed to run in the background
         val otherAdmins: Int? = null,        // device admins other than KidGuard
         val ownAdb: Boolean = false,         // KidGuard's own adb is in use (it needs Developer options): on is not an issue, only info
+        val storeOff: Boolean? = null,       // Play Store installed but switched off (Settings > Apps > Disable): no app updates
         val canDevOff: Boolean = false, val canCache: Boolean = false, val canBg: Boolean = false,
+        val dohBrowsers: Int? = null,        // installed unmanaged DoH browsers bypassing safe DNS / web filter while unblocked
+        val guestUser: Boolean? = null,      // secondary / guest user profile detected (bypasses basic mode)
     )
 
     /** [value]: devOpts 1 (2 = on but used by KidGuard's own adb: ok, 0 points, still switchable), patch days, free %, cache MB, sideloaded / bg / admin count, battery %. */
@@ -37,7 +40,10 @@ object HealthLogic {
             if (it && i.ownAdb) c += Check("devOpts", true, 0, i.canDevOff, 2) else add("devOpts", it, 15, i.canDevOff, if (it) 1 else 0)
         }
         i.installsBlocked?.let { add("installs", !it, 5, false, 0) }
+        i.storeOff?.let { add("store", it, 10, false, 0) }
         i.otherAdmins?.let { add("admins", it > 0, minOf(10, 5 * it), false, it) }
+        i.dohBrowsers?.let { add("doh", it > 0, 10, false, it) }
+        i.guestUser?.let { add("guest", it, 10, false, if (it) 1 else 0) }
         i.sideloaded?.let { add("sideload", it > 0, minOf(10, 2 * it), false, it) }
         i.patchDays?.let { add("patch", it > PATCH_OLD_DAYS, 15, false, it) }
         i.freePct?.let { add("storage", it < 20, if (it < 10) 15 else 8, false, it) }

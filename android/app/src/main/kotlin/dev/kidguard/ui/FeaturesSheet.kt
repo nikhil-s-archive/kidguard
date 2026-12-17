@@ -74,7 +74,7 @@ object FeaturesSheet {
      * "Chống lách": what a child can still do against basic mode, what Device Owner closes, and what upgrading costs
      * (accounts) BEFORE the parent starts it. Upgrade = the on-phone setup (Android 11+), else the guide.
      */
-    private val GATED = setOf("admin", "acc", "usage", "location", "battery", "home", "adb", "wss")
+    private val GATED = setOf("admin", "acc", "usage", "location", "battery", "home", "adb", "wss", "overlay", "listener", "restricted")
 
     fun tamper(act: Activity, u: Ui) {
         val onPhone = Build.VERSION.SDK_INT >= 30
@@ -92,7 +92,7 @@ object FeaturesSheet {
         if (cap in GATED && !SelfGate.free(act)) { SelfGate.run(act, u) { fix(act, u, cap, pair) }; return }
         fun granted(p: String) = act.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
         when (cap) {
-            "admin", "acc", "usage", "battery" -> open(act, *Intents.forCap(act, cap).toTypedArray())
+            "admin", "acc", "usage", "listener", "battery", "overlay", "writeSettings", "dnd", "restricted" -> open(act, *Intents.forCap(act, cap).toTypedArray())
             "location" -> {
                 if (!granted(Manifest.permission.ACCESS_FINE_LOCATION))
                     act.requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 41)

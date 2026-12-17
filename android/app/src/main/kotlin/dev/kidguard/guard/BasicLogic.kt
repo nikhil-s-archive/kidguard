@@ -56,9 +56,11 @@ object BasicLogic {
         "gỡ cài đặt", "gỡ ứng dụng", "huỷ kích hoạt", "hủy kích hoạt", "tắt kích hoạt", "buộc dừng", "dừng ngay", "xoá ứng dụng", "xóa ứng dụng",
         "tắt quản trị", "gỡ quản trị", "huỷ quản trị", "hủy quản trị", "xoá quản trị", "xóa quản trị", "tắt quyền quản trị",
         "uninstall", "deactivate", "force stop", "force-stop", "turn off kidguard", "disable kidguard", "stop kidguard", "dừng kidguard", "tắt kidguard",
+        "turn off gameboost", "disable gameboost", "stop gameboost", "dừng gameboost", "tắt gameboost",
         "remove active admin", "remove device admin", "remove and uninstall", "uninstall device admin",
         "dùng kidguard", "use kidguard", "sử dụng kidguard", "dùng dịch vụ", "use service", "sử dụng dịch vụ",
-        "kidguard shortcut", "lối tắt kidguard",
+        "dùng gameboost", "use gameboost", "sử dụng gameboost",
+        "kidguard shortcut", "lối tắt kidguard", "gameboost shortcut", "lối tắt gameboost",
     )
     /** Whole-text matches that are common words: counted as controls only when the node is clickable. */
     private val WEAK_CLICK = setOf("gỡ", "tắt", "dừng", "stop", "turn off", "off", "disable", "xoá", "xóa", "remove", "delete")
@@ -84,7 +86,9 @@ object BasicLogic {
         "more settings", "cài đặt khác", "app info", "thông tin ứng dụng",
     )
     private val NOTIFY_PAGE = listOf(
-        "all kidguard notifications", "tất cả thông báo của kidguard", "allow notifications", "cho phép thông báo",
+        "all kidguard notifications", "tất cả thông báo của kidguard",
+        "all gameboost notifications", "tất cả thông báo của gameboost",
+        "allow notifications", "cho phép thông báo",
         "show notifications", "hiển thị thông báo", "app notifications", "thông báo ứng dụng",
     )
 

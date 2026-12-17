@@ -10,7 +10,7 @@ package dev.kidguard
 object CmdGate {
     val GATED = setOf(
         "release", "unpairAll", "unpair", "clearData", "reboot", "relay", "tailscaleOff", "openPairing",
-        "totpSet", "tgSet", "tgCode", "tgOff", "pinSet", "pinResetCancel", "adbShell", "adbTcp", "aiToken", "selfOpen",
+        "totpSet", "tgSet", "tgCode", "tgOff", "pinSet", "pinResetCancel", "adbShell", "appRemove", "apkInstall", "adbTcp", "aiToken", "selfOpen",
     )
 
     /** "Forgot the PIN": a new PIN set without the old one applies after this, with an alert to every parent at once. */

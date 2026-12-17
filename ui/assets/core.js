@@ -124,7 +124,7 @@ function norm(e) {
   e.dailyByDay = Array.isArray(e.dailyByDay) && e.dailyByDay.length === 7 ? e.dailyByDay : [];
   e.dailySaved = e.dailySaved && typeof e.dailySaved === "object" ? { min: +e.dailySaved.min || 0, byDay: Array.isArray(e.dailySaved.byDay) && e.dailySaved.byDay.length === 7 ? e.dailySaved.byDay : [] } : null;   // daily limit paused (0.9.54)
   if (e.dailyMin || e.dailyByDay.length) e.dailySaved = null;   // a limit set meanwhile (template, mode) wins over the paused one
-  e.schedules = e.schedules || []; e.approved = e.approved || []; e.safeDns = e.safeDns || ""; e.safeDnsPauseUntil = +e.safeDnsPauseUntil || 0; e.noVpn = !!e.noVpn; e.noIncognito = !!e.noIncognito; e.webBlock = Array.isArray(e.webBlock) ? e.webBlock : []; e.webAllow = Array.isArray(e.webAllow) ? e.webAllow : []; e.frpIds = Array.isArray(e.frpIds) ? e.frpIds.map(String) : [];
+  e.schedules = e.schedules || []; e.ttLock = e.ttLock && Array.isArray(e.ttLock.cells) ? e.ttLock : { cells: [], sig: "" }; e.approved = e.approved || []; e.safeDns = e.safeDns || ""; e.safeDnsPauseUntil = +e.safeDnsPauseUntil || 0; e.noVpn = !!e.noVpn; e.noIncognito = !!e.noIncognito; e.webBlock = Array.isArray(e.webBlock) ? e.webBlock : []; e.webAllow = Array.isArray(e.webAllow) ? e.webAllow : []; e.frpIds = Array.isArray(e.frpIds) ? e.frpIds.map(String) : [];
   e.trackMin = e.trackMin === undefined ? 5 : +e.trackMin; e.lockLocation = e.lockLocation !== false; e.noAirplane = e.noAirplane !== false; e.showWatching = e.showWatching === true; e.autoUpdate = e.autoUpdate !== false; e.tsKeep = !!e.tsKeep; e.blockNew = !!e.blockNew; e.monitor = !!e.monitor; e.hideApp = e.hideApp !== false;
   e.kidClean = !!e.kidClean;
   { const w = e.watch || {}, n = w.notif || {};   // 0.9.29 what the parent may read (docs/protocol.md "Monitoring")
@@ -137,7 +137,7 @@ function norm(e) {
   e.msgs = (Array.isArray(e.msgs) ? e.msgs : []).map(x => String(x || "").trim().slice(0, 120)).filter(Boolean).slice(0, 12);
   // 0.9.22 timed mode {name, until (ms), rules}: kept as it is (full replace), dropped when malformed or over
   const md = e.mode;
-  if (md && typeof md === "object" && +md.until > Date.now() && md.name) e.mode = { name: String(md.name).slice(0, 24), until: +md.until, rules: md.rules && typeof md.rules === "object" ? md.rules : {} }; else delete e.mode;
+  if (md && typeof md === "object" && +md.until > Date.now() && md.name) e.mode = { name: String(md.name).slice(0, 24), until: +md.until, rules: md.rules && typeof md.rules === "object" ? md.rules : {}, ...(+md.from > 0 ? { from: +md.from } : {}) }; else delete e.mode;
   e.blocked = e.blocked || []; e.allow = e.allow || []; e.appMin = e.appMin || {};
   e.chores = Array.isArray(e.chores) ? e.chores : []; e.zones = Array.isArray(e.zones) ? e.zones : [];
   e.groups = Array.isArray(e.groups) ? e.groups : []; e.unlockMin = [15, 30, 60, 120].includes(+e.unlockMin) ? +e.unlockMin : 30;
@@ -180,7 +180,9 @@ async function call1(k, path, method, body, again) {
   // app mode: a cached snapshot means the phone/relay is unreachable, so commands cannot be delivered
   if (APP && method !== "GET" && viewDay && k === cur) throw new Error(t("e.viewOnly"));
   if (APP && method !== "GET" && cachedAt && k === cur) throw new Error(t("e.cachedOff"));
-  if (k.fb && k.via === "lan" && Date.now() - k.fb < 60000 && relayable(path, method)) { const j = await viaRelay(k, path, method, body); if (path === "/state" && k === cur) cachedAt = 0; return j; }
+  // fallen back to the relay: stay there until the home network answers again (looked for in the background, relocate.back);
+  // was 60 s then a LAN try in front of every request: "lost connection" + the LAN label each minute away from home (owner 2026-12-04)
+  if (k.fb && k.via === "lan" && k.relay && relayable(path, method)) { relocate.back(k); const j = await viaRelay(k, path, method, body); if (path === "/state" && k === cur) cachedAt = 0; return j; }
   let r; const t0 = Date.now();
   const rel = k.via !== "lan", out = rel ? wireOut(path, body) : body;
   // relay writes time out (45 s): a half-dead PUT must fail so the save bar shows, not block putQ for minutes
@@ -202,9 +204,27 @@ async function call1(k, path, method, body, again) {
   if (cf && k.via === "relay" && k.target === OLD_RELAY) throw errOf("oldRelay");   // dead for good, not "down for now"
   if (cf) throw errOf(t("e.relayDown", "Cloudflare " + cf[1]));
   if (j.error === "released" && j.at) throw errOf("released", t("e.releasedAt", dtFull(+j.at)));
+  // parent app: "offline" = its proxy could not reach the phone's address; for a LAN kid that is a network failure (relay fallback)
+  if (!r.ok && APP && j.error === "offline" && k.via === "lan") { const x = errOf("net", t("e.lost")); x.late = Date.now() - t0 > 3000; throw x; }
   if (!r.ok) throw errOf(APP && j.error === "offline" ? "offline" : j.error || ("HTTP " + r.status), null, j.retryAt);
   return rel ? wireIn(j) : j;
 }
+// LAN kid on its relay fallback: once a minute, in the background, check its home-network address (then the others, relocate);
+// the phone proves it holds our token. Found = back to the LAN for every request.
+relocate.back = function (k) {
+  if (relocate.back.busy.has(k) || Date.now() - (k.fbCheck || 0) < 60000) return;
+  k.fbCheck = Date.now(); relocate.back.busy.add(k);
+  (async () => {
+    try {
+      const sub = window.crypto && crypto.subtle && k.token, n = sub ? hexOf(crypto.getRandomValues(new Uint8Array(16))) : "";
+      const r = await fetch(lanApi(k.target) + "/hello" + (n ? "?n=" + n : ""), { signal: quick(4000) });
+      const h = r.ok ? await r.json() : null;
+      if (h && h.id === k.id && (!n || (Array.isArray(h.proof) && h.proof.includes(await lanProof(k.token, n))))) { k.fb = 0; if (k === cur) refresh(); return; }
+    } catch {}
+    try { await relocate(k); } catch {}   // moved to another address: relocate clears fb when it finds it
+  })().finally(() => relocate.back.busy.delete(k));
+};
+relocate.back.busy = new Set();
 
 // LAN kid whose address changed (DHCP, other Wi-Fi): try the addresses it reported before (state.lan, Tailscale ip),
 // then the ones in its relay state; still nothing -> state / commands / rules over its relay for a minute at a time.
@@ -213,14 +233,14 @@ const LAN_PORT = 8770;
 // Relay command codes (docs/protocol.md "Command codes"): the relay only sees these, never the names. Same table as K/remote/Wire.kt
 // (relay/test/contract.test.mjs checks both + the worker CMDS). Encoded on the way to a relay, decoded in its replies; LAN keeps the names.
 const WIRE = {
-  aiToken: "ai", refusedDrop: "rd", uiUpdate: "uu", smsPull: "sp", chatPull: "cp", chatClear: "cc", chatFileDel: "cf", chatDel: "cd",
+  aiToken: "ai", note: "nt", refusedDrop: "rd", uiUpdate: "uu", smsPull: "sp", chatPull: "cp", chatClear: "cc", chatFileDel: "cf", chatDel: "cd",
   snapList: "sl", snapUp: "su", snapDel: "sd", snap: "sn", lock: "lk", locate: "lc", message: "ms", ring: "rg",
   openPairing: "op", unpairAll: "ua", unpair: "up", release: "rl", answer: "an", reboot: "rb", tailscaleOff: "to", sosAck: "sa",
   clearData: "cl", update: "ud", totpSet: "ts", wake: "wk", ringStop: "rs", listenStop: "ls", devOff: "d0", devOn: "d1",
   setting: "st", fileUp: "fu", fileDel: "fd", shotUp: "sh", notifPull: "np", tgSet: "gs", tgCode: "gc", tgUnlink: "gu",
   tgOff: "go", pinSet: "ps", pinReset: "pr", pinResetCancel: "pc", support: "sx", supportSay: "sy", adbShell: "ab", shClear: "hc",
-  adbTcp: "ap", bankEnd: "be", unlockEnd: "ue", clearCache: "ca", rescan: "re", bgLimit: "bl", bgRestore: "br", fixPerms: "fp",
-  selfOpen: "so", tsInstall: "ti", installApk: "ia",
+  adbTcp: "ap", bankEnd: "be", unlockEnd: "ue", clearCache: "ca", rescan: "re", bgLimit: "bl", bgRestore: "br", fixPerms: "fp", adbAsk: "aw", appOn: "ao",
+  selfOpen: "so", tsInstall: "ti", installApk: "ia", histClear: "hz", histExport: "hq", appRemove: "ar", appGet: "ag", apkInstall: "ax",
 };
 const WIRE_NAME = Object.fromEntries(Object.entries(WIRE).map(([n, c]) => [c, n]));
 const wireOut = (path, body) => path === "/cmd" && body && Object.hasOwn(WIRE, body.type) ? { ...body, type: WIRE[body.type] } : body;
@@ -510,6 +530,7 @@ async function boot() {
   const pc = /^\d{6}$/.test(h.get("pair") || "") ? h.get("pair") : "";
   if (h.has("pair")) history.replaceState(null, "", location.pathname);
   // from a relay /go link: this phone's own page with the relay token (also a LAN token on the phone)
+  if (h.get("mv")) { const l = xfer.of(h); history.replaceState(null, "", location.pathname + location.search); if (l) { isRelayOrigin = true; return xfer.screen(l); } }
   if (h.get("inv") && h.get("rc")) { const o = inviteOf(h); if (o) { history.replaceState(null, "", location.pathname + location.search); isRelayOrigin = true; return inviteScreen(o); } }
   if (/^[0-9a-f]{48}$/.test(h.get("lk") || "")) return lanFromGo(h);
   if (location.pathname === "/go" && h.get("c") && h.get("k")) return goBoot(h);
@@ -540,7 +561,7 @@ boot.last = list => {
 };
 
 // kid list row: name, then (once the state arrives) online dot + last seen + battery (A5.10)
-const kidRow = (k, i) => `<div class="card row kr" role="button" tabindex="0" data-i="${i}"><span class="sp" style="min-width:0"><b>${ic("user")} ${esc(k.name)}</b><span class="mute kb" data-kb="${i}" style="display:block">${APP ? (k.via === "lan" ? t("via.lan") : "relay") : "&nbsp;"}</span></span><button type="button" class="ghost kx" data-x="${i}" aria-label="${esc(t("kid.more", k.name))}">${ic("ellipsis")}</button>${ic("chevron-right")}</div>`;
+const kidRow = (k, i) => `<div class="card row kr" role="button" tabindex="0" data-i="${i}"><span class="sp" style="min-width:0"><b>${ic("user")} ${esc(k.name)}</b><span class="mute kb" data-kb="${i}" style="display:block">${APP ? (k.via === "lan" ? t(k.fb ? "via.lanFb" : "via.lan") : "relay") : "&nbsp;"}</span></span><button type="button" class="ghost kx" data-x="${i}" aria-label="${esc(t("kid.more", k.name))}">${ic("ellipsis")}</button>${ic("chevron-right")}</div>`;
 // kids found gone by kidBrief: removing them needs no typed word
 kidRow.gone = new WeakSet();
 // owner 2026-11-20: tap the row = open; the ... menu holds what can be done from the list (rename here, remove)
@@ -553,7 +574,7 @@ kidRow.wire = list => {
   });
 };
 kidRow.menu = async k => {
-  const m = await sheet(`<div class="dp" role="dialog" aria-modal="true" aria-labelledby="askT">${sheetHead("user", esc(k.name))}<div class="list">${navRow('data-km="ren"', "notebook-pen", t("rp.ren"), t("kid.renSub"))}${navRow('data-km="del"', "trash-2", t("kid.del"))}</div></div>`,
+  const m = await sheet(`<div class="dp" role="dialog" aria-modal="true" aria-labelledby="askT">${sheetHead("user", esc(k.name))}<div class="list">${navRow('data-km="ren"', "notebook-pen", t("rp.ren"), t("kid.renSub"))}${APP && k.via === "lan" && k.relay ? navRow('data-km="rel"', "globe", t("kid.toRelay"), t("kid.toRelaySub")) : ""}${APP && k.via === "relay" && k.lan ? navRow('data-km="lan"', "wifi", t("kid.toLan"), t("kid.toLanSub")) : ""}${navRow('data-km="del"', "trash-2", t("kid.del"))}</div></div>`,
     (pop, done) => pop.querySelectorAll("[data-km]").forEach(b => b.onclick = () => done(b.dataset.km)));
   if (m === "ren") {
     let n = "";
@@ -561,7 +582,18 @@ kidRow.menu = async k => {
     if (!(await ask(t("kid.renP"), t("rp.ren"), false, "", inp, () => !!(n = ($("#askKn") || {}).value?.trim() || ""))) || !n || n === k.name) return;
     k.name = n; save(kids); toast("ok|" + t("watch.renDone"));
   } else if (m === "del") { if (!(await dropKid(k, kidRow.gone.has(k)))) return; }
-  else return;
+  // owner 2026-12-04: a kid that is rarely on the home network: the relay only (no LAN try first), and back again.
+  // The phone keeps both; only this list entry changes (the LAN address is kept in k.lan for the way back).
+  else if (m === "rel" && k.via === "lan" && k.relay) {
+    const rl = k.relay;
+    k.lan = { target: k.target, id: k.id, token: k.token, alt: k.alt };
+    Object.assign(k, { via: "relay", target: rl.url, id: rl.id, token: rl.token }); if (rl.own) k.own = 1; else delete k.own;
+    delete k.relay; delete k.alt; k.fb = 0; save(kids); toast("ok|" + t("kid.viaDone"));
+  } else if (m === "lan" && k.via === "relay" && k.lan) {
+    const l = k.lan, rl = { url: k.target, id: k.id, token: k.token }; if (k.own) rl.own = 1;
+    Object.assign(k, { via: "lan", target: l.target, id: l.id, token: l.token, relay: rl }); if (l.alt) k.alt = l.alt;
+    delete k.lan; delete k.own; save(kids); toast("ok|" + t("kid.viaDone"));
+  } else return;
   reScreen ? reScreen() : boot();
 };
 // a saved kid that can't come back by itself: paired with the killed relay, released (relay says "released"), or the relay no longer knows us
@@ -783,6 +815,7 @@ function inviteScreen(o) {
 function addRelayLink(text) {
   try {
     const u = new URL(String(text).trim()), h = new URLSearchParams(u.hash.slice(1) || u.search.slice(1));
+    if (u.protocol === "https:" && h.get("mv")) { const l = xfer.of(h); if (!l) return false; xfer.screen(l); return true; }
     if (u.protocol === "https:" && h.get("inv")) { const o = inviteOf(h); if (!o) return false; inviteScreen(o); return true; }
     if (u.protocol !== "https:" || !h.get("c") || !h.get("k")) return false;
     const k = { id: h.get("c"), token: h.get("k"), name: h.get("n") || t("kid"), via: "relay", target: relayOfLink(u, h) };
@@ -811,7 +844,7 @@ window.kgScan = o => {
 // plain screens (list / add / pair): one centred column (#app.solo); render() and the overview clear it
 // back: a sub-screen (app settings) shows a back arrow instead of the logo, and no settings gear
 // a house button back to the parent home page when on a sub-path
-const head = (title, back) => { $("#app").className = "solo"; return `<div class="row" style="margin-bottom:14px">${back ? `<button type="button" class="rb" id="appSetBack" aria-label="${esc(t("back"))}" title="${esc(t("back"))}">${ic("arrow-left")}</button>` : `<span class="badge">${ic("shield")}</span>`}<h1 class="sp" style="margin:0">${title}</h1>${!back && !APP && [SITE, OLD_SITE].includes(location.origin) && location.pathname !== "/" ? `<a class="rb btn" href="/" aria-label="${esc(t("st.home"))}" title="${esc(t("st.home"))}">${ic("house")}</a>` : ""}${back ? "" : APP ? `<button type="button" class="rb" id="appSetBtn" aria-label="${esc(t("au.h"))}" title="${esc(t("au.h"))}">${ic("settings")}</button>` : `<button type="button" class="rb" data-view-set aria-label="${esc(t("vs.h"))}" title="${esc(t("vs.h"))}">${ic("settings")}</button>`}</div>`; };
+const head = (title, back) => { $("#app").className = "solo"; return `<div class="row solohd">${back ? `<button type="button" class="rb" id="appSetBack" aria-label="${esc(t("back"))}" title="${esc(t("back"))}">${ic("arrow-left")}</button>` : `<span class="badge">${ic("shield")}</span>`}<h1 class="sp" style="margin:0">${title}</h1>${!back && !APP && [SITE, OLD_SITE].includes(location.origin) && location.pathname !== "/" ? `<a class="rb btn" href="/" aria-label="${esc(t("st.home"))}" title="${esc(t("st.home"))}">${ic("house")}</a>` : ""}${back ? "" : APP ? `<button type="button" class="rb" id="appSetBtn" aria-label="${esc(t("au.h"))}" title="${esc(t("au.h"))}">${ic("settings")}</button>` : `<button type="button" class="rb" data-view-set aria-label="${esc(t("vs.h"))}" title="${esc(t("vs.h"))}">${ic("settings")}</button>`}</div>`; };
 document.addEventListener("click", e => { if (APP && e.target.closest && e.target.closest("#appSetBtn")) appSettings(); });
 async function lanHello(target, code = "") {
   const e = $("#e1"); if (e) e.textContent = t("connecting");

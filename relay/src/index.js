@@ -8,7 +8,7 @@
 import { createHash, scryptSync, timingSafeEqual } from "node:crypto";
 import { quietStep, QUIET_ALERT } from "./quiet.js";
 
-const MAX_BODY = 256 * 1024, MAX_DEVICE = 32 * 1024, MAX_LOGDAY = 100 * 1024, KEEP_LOGDAYS = 4;
+const MAX_BODY = 256 * 1024, MAX_DEVICE = 32 * 1024, MAX_LOGDAY = 160 * 1024, KEEP_LOGDAYS = 4;
 const MAX_FRAME = 1024 * 1024;
 const MAX_RULES = 64 * 1024, MAX_CMD = 4096, MAX_CMDS = 20;   // 64 KB + 20 x 4 KB stays far below the phone's 256 KB reply cap
 const KEYS = ["back", "home", "recents", "notifications", "quick", "lock", "power"];
@@ -47,8 +47,8 @@ const PAIR_MISS_MAX = 20, PAIR_MISS_WIN = 10 * 60e3;
 const json = (o, status = 200) => new Response(JSON.stringify(o), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
 });
-const ONCE = ["rb", "rl", "ua", "up", "cl", "ud", "ts", "fd", "gs", "go", "ps", "pr", "pc", "ab", "ap", "sx", "so", "cc", "cf", "cd", "sd", "ia"];   // destructive: handed out until acked, but only within ONCE_WINDOW of the first hand-out
-const STATE_FLUSH = 10 * 60e3, SEEN_EVERY = 10 * 60e3, PAR_SEEN_EVERY = 3600e3;   // storage rows: see stateCore / sync
+const ONCE = ["rb", "rl", "ua", "up", "cl", "ud", "ts", "fd", "gs", "go", "ps", "pr", "pc", "ab", "ap", "sx", "so", "cc", "cf", "cd", "sd", "ia", "hz", "ar", "ax"];   // destructive: handed out until acked, but only within ONCE_WINDOW of the first hand-out
+const STATE_FLUSH = 10 * 60e3, SEEN_EVERY = 10 * 60e3, SEEN_WS = 15 * 60e3, PAR_SEEN_EVERY = 3600e3;   // storage rows: see stateCore / sync
 const ONCE_WINDOW = 3600e3;   // 1 h (owner 2026-11-15: a phone that is off for 10 min must not lose a release / reboot)
 // push wake (kid app's FCM token, sync body `fcm`): quiet this long => high-priority data push {kind:"wake"}. The phone's
 // watchdog syncs every ~10 min even asleep, so 20 min quiet = asleep beyond that, killed, or offline. Then every 20 min
@@ -59,9 +59,9 @@ const GC_MS = 30 * 86400e3;   // a phone not seen for 30 days: everything of thi
 //  lock locate message ring wake ringStop listenStop = about the moment; reboot clearData = a destructive one asked while the phone was off
 //  must not fire next day; pinSet pinReset pinResetCancel = a PIN change or recovery nobody is waiting for any more; openPairing = a 10 min
 //  window for a parent standing next to the phone; adbShell = a shell command running a day later is surprising; unlockEnd = ends a
-//  temporary pause "now"; fixPerms = opens Settings screens on the kid's phone, confusing if the kid is using it hours later.
+//  temporary pause "now"; fixPerms = opens Settings screens on the kid's phone, confusing if the kid is using it hours later; adbAsk = same, a notification asking for it.
 // Everything else (setting devOn devOff bgLimit bgRestore rescan clearCache support ...) is harmless late: normal 24 h.
-const SHORT = ["fu", "sh", "uu", "np", "sp", "cp", "cc", "cf", "cd", "sl", "su", "sd", "sn", "lk", "lc", "ms", "rg", "wk", "rs", "ls", "rb", "cl", "ps", "pr", "pc", "op", "ab", "ue", "fp", "so", "ti", "ia"];
+const SHORT = ["fu", "sh", "uu", "np", "sp", "cp", "cc", "cf", "cd", "sl", "su", "sd", "sn", "lk", "lc", "ms", "rg", "wk", "rs", "ls", "rb", "cl", "ps", "pr", "pc", "op", "ab", "ue", "fp", "so", "ti", "ia", "hz", "hq", "ar", "ag", "ax", "aw"];
 let SHORT_TTL = 10 * 60e3;   // env.SHORT_TTL_MS overrides (tests only)
 // secrets a parent typed into a command (PIN, new PIN, Authenticator secret, bot token): handed out once, then not kept in the queue copy
 const SECRET_KEYS = ["pin", "new", "secret", "token"];
@@ -74,7 +74,7 @@ const live = (c, now) => now - (c.at || 0) < (SHORT.includes(c.type) ? SHORT_TTL
 /** Receipts for commands dropped unrun (TTL / ONCE window): newest last, at most EXPIRED_N, shown to the parent as state `expired`. */
 const EXPIRED_N = 10;
 const expiredOf = (list, dropped, now) => [...(list || []), ...dropped.map(c => ({ id: c.id, type: c.type, res: "expired", at: now }))].slice(-EXPIRED_N);
-const CMDS = ["ai", "rd", "uu", "sp", "cp", "cc", "cf", "cd", "sl", "su", "sd", "sn", "lk", "lc", "ms", "rg", "op", "ua", "up", "rl", "an", "rb", "to", "sa", "cl", "ud", "ts", "wk", "rs", "ls", "d0", "d1", "st", "fu", "fd", "sh", "np", "gs", "gc", "gu", "go", "ps", "pr", "pc", "sx", "sy", "ab", "hc", "ap", "be", "ue", "ca", "re", "bl", "br", "fp", "so", "ti", "ia"];
+const CMDS = ["ai", "ao", "rd", "uu", "sp", "cp", "cc", "cf", "cd", "sl", "su", "sd", "sn", "lk", "lc", "ms", "rg", "op", "ua", "up", "rl", "an", "rb", "to", "sa", "cl", "ud", "ts", "wk", "rs", "ls", "d0", "d1", "st", "fu", "fd", "sh", "np", "gs", "gc", "gu", "go", "ps", "pr", "pc", "sx", "sy", "ab", "hc", "ap", "be", "ue", "ca", "re", "bl", "br", "fp", "so", "ti", "ia", "hz", "hq", "ar", "ag", "ax", "nt", "aw"];
 // idempotent commands a newer copy may replace when the queue is full: type -> target field that must match too (null = the type alone)
 const REPLACE = { lk: null, lc: null, rg: null, wk: null, rs: null, ls: null, d1: null, d0: null, st: "key", ca: null, re: null, fp: null, ti: null, op: null, ue: null, be: null, np: null, sp: null, cp: null, sl: null, cc: null, fu: "file" };
 // AI token (docs/protocol.md "AI token"): the phone sends sha256 of it in every sync (`ai`); a request with it gets role "ai".
@@ -731,7 +731,7 @@ export class Kid {
   // "Nhật ký" history, one day: parent POST {day} asks (the next sync reply says "logday": day) and gets the last stored
   // copy of that day; the phone PUTs {day, days, ev, lg, cut} (<= 100 KB). The last KEEP_LOGDAYS days stay stored.
   async rLogday({ req, url, body, now, role, who, token, id }) {
-    const dayOk = d => typeof d === "string" && /^\d{4}-\d\d-\d\d$/.test(d);
+    const dayOk = d => typeof d === "string" && /^(\d{4}-\d\d-\d\d|stats:\d{4}-\d\d-\d\d:\d{4}-\d\d-\d\d)$/.test(d);   // a day, or "stats:<from>:<to>" (screen-time days, 0.9.85)
     if (req.method === "PUT") {
       if (!isObj(body) || !dayOk(body.day)) return json({ error: "bad day" }, 400);
       if (JSON.stringify(body).length > MAX_LOGDAY) return json({ error: "too big" }, 413);
@@ -809,7 +809,8 @@ export class Kid {
   }
 
   async rRules({ req, url, body, now, role, who, token, id, watch }) {
-    const [state, old] = await Promise.all([this.getK("state"), this.s.get("rules")]);
+    const [state, old, prevSeq] = await Promise.all([this.getK("state"), this.s.get("rules"), this.s.get("rSeq")]);
+    const rSeq = (+prevSeq || 0) + 1;
     const rev = Math.max(Date.now(), (old && old.rev || 0) + 1, (state && state.rules && state.rules.rev || 0) + 1);
     if (role === "ai" || watch) {   // AI / watch token (no browser PIN; review 2026-11-21): never the PIN or a protection switch: those keep the stored value (the newer of the queued rules and the phone's)
       const cur = (old && state && state.rules ? ((old.rev || 0) >= (state.rules.rev || 0) ? old : state.rules) : old || (state && state.rules)) || {};
@@ -817,7 +818,7 @@ export class Kid {
     }
     // the sync reply carries rules + queued commands and the phone refuses replies over 256 KB: keep both small
     if (JSON.stringify(body).length > MAX_RULES) return json({ error: "too big" }, 413);
-    const rules = { ...body, rev };
+    const rules = { ...body, rev, rSeq };
     if (who) rules.by = who; else delete rules.by;   // who changed them (the phone logs it)
     // a new PIN arrives in plain: keep only the hash the phone uses (sha256 of "kg:" + PIN). No PIN given: keep the old hash.
     const pin = String(rules.pin || "").replace(/\D/g, "");
@@ -838,7 +839,7 @@ export class Kid {
     const keepSet = !rules.pinHash && !!(old && old.pinSet);
     delete rules.pin; delete rules.pinSet;
     if (keepSet) rules.pinSet = true;
-    await this.s.put("rules", rules);
+    await this.s.put({ rules, rSeq });
     // "Resume all" only PUTs rules (pausedUntil 0): a `lock` still queued for an offline phone must not fire after it
     const nowMs = Date.now();
     if (!(+rules.pausedUntil > nowMs) && ((old && +old.pausedUntil > nowMs) || (state && state.rules && +state.rules.pausedUntil > nowMs))) {
@@ -901,6 +902,8 @@ export class Kid {
       cut = (await this.s.get("aiHash")) || ((await this.s.get("aiCut")) || {}).h || "";   // a cut still waiting keeps its hash
       await this.s.delete("aiHash"); this.aiSeen = undefined;
     }
+    if ((type === "ar" || type === "ag") && !/^[A-Za-z0-9._]{1,200}$/.test(String(body.pkg || ""))) return json({ error: "bad pkg" }, 400);
+    if (type === "ax" && !/^[0-9a-f]{16}$/.test(String(body.file || ""))) return json({ error: "bad command" }, 400);
     if (type === "cl" && !/^[A-Za-z0-9._]{1,200}$/.test(String(body.pkg || ""))) return json({ error: "bad pkg" }, 400);
     if (type === "sn" && !(/^[0-9a-f]{16}$/.test(String(body.fid || "")) && ["front", "back"].includes(body.cam) && ["off", "on", "auto"].includes(body.flash) && ["small", "medium"].includes(body.size) && Number.isInteger(body.delay) && body.delay >= 0 && body.delay <= 5)) return json({ error: "bad command" }, 400);
     if (type === "sp" && !(/^[0-9a-f]{16}$/.test(String(body.fid || "")) && Number.isFinite(body.before || 0) && Number.isFinite(body.n || 0))) return json({ error: "bad command" }, 400);
@@ -1027,6 +1030,11 @@ export class Kid {
     }
     if (action === "invite") {
       if (req.method !== "POST") return json({ error: "method" }, 405);
+      // {drop: inv} (2026-12-10, page "Huỷ mã"): that invite stops working now (an older relay would just mint a spare one, 10 min, unused)
+      if (b && /^[0-9a-f]{32}$/.test(String(b.drop || ""))) {
+        const dh = await sha256("inv:" + b.drop), all = (await this.s.get("invs")) || [], left = all.filter(x => x.exp > now && x.h !== dh);
+        await this.s.put("invs", left); return json({ dropped: all.filter(x => x.exp > now).length - left.length });
+      }
       const inv = hexRand(16), invs = ((await this.s.get("invs")) || []).filter(x => x.exp > now).slice(-(MAX_INVS - 1));
       invs.push({ h: await sha256("inv:" + inv), exp: now + INV_TTL, by: me ? me.n : "" });
       await this.s.put("invs", invs);
@@ -1210,7 +1218,10 @@ export class Kid {
   async alarm() {
     const now = Date.now(), seen = this.phoneWs().length ? now : Math.max((await this.s.get("seen")) || 0, this.seen || 0);
     if (now - seen > GC_MS) { this.stateMem = null; await this.s.deleteAll(); return; }
-    const sf = this.flushState({}); if (Object.keys(sf).length) await this.s.put(sf);
+    const sf = this.flushState({});
+    // a live socket's last ping / frame (not billed, no sync) also goes to storage now and then (see SEEN_WS)
+    if (this.phoneWs().length) { const sn = this.seenNow(); if (sn - ((await this.s.get("seen")) || 0) >= SEEN_WS) { sf.seen = sn; this.seen = Math.max(this.seen, sn); this.seenWritten = Date.now(); } }
+    if (Object.keys(sf).length) await this.s.put(sf);
     const files = await this.fileGc(now);   // expired shared files go now; the ones left bring the next alarm forward
     // bound by a junk first sync and never heard again: no rules, no queue, no second sync within UNUSED_MS => gone
     const [born, rules, cmds, seenAt] = await Promise.all(["born", "rules", "cmds", "seen"].map(k => this.s.get(k)));
@@ -1275,8 +1286,10 @@ export class Kid {
     if (changed) puts.cmds = cmds.map(c => c.sent === now && hasSecret(c) ? noSecret(c) : c);
     if (dropped.length) puts.expired = expiredOf(await this.s.get("expired"), dropped, now);
     this.seen = now;
-    // over the WebSocket "seen" = connected (seenNow); written once on close instead of every minute
-    if (!ws && now - this.seenWritten >= SEEN_EVERY) { puts.seen = now; this.seenWritten = now; }
+    // over the WebSocket "seen" = connected (seenNow), written on close, but also every SEEN_WS: a socket can go without a
+    // close event (INCIDENT 2026-11-27: 4 kids "offline 18 h" on the list while the parent app said "since 13:01", the stored
+    // seen was the socket's open time)
+    if (now - this.seenWritten >= (ws ? SEEN_WS : SEEN_EVERY)) { puts.seen = now; this.seenWritten = now; }
     // the phone's public network (hashed, last 2: Wi-Fi v4 + v6), for /where "same network"
     if (netHash) {
       this.lastNet = nk;
@@ -1303,11 +1316,12 @@ export class Kid {
     if (files) out.files = files;   // the phone then fetches them from /file
     if (this.deviceWant && now - this.deviceWant < 120e3) out.device = true;
     const call = await this.callNow(now);
-    if (call) out.call = { id: call.id, st: call.st, by: call.by, ...(call.kind ? { kind: call.kind } : {}), ...(call.kind === "cam" ? { face: call.face, snd: !!call.snd } : {}), ...(call.st === "ring" ? { sdp: call.offer, ice: await this.iceServers(now) } : {}) };
+    if (call) out.call = { id: call.id, st: call.st, by: call.by, ...(call.kind ? { kind: call.kind } : {}), ...(call.kind === "cam" ? { face: call.face, snd: !!call.snd, ...(call.q ? { q: call.q } : {}) } : {}), ...(call.kind === "scr" && call.aud ? { aud: call.aud } : {}), ...(call.kind === "" && call.q ? { q: call.q } : {}), ...(call.st === "ring" ? { sdp: call.offer, ice: await this.iceServers(now) } : {}) };
     for (const [d, at] of this.lgdWant) { if (now - at < 120e3) { out.logday = d; break; } this.lgdWant.delete(d); }   // one day per sync
     const known = state || (await this.getK("state"));   // the phone omits state when unchanged
     const have = known && known.rules ? +known.rules.rev || 0 : 0;
-    if (rules && rules.rev > have) out.rules = rules;
+    const knownRSeq = typeof body.rSeq === "number" ? body.rSeq : 0;
+    if (rules && (+rules.rSeq > 0 ? +rules.rSeq > knownRSeq : rules.rev > have)) out.rules = rules;
     return out;
   }
 
@@ -1360,7 +1374,7 @@ export class Kid {
   async callRoute(req, url, phone, who, now) {
     let c = await this.callNow(now);
     // ring: the parent's offer (the phone takes it); on: the phone's answer (the parent takes it). An old shared token is both sides.
-    const view = (c) => c && { id: c.id, st: c.st, by: c.by, at: c.at, ...(c.kind ? { kind: c.kind } : {}), ...(c.kind === "cam" ? { face: c.face, snd: !!c.snd } : {}), ...(c.st === "ring" ? { sdp: c.offer } : c.st === "on" ? { sdp: c.answer } : {}), ...(c.why ? { why: c.why } : {}) };
+    const view = (c) => c && { id: c.id, st: c.st, by: c.by, at: c.at, ...(c.kind ? { kind: c.kind } : {}), ...(c.kind === "cam" ? { face: c.face, snd: !!c.snd, ...(c.q ? { q: c.q } : {}) } : {}), ...(c.kind === "scr" && c.aud ? { aud: c.aud } : {}), ...(c.kind === "" && c.q ? { q: c.q } : {}), ...(c.st === "ring" ? { sdp: c.offer } : c.st === "on" ? { sdp: c.answer } : {}), ...(c.why ? { why: c.why } : {}) };
     if (req.method === "GET") {
       const q = url.searchParams, id = q.get("id");
       if (id && c && c.id === id && c.st === (q.get("st") || "")) {
@@ -1388,8 +1402,11 @@ export class Kid {
         if (!ks || !ks.scrRtc) return json({ error: "old" }, 409);
       }
       const kind = b.kind === "listen" || b.kind === "cam" || b.kind === "scr" ? b.kind : "";
+      const q = b.q === "hd" || b.q === "sd" ? b.q : "";
       c = await this.callSet({ id, st: "ring", by: who || "", at: now, offer: sdp, ...(kind ? { kind } : {}),
-        ...(kind === "cam" ? { face: b.face === "back" ? "back" : "front", snd: b.snd === true } : {}) });
+        ...(kind === "cam" ? { face: b.face === "back" ? "back" : "front", snd: b.snd === true, ...(q ? { q } : {}) } : {}),
+        ...(kind === "" && q ? { q } : {}),
+        ...(kind === "scr" && (b.aud === "mic" || b.aud === "app") ? { aud: b.aud } : {}) });
       this.kickPhone(now);
       if (!this.phoneWs().length) this.ctx.waitUntil(this.wakeKid(now, this.seenNow(await this.s.get("seen")), "parent").catch(() => {}));
       return json({ call: view(c) });
@@ -1446,6 +1463,10 @@ export class Kid {
     const now = Date.now(), dv = new DataView(buf), n = dv.getUint16(0);
     if (2 + n > buf.byteLength) return;
     let hd = {}; try { hd = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 2, n))); } catch {}
+    if (hd.a) {
+      for (const w of this.parWs()) try { w.send(buf); } catch {}
+      return;
+    }
     const jpeg = buf.byteLength > 2 + n ? buf.slice(2 + n) : null;
     this.wsFrames = true;
     this.frame = { seq: ++this.seq, jpeg, raw: jpeg ? buf : null, w: +hd.w || 0, h: +hd.h || 0, at: now, err: jpeg ? "" : String(hd.err || "no frame").slice(0, 60) };
@@ -1463,7 +1484,7 @@ export class Kid {
     ws.serializeAttachment({ par: 1, at: now });
     if (b.t === "stop") { try { ws.close(1000, "stop"); } catch {} return this.parGone(ws); }
     if (b.t === "in") { const o = inputOf(b.i, now); if (o && this.inputs.length < 50) this.queueInput(o); return; }
-    if (b.t === "live") this.phoneSay({ t: "live", live: true });   // every 15 s: the phone stops on its own after 45 s without one
+    if (b.t === "live") this.phoneSay({ t: "live", live: true, ...(b.aud === "app" || b.aud === "mic" ? { aud: b.aud } : {}) });   // every 15 s: the phone stops on its own after 45 s without one
   }
   parGone(ws) {
     if (this.parWs(ws).length || this.liveUntil > Date.now()) return;
@@ -1567,12 +1588,12 @@ export class Kid {
     const tg = await this.s.get("tg");
     if (!tg || !tg.chat) return;
     const seen = (await this.s.get("tgSeen")) || [];
-    const fresh = ev.filter(e => !seen.includes(e.eid) && (e.kind !== "ev" || e.ek === "newApp" || e.ek === "tamper")).slice(0, 5);
+    const fresh = ev.filter(e => !seen.includes(e.eid) && (e.kind !== "ev" || e.ek === "newApp" || e.ek === "tamper" || (TG_TEXT.has(e.ek) && e.tx))).slice(0, 5);
     if (!fresh.length) return;
     await this.s.put("tgSeen", [...seen, ...fresh.map(e => e.eid)].slice(-50));   // before sending: a retry must not double-notify
     const m = TGM[tg.lang] || TGM.vi;
     for (const e of fresh) {
-      const st = await tgSend(this.env, tg.chat, e.kind === "sos" ? m.sos(tg.name) : e.kind === "req" ? m.req(tg.name, e.min) : e.ek === "tamper" ? m.tamper(tg.name) : m.newApp(tg.name));
+      const st = await tgSend(this.env, tg.chat, e.kind === "sos" ? m.sos(tg.name) : e.kind === "req" ? m.req(tg.name, e.min) : e.ek === "tamper" ? m.tamper(tg.name) : TG_TEXT.has(e.ek) ? m.alert(tg.name, e.tx, e.ll) : m.newApp(tg.name));
       if (st === 403) { await this.s.delete(["tg", "tgCode"]); return; }   // the parent blocked the bot: unlink
     }
   }
@@ -1617,8 +1638,9 @@ export class Kid {
     const now = Date.now(), ev = [];
     for (const s of Array.isArray(state.sos) ? state.sos : []) if (s && now - +s.t < 6 * 3600e3) ev.push({ kind: "sos", eid: "s:" + s.id, t: +s.t });
     for (const r of Array.isArray(state.requests) ? state.requests : []) if (r && now - +r.t < 3600e3) ev.push({ kind: "req", eid: "r:" + r.id, t: +r.t, min: +r.min || 0, app: r.kind === "app" });
-    for (const e of Array.isArray(state.events) ? state.events : []) if (e && now - +e.t < 3600e3 && /^[\w-]{1,24}$/.test(String(e.id)) && e.kind !== "tsDown" && e.kind !== "tsUp")   // Tailscale drop / return: log only, no push
-      ev.push({ kind: "ev", eid: "e:" + e.id, t: +e.t, ek: String(e.kind || "").slice(0, 12) });   // no text / zone name to Google
+    for (const e of Array.isArray(state.events) ? state.events : []) if (e && now - +e.t < 3600e3 && /^[\w-]{1,24}$/.test(String(e.id)) && e.kind !== "tsDown" && e.kind !== "tsUp" && e.kind !== "histImport")   // Tailscale drop / return: log only, no push
+      ev.push({ kind: "ev", eid: "e:" + e.id, t: +e.t, ek: String(e.kind || "").slice(0, 12),   // no text / zone name to Google (fcmNew picks its own fields)
+        ...(TG_TEXT.has(e.kind) ? { tx: String(e.text || "").replace(/[\u0000-\u001f]/g, " ").slice(0, 200), ...(e.kind === "speed" && Number.isFinite(+e.lat) && Number.isFinite(+e.lng) && Math.abs(+e.lat) <= 90 && Math.abs(+e.lng) <= 180 ? { ll: +e.lat + "," + +e.lng } : {}) } : {}) });   // 0.9.91: the text of these goes to Telegram only
     if (!ev.length) return nf;
     // Telegram beside FCM, not before it: a slow Telegram API must not hold the SOS push (review 2026-11-18)
     const tg = this.tgNew(ev).catch(e => console.log("tg", String(e)));
@@ -1689,12 +1711,14 @@ export function mergeState(old, part) {
     for (const x of Array.isArray(a.set) ? a.set : []) if (x && typeof x.pkg === "string") by.set(x.pkg, x);
     s.apps = [...by.values()].sort((x, y) => (+y.ms || 0) - (+x.ms || 0));
   }
-  const tk = part._trk;
-  if (tk && typeof tk === "object") {
-    const cur = Array.isArray(old.track) ? old.track : [];
+  // append-only point lists: track (_trk) and battery history (_bat, 2026-11-22)
+  for (const [k, f] of [["track", "_trk"], ["batLog", "_bat"]]) {
+    const tk = part[f];
+    if (!tk || typeof tk !== "object") continue;
+    const cur = Array.isArray(old[k]) ? old[k] : [];
     const last = cur.length ? +cur[cur.length - 1][0] || 0 : 0;
     const add = (Array.isArray(tk.add) ? tk.add : []).filter(p => Array.isArray(p) && +p[0] > last);
-    s.track = cur.concat(add).filter(p => +p[0] >= (+tk.from || 0));
+    s[k] = cur.concat(add).filter(p => +p[0] >= (+tk.from || 0));
   }
   return s;
 }
@@ -1739,12 +1763,14 @@ async function fcmSend1(env, token, data, ttl, collapse) {
 
 // ---- Telegram alerts (optional; secret TG_BOT = bot token from @BotFather; TG_URL (var, tests only) overrides https://api.telegram.org) ----
 // Text only, no location / note / app names: the same facts FCM carries, plus the kid's name the parent page sent when linking.
+const TG_TEXT = new Set(["unusual", "watchOpen", "speed"]);   // events whose own text goes to Telegram (0.9.91)
 const TGM = {
   vi: {
     sos: n => `SOS: ${n} vừa bấm nút SOS! Mở KidGuard để xem vị trí.`,
     req: (n, min) => `${n} xin thêm ${min ? min + " phút" : "thời gian"}. Mở KidGuard để duyệt.`,
     newApp: n => `${n}: có app mới được cài trên máy.`,
     tamper: n => `${n}: có người thử can thiệp vào cài đặt máy.`,
+    alert: (n, tx, ll) => `${n}: ${tx}` + (ll ? `\nhttps://maps.google.com/?q=${ll}` : ""),
     quiet: (n, min) => `${n}: máy con im lặng ${min} phút. Có thể hết pin, tắt máy, mất mạng, hoặc KidGuard bị buộc dừng (mở lại KidGuard trên máy con).`,
     back: n => `${n}: máy con đã kết nối lại.`,
     on: (n, id) => `Đã bật báo qua Telegram cho ${n}. Để huỷ: gửi /stop_${id} hoặc bấm "Huỷ liên kết" trên trang KidGuard.`,
@@ -1756,6 +1782,7 @@ const TGM = {
     req: (n, min) => `${n} asks for ${min ? min + " more minutes" : "more time"}. Open KidGuard to answer.`,
     newApp: n => `${n}: a new app was installed on the phone.`,
     tamper: n => `${n}: someone tried to tamper with the phone's settings.`,
+    alert: (n, tx, ll) => `${n}: ${tx}` + (ll ? `\nhttps://maps.google.com/?q=${ll}` : ""),
     quiet: (n, min) => `${n}: the kid's phone has been quiet for ${min} minutes. Flat battery, switched off, no internet, or KidGuard was force-stopped (open KidGuard on the kid's phone).`,
     back: n => `${n}: the kid's phone is back online.`,
     on: (n, id) => `Telegram alerts are on for ${n}. To stop: send /stop_${id} or press "Unlink" on the KidGuard page.`,

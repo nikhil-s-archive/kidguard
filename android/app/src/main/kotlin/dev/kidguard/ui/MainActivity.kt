@@ -162,6 +162,9 @@ class MainActivity : Activity() {
         hero.addView(heroUnlock); hero.addView(kidNotes)
         moreRow = u.listRow(getString(R.string.main_more), R.drawable.li_timer) { sheet.dismiss(); askMore() }
         kidG.addView(moreRow)
+        // "Mở gấp app" (Urgent): an app that won't open while protection is on, without waiting for the parent
+        urgentRow = u.listRow(getString(R.string.urg_menu), R.drawable.li_zap) { sheet.dismiss(); askUrgent(null) }.apply { visibility = View.GONE }   // refresh shows it once paired
+        kidG.addView(urgentRow)
         unlockBtn = u.listRow(getString(R.string.main_unlock), R.drawable.li_key) { sheet.dismiss(); askUnlock() }
         parentG.addView(unlockBtn)
         pairBtn = u.listRow(getString(R.string.main_pair_more), R.drawable.li_link) { sheet.dismiss(); askPin() }
@@ -316,6 +319,55 @@ class MainActivity : Activity() {
     }
 
     /** "Gửi lỗi cho nhà phát triển" without the PIN: a short note + the scrubbed report (Support.kt), then the code. */
+    private lateinit var urgentRow: View
+    /** "Mở gấp app": pick an app ([pkg] = from the "won't open" notification), confirm, open it with protection paused. */
+    private fun askUrgent(pkg: String?) {
+        if (!Urgent.on(this)) { Toasts.show(this, getString(R.string.urg_off), true); return }
+        val app = applicationContext
+        // owner 2026-12-08 "load chậm, lag máy": the sheet opens at once with "loading"; rows go in 24 per frame and icons
+        // come from IconCache on its worker (was: wait for the list, then every getApplicationIcon on the main thread)
+        val sh = if (pkg == null) Sheet(this, ui2, getString(R.string.urg_menu)) else null
+        val wait = sh?.let { ui2.label(getString(R.string.urg_loading), 14f).apply { setPadding(dp(12), dp(8), dp(12), dp(8)) } }
+        if (sh != null) { sh.body.addView(ui2.label(getString(R.string.urg_pick, Urgent.left(this), UrgentLogic.WINDOW_MS / 60_000), 14f).apply { setPadding(dp(12), 0, dp(12), dp(8)) }); sh.body.addView(wait); sh.show() }
+        Thread {
+            val apps = runCatching { Urgent.apps(app) }.getOrDefault(emptyList())
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                if (sh == null) {
+                    val hit = apps.firstOrNull { it.pkg == pkg }
+                    if (hit != null) confirmUrgent(hit) else askUrgent(null)
+                    return@post
+                }
+                sh.body.removeView(wait)
+                val box = ui2.cardBox(4); sh.body.addView(box)
+                val px = dp(28)
+                fun add(from: Int) {
+                    if (isFinishing || isDestroyed || !box.isAttachedToWindow && from > 0) return
+                    for (a in apps.subList(from, minOf(from + 24, apps.size))) {
+                        box.addView(ui2.listRow(if (a.refused) getString(R.string.urg_refused, a.label) else a.label, R.drawable.li_zap) { sh.dismiss(); confirmUrgent(a) }.apply {
+                            val row = this
+                            fun set(b: android.graphics.Bitmap) { val d = android.graphics.drawable.BitmapDrawable(resources, b).apply { setBounds(0, 0, px, px) }; val c = row.compoundDrawablesRelative; row.setCompoundDrawablesRelative(d, c[1], c[2], c[3]) }
+                            IconCache.peek(a.pkg, "", px, "round")?.let(::set) ?: IconCache.async(app, a.pkg, "", px, "round") { b -> if (b != null) set(b) }
+                        })
+                    }
+                    if (from + 24 < apps.size) box.post { add(from + 24) }
+                }
+                add(0)
+            }
+        }.start()
+    }
+
+    private fun confirmUrgent(a: Urgent.App) {
+        val left = Urgent.left(this)
+        if (left <= 0) { Modal(this, ui2).show(R.drawable.li_zap, Modal.Tone.WARN, getString(R.string.urg_menu), getString(R.string.urg_used, UrgentLogic.PER_DAY)); return }
+        Modal(this, ui2).show(R.drawable.li_zap, Modal.Tone.WARN, getString(R.string.urg_confirm_title, a.label),
+            getString(R.string.urg_confirm, UrgentLogic.WINDOW_MS / 60_000, left - 1), ok = getString(R.string.urg_open), cancel = getString(R.string.cancel)) {
+            val why = Urgent.open(this, a.pkg, a.label)
+            if (why != null) Toasts.show(this, getString(when (why) { "off" -> R.string.urg_off; "used" -> R.string.urg_used_short; else -> R.string.urg_cant }), true)
+            true
+        }
+    }
+
     private fun askSupport() {
         val m = Modal(this, ui2)
         val input = m.field(getString(R.string.sup_hint), 300)
@@ -409,8 +461,11 @@ class MainActivity : Activity() {
         if (code == CAM_REQ_ADMIN) AdminActivity.start(this)   // asked right after a correct admin PIN
         // parent's Fix: Android shows no dialog once the child chose "don't ask again" (denied at once): fall back to App info
         // a plain Deny keeps rationale = true: leave it; only "don't ask again" (no dialog shown at all) needs Settings
-        if (code == REQ_ASK_PERM && perms.indices.any { res.getOrNull(it) != android.content.pm.PackageManager.PERMISSION_GRANTED && !shouldShowRequestPermissionRationale(perms[it]) })
+        if (code == REQ_ASK_PERM && perms.indices.any { res.getOrNull(it) != android.content.pm.PackageManager.PERMISSION_GRANTED && !shouldShowRequestPermissionRationale(perms[it]) }) {
+            val st = Store.of(this)
+            if (st.everPaired) st.selfOpenUntil = System.currentTimeMillis() + CmdGate.SELF_OPEN_MS
             runCatching { startActivity(Intents.appDetails(this)) }
+        }
     }
 
     /** Hold-to-confirm state: the label each button shows when idle (refresh() may change it while a hold runs). */
@@ -732,6 +787,7 @@ class MainActivity : Activity() {
             moreBtn.visibility = if (HomeLogic.canAsk(s.everPaired, left, block)) View.VISIBLE else View.GONE
             heroUnlock.visibility = if (block != null && s.totpSecret.isNotBlank()) View.VISIBLE else View.GONE
             moreRow.visibility = if (s.everPaired && moreBtn.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+            urgentRow.visibility = if (s.everPaired && Urgent.on(this) && AccPause.able(this)) View.VISIBLE else View.GONE
             heroInfo.contentDescription = listOfNotNull(heroLabel.text.takeIf { block == null }, heroBig.text, sub,
                 heroUsed.text.takeIf { heroMeta.visibility == View.VISIBLE }, heroLimit.text.takeIf { heroMeta.visibility == View.VISIBLE }).joinToString(". ")
         }
@@ -763,9 +819,13 @@ class MainActivity : Activity() {
         FeaturesSheet.refresh()   // "Bảo vệ và quyền" stays open while a fix screen is used: show the new state
         (android.os.SystemClock.elapsedRealtime() - t0).let { if (it > 16) android.util.Log.i("KG.perf", "main refresh ${it}ms") }
         // the time-left tile / widget: "ask for more time" (only once a parent is paired, like the button)
-        if (intent?.getBooleanExtra(EXTRA_ADMIN, false) == true) { intent.removeExtra(EXTRA_ADMIN); ui.post { askAdmin() } }   // lost card: "Parent: turn off"
-        // FixPerms (parent's Fix): the system "Allow?" dialog = one tap, instead of App info -> Permissions -> Microphone -> Allow
-        intent?.getStringExtra(EXTRA_ASK_PERM)?.let { id -> intent.removeExtra(EXTRA_ASK_PERM); if (id == "admin") ui.post { Intents.startFirst(this, *Intents.forCap(this, id).toTypedArray()) }; FixPerms.runtime(id)?.let { p -> ui.post { requestPermissions(p, REQ_ASK_PERM) } } }
+        val urgentPkg = intent?.getStringExtra(EXTRA_URGENT)?.also { intent.removeExtra(EXTRA_URGENT); ui.post { askUrgent(it) } }   // "won't open" notification
+        val wantAdmin = if (intent?.getBooleanExtra(EXTRA_ADMIN, false) == true) { intent.removeExtra(EXTRA_ADMIN); ui.post { askAdmin() }; true } else false   // lost card: "Parent: turn off"
+        // FixPerms (parent's Fix): one tap from notification or next foreground resume
+        val askId = intent?.getStringExtra(EXTRA_ASK_PERM)?.also { intent.removeExtra(EXTRA_ASK_PERM) }
+            ?: FixPerms.pendingFix?.also { FixPerms.pendingFix = null }
+        if (askId != null) ui.post { handleAskPerm(askId) }
+        else if (urgentPkg == null && !wantAdmin) steps.onResumeCheck()
         if (intent?.getBooleanExtra(Quick.EXTRA_MORE, false) == true) {
             intent.removeExtra(Quick.EXTRA_MORE)
             if (Store.of(this).everPaired) {
@@ -778,6 +838,22 @@ class MainActivity : Activity() {
     }
 
     override fun onNewIntent(intent: Intent?) { super.onNewIntent(intent); setIntent(intent) }
+
+    /** Runs a queued [EXTRA_ASK_PERM] / [FixPerms.pendingFix] action from MainActivity's foreground task. */
+    private fun handleAskPerm(id: String) {
+        val st = Store.of(this)
+        when (id) {
+            FixPerms.ADB_ASK -> FixPerms.openAdb(this)
+            "admin" -> SelfGate.run(this) { Intents.startFirst(this, *Intents.forCap(this, id).toTypedArray()) }
+            "restricted" -> SelfGate.run(this) { runCatching { startActivity(Acc.appInfo(this)) } }
+            "location_bg" -> if (android.os.Build.VERSION.SDK_INT >= 29) {
+                if (st.everPaired && android.os.Build.VERSION.SDK_INT >= 30) st.selfOpenUntil = System.currentTimeMillis() + CmdGate.SELF_OPEN_MS
+                requestPermissions(arrayOf(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_ASK_PERM)
+            }
+            else -> FixPerms.runtime(this, id)?.let { requestPermissions(it, REQ_ASK_PERM) }
+                ?: SelfGate.run(this) { Intents.startFirst(this, *Intents.forCap(this, id).toTypedArray()) }
+        }
+    }
 
     /** Double tap to wake & co. are phone settings no app can switch on: say so, then open the closest page we find. */
     private fun askGestures() {
@@ -1149,6 +1225,12 @@ class MessageActivity : Activity() {
     private val h = Handler(Looper.getMainLooper())
     private var textView: TextView? = null
     private var timeView: TextView? = null
+    private var scroll: android.widget.ScrollView? = null
+    private var mediaBox: android.widget.FrameLayout? = null
+    private var mediaImg: android.widget.ImageView? = null
+    private var playMark: View? = null
+    private var fileId = ""
+    private var gen = 0   // bumps per shown media: a slow decode of an older one is dropped
     private val wakeOff = Runnable { screenOnFlag(false) }
 
     override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(Lang.wrap(base))   // in-app language (Android 8-12)
@@ -1168,8 +1250,19 @@ class MessageActivity : Activity() {
         card.addView(timeView)
         textView = TextView(this).apply { textSize = 26f; setTextColor(ui.text); gravity = Gravity.CENTER; setLineSpacing(0f, 1.15f)
             setTypeface(typeface, android.graphics.Typeface.BOLD); setTextIsSelectable(false); setPadding(0, ui.dp(16), 0, ui.dp(20)) }
-        card.addView(android.widget.ScrollView(this).apply { isVerticalFadingEdgeEnabled = true; addView(textView)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { weight = 1f } })
+        // a photo / video / GIF from the parent (file id in the intent): the media replaces the text
+        mediaImg = android.widget.ImageView(this).apply { adjustViewBounds = true; scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            maxHeight = (resources.displayMetrics.heightPixels * 0.6).toInt(); setOnClickListener { openFile() } }
+        playMark = android.widget.ImageView(this).apply { setImageResource(R.drawable.li_play); imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            background = ui.shape(Color.argb(150, 0, 0, 0), 32); val p = ui.dp(16); setPadding(p, p, p, p); visibility = View.GONE
+            layoutParams = android.widget.FrameLayout.LayoutParams(ui.dp(64), ui.dp(64), Gravity.CENTER) }
+        mediaBox = android.widget.FrameLayout(this).apply { visibility = View.GONE; setPadding(0, ui.dp(12), 0, ui.dp(16))
+            addView(mediaImg, android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)); addView(playMark)
+            layoutParams = LinearLayout.LayoutParams(-1, -2) }
+        card.addView(mediaBox)
+        scroll = android.widget.ScrollView(this).apply { isVerticalFadingEdgeEnabled = true; addView(textView)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { weight = 1f } }
+        card.addView(scroll)
         card.addView(ui.button(getString(R.string.msg_read), R.drawable.li_thumbs_up, true) {
             runCatching { getSystemService(NotificationManager::class.java).cancel(NID) }; finish() }.apply {
             background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), ui.shape(ui.primary, 27), null) })
@@ -1199,6 +1292,34 @@ class MessageActivity : Activity() {
     private fun setText(i: Intent) {
         textView?.text = i.getStringExtra("text") ?: ""
         timeView?.text = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date())
+        fileId = i.getStringExtra("file") ?: ""
+        val media = fileId.isNotEmpty() && Files.get(this, fileId) != null
+        mediaBox?.visibility = if (media) View.VISIBLE else View.GONE
+        scroll?.visibility = if (media) View.GONE else View.VISIBLE
+        playMark?.visibility = View.GONE; mediaImg?.setImageDrawable(null)
+        if (media) showMedia(fileId)
+    }
+
+    /** Decode off the UI thread (downsampled to the screen width); a GIF animates from API 28, a video shows its thumbnail + play mark. */
+    private fun showMedia(id: String) {
+        val my = ++gen
+        val e = Files.get(this, id) ?: return
+        val w = resources.displayMetrics.widthPixels
+        Thread {
+            val d: android.graphics.drawable.Drawable? = runCatching { MessageMedia.load(this, e, w) }.getOrNull()
+            runOnUiThread {
+                if (my != gen || isFinishing) return@runOnUiThread
+                mediaImg?.setImageDrawable(d)
+                playMark?.visibility = if (ChatLogic.kind(e.mime, e.name) == "video") View.VISIBLE else View.GONE
+                (d as? android.graphics.drawable.AnimatedImageDrawable)?.start()
+            }
+        }.start()
+    }
+
+    /** Tap the media: the normal viewer (marks the file opened). */
+    private fun openFile() {
+        val vi = Files.viewIntent(this, fileId) ?: return
+        runCatching { startActivity(vi) }
     }
 
     /**
@@ -1215,26 +1336,29 @@ class MessageActivity : Activity() {
     /** On screen now: keep the message in the shade (Home without "Got it"), but drop the full-screen intent. */
     // delayed: on a second message show() posts its full-screen notice right after startActivity, often after this resume
     override fun onResume() { super.onResume(); h.removeCallbacks(quiet); h.postDelayed(quiet, 1_500) }
-    private val quiet = Runnable { if (!isFinishing) notice(this, textView?.text?.toString() ?: "", fullScreen = false) }
+    private val quiet = Runnable { if (!isFinishing) notice(this, textView?.text?.toString() ?: "", fullScreen = false, file = fileId) }
 
     override fun onDestroy() { h.removeCallbacksAndMessages(null); super.onDestroy() }
 
     companion object {
         private const val NID = 3
-        fun show(ctx: Context, text: String, lost: Boolean = false) {
-            val i = Intent(ctx, MessageActivity::class.java).putExtra("text", text).putExtra("lost", lost)
+        /** A parent's photo / video / GIF from the chat: the same page with the media ([file] = Files id); [text] is the shade line. */
+        fun showMedia(ctx: Context, file: String, text: String) = show(ctx, text, file = file)
+
+        fun show(ctx: Context, text: String, lost: Boolean = false, file: String = "") {
+            val i = Intent(ctx, MessageActivity::class.java).putExtra("text", text).putExtra("lost", lost).putExtra("file", file)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             runCatching { ctx.startActivity(i) }
             // background activity starts can be blocked: a heads-up notification with a full-screen intent shows it anyway
-            notice(ctx, text, fullScreen = true)
+            notice(ctx, text, fullScreen = true, file = file)
         }
 
         /**
          * [fullScreen] only until the message is on screen: SystemUI fires a pending full-screen intent again whenever the
          * keyguard comes up, so a parent's `lock` re-woke the phone at once while the message was open.
          */
-        private fun notice(ctx: Context, text: String, fullScreen: Boolean) = runCatching {
-            val i = Intent(ctx, MessageActivity::class.java).putExtra("text", text)
+        private fun notice(ctx: Context, text: String, fullScreen: Boolean, file: String = "") = runCatching {
+            val i = Intent(ctx, MessageActivity::class.java).putExtra("text", text).putExtra("file", file)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val nm = ctx.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel("msg", ctx.getString(R.string.ch_msg), NotificationManager.IMPORTANCE_HIGH))
@@ -1248,6 +1372,7 @@ class MessageActivity : Activity() {
 }
 
 const val EXTRA_ADMIN = "kg.admin"
+const val EXTRA_URGENT = "kg.urgent"
 const val EXTRA_ASK_PERM = "kg.askPerm"
 const val REQ_ASK_PERM = 46
 private const val CAM_REQ_ADMIN = 41   // camera ask after a right admin PIN (basic mode, wrong-PIN photo)

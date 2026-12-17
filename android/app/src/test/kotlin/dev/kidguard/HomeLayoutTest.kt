@@ -121,6 +121,38 @@ class HomeLayoutTest {
     private fun grid(vararg it: HItem) = HomeModel(4, 5, listOf(it.toList()), listOf("", "", "", ""), HStyle())
     private fun app(id: String, x: Int, y: Int) = HItem(id, "app", x, y, pkg = "p.$id")
 
+    // owner, Tâm 2026-12-15: a 2x1 widget from page 2 let go at the left edge of page 1 (column 0 = an icon) sprang home
+    @Test fun wideWidgetDroppedOnAnIconLandsOnTheNearbyFreeCells() {
+        val clock = HItem("w1", "widget", 0, 0, 4, 2, type = "clock")
+        val m = HomeModel(4, 5, listOf(listOf(clock, app("a", 0, 2), app("b", 0, 3), app("c", 1, 3)),
+            listOf(HItem("lk", "widget", 0, 0, 2, 1, type = "lock"))), listOf("", "", "", ""), HStyle())
+        val t = HomeLayout.take(m, HomeLayout.Src.Item("lk"))!!
+        assertEquals(null, HomeLayout.dropMove(t, 0, 0, 2))
+        val out = HomeLayout.dropNear(t, 0, 0, 2)!!
+        assertEquals(1 to 2, out.pages[0].single { it.id == "lk" }.let { it.x to it.y })
+        noOverlap(out)
+        // nothing free within 2 cells: still no room
+        val full = HomeModel(4, 5, listOf((0 until 4).flatMap { x -> (0 until 5).map { y -> app("f$x$y", x, y) } }, listOf(HItem("lk", "widget", 0, 0, 2, 1, type = "lock"))), listOf("", "", "", ""), HStyle())
+        assertEquals(null, HomeLayout.dropNear(HomeLayout.take(full, HomeLayout.Src.Item("lk"))!!, 0, 0, 0))
+    }
+
+    // owner, Tâm 2026-12-15: switched-off apps (not drawn) kept "taking" the empty-looking top rows, the clock would not go up
+    @Test fun invisibleIconsDontBlockADropAndComeBackWhenStillFree() {
+        val clock = HItem("w1", "widget", 0, 2, 4, 2, type = "clock")
+        val m = grid(app("fb", 0, 0), app("tt", 3, 1), clock)
+        val ghosts = HomeLayout.ghostIds(m) { it == "p.fb" || it == "p.tt" }
+        assertEquals(setOf("fb", "tt"), ghosts)
+        val t = HomeLayout.take(HomeLayout.withoutGhosts(m, ghosts), HomeLayout.Src.Item("w1"))!!
+        val out = HomeLayout.keepGhosts(HomeLayout.dropMove(t, 0, 0, 0)!!, m, ghosts)
+        val at = out.pages[0].associate { it.id to (it.x to it.y) }
+        assertEquals(0 to 0, at["w1"]); assertEquals(null, at["fb"]); assertEquals(null, at["tt"])
+        noOverlap(out)
+        val t2 = HomeLayout.take(HomeLayout.withoutGhosts(m, ghosts), HomeLayout.Src.Item("w1"))!!
+        val out2 = HomeLayout.keepGhosts(HomeLayout.dropMove(t2, 0, 0, 3)!!, m, ghosts)
+        assertEquals(setOf("fb", "tt", "w1"), out2.pages[0].map { it.id }.toSet())
+        noOverlap(out2)
+    }
+
     @Test fun dropOnAnAppOnTheSamePageSwaps() {
         val m = grid(app("a", 0, 0), app("b", 1, 0), app("c", 2, 0))
         val t = HomeLayout.take(m, HomeLayout.Src.Item("a"))!!

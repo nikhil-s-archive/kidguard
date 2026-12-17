@@ -45,25 +45,23 @@ object Files {
     private const val TAG = "KidGuard"
     private const val SUB = "KidGuard"
     private val lock = Any()
-    private var cache: List<Entry>? = null
 
-    // ---------------- index ----------------
-    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences("kgfiles", 0)
-    fun all(c: Context): List<Entry> = synchronized(lock) { cache ?: FilesLogic.parseIndex(prefs(c).getString("idx", "[]")).also { cache = it } }
-    private fun save(c: Context, l: List<Entry>) = synchronized(lock) { cache = l; prefs(c).edit().putString("idx", FilesLogic.indexJson(l)).commit() }
-    fun get(c: Context, id: String) = all(c).firstOrNull { it.id == id }
-    private fun put(c: Context, e: Entry) = synchronized(lock) {
-        val (list, drop) = FilesLogic.add(all(c), e)
-        save(c, list)
-        drop.filter { it.dir == FilesLogic.OUT }.forEach { runCatching { File(it.loc).delete() } }
-    }
-    private fun setSt(c: Context, id: String, st: String) { synchronized(lock) {
-        val l = all(c); if (l.none { it.id == id && it.st != st }) return
-        save(c, l.map { if (it.id == id) it.copy(st = st) else it })
-    } }
+    // ---------------- index (HistDb table `file`, no count cap since 2026-12-07; was prefs "kgfiles" idx, 100 entries / 50 outbox files) ----------------
+    private fun d(c: Context) = HistDb.raw(c)
+    /** Every entry, newest first: for the kid's own list screens (a window of it is shown); use [recent] / [get] elsewhere. */
+    fun all(c: Context): List<Entry> = runCatching { HistRows.fileAll(d(c)) }.getOrDefault(emptyList())
+    /** The newest [n] entries + whether older ones exist (before = `at` of the oldest already shown, 0 = from the newest). */
+    fun page(c: Context, before: Long, n: Int): Pair<List<Entry>, Boolean> = runCatching { HistRows.filePage(d(c), before, n) }.getOrDefault(emptyList<Entry>() to false)
+    fun recent(c: Context, n: Int): List<Entry> = page(c, 0, n).first
+    /** Changes whenever the index changes: the launcher's render key (no list is built to compare). */
+    fun unopened(c: Context): Int = runCatching { HistRows.fileUnopened(d(c)) }.getOrDefault(0)
+    fun rev(): Long = HistRows.fileRev
+    fun get(c: Context, id: String): Entry? = runCatching { HistRows.fileGet(d(c), id) }.getOrNull()
+    private fun put(c: Context, e: Entry) { runCatching { HistRows.fileUpsert(d(c), e) }.onFailure { Log.w(TAG, "files put", it) } }
+    private fun setSt(c: Context, id: String, st: String) { synchronized(lock) { if (!runCatching { HistRows.fileSetSt(d(c), id, st) }.getOrDefault(false)) return } }
 
     /** State JSON "files": newest [FilesLogic.STATE_N], no phone paths. */
-    fun state(c: Context) = FilesLogic.listJson(all(c), FilesLogic.STATE_N)
+    fun state(c: Context) = FilesLogic.listJson(recent(c, FilesLogic.STATE_N), FilesLogic.STATE_N)
 
     private val rnd = SecureRandom()
     private fun newId(): String = ByteArray(8).also(rnd::nextBytes).joinToString("") { "%02x".format(it) }
@@ -78,7 +76,7 @@ object Files {
     fun api(c: Context, r: Req, rest: String): Res {
         val seg = rest.removePrefix("/")
         return when {
-            seg.isEmpty() && r.method == "GET" -> Res.json(JSONObject().put("files", FilesLogic.listJson(all(c)))
+            seg.isEmpty() && r.method == "GET" -> Res.json(page(c, r.query["before"]?.toLongOrNull() ?: 0L, FilesLogic.count(r.query["n"]?.toIntOrNull() ?: 0)).let { (l, more) -> JSONObject().put("files", FilesLogic.listJson(l, l.size)).put("more", more) }
                 .put("maxLan", FilesLogic.MAX_LAN).put("maxRelay", FilesLogic.MAX_RELAY).toString())
             r.method == "PUT" -> {
                 val raw = runCatching { URLDecoder.decode(seg.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return err("bad name", 400)
@@ -131,8 +129,8 @@ object Files {
     fun receive(c: Context, raw: String, len: Long, typeHint: String?, ins: InputStream, wantId: String? = null, chat: Boolean = false, dur: Int = 0): Pair<Entry?, String> {
         val name0 = FilesLogic.cleanName(raw) ?: return null to "bad name"
         FilesLogic.sizeError(len, FilesLogic.MAX_LAN)?.let { return null to it }
-        val inbox = all(c).filter { it.dir == FilesLogic.IN }
-        FilesLogic.intakeError(len, inbox.filter { !it.chat }.sumOf { it.size }, chat)?.let { return null to it }
+        val inbox = runCatching { HistRows.fileInbox(d(c)) }.getOrDefault(emptyList())
+        FilesLogic.intakeError(len, inbox.filter { !it.chat && it.st != FilesLogic.GONE }.sumOf { it.size }, chat)?.let { return null to it }
         val id = wantId?.takeIf { FilesLogic.isId(it) && get(c, it) == null } ?: newId()
         val mime = mimeOf(name0, typeHint)
         val takenIdx = inbox.map { it.name.lowercase() }.toSet()
@@ -145,6 +143,8 @@ object Files {
             // a chat attachment from a parent = one chat entry (text and file are separate entries); the file notice below is the child's notification
             if (chat) Store.of(c).addChat("p", "", "", id, ChatLogic.att(id, name, mime, len, e.dur))
             notifyKid(c, e); kick()
+            if (!Flavor.HOME && FilesLogic.popsUp(chat, e.dir, mime))   // Home has no chat page
+                runCatching { MessageActivity.showMedia(c, id, c.getString(if (ChatLogic.kind(mime, name) == "video") R.string.msg_video else R.string.msg_photo)) }
             e to ""
         } catch (x: NoSpace) { null to "no space" } catch (x: Cut) { null to "incomplete" } catch (x: Exception) {
             Log.w(TAG, "file receive", x); null to "failed"
@@ -230,9 +230,8 @@ object Files {
         runCatching {
             if (e.loc.startsWith("content://")) c.contentResolver.delete(Uri.parse(e.loc), null, null) else File(e.loc).delete()
         }.onFailure { Log.w(TAG, "file delete", it) }
-        synchronized(lock) { save(c, all(c).filter { it.id != id }) }
-        runCatching { File(File(c.cacheDir, "thumbs"), "$id.jpg").delete() }
-        if (e.chat) Store.of(c).chatFileGone(id)
+        runCatching { HistRows.fileDelete(d(c), id) }
+        runCatching { File(File(c.cacheDir, "thumbs"), "$id.jpg").delete() }   // the chat entry shows "gone": its st is derived from the index (ChatLogic.decorate)
         runCatching { c.getSystemService(NotificationManager::class.java).cancel(NOTE_BASE + (id.hashCode() and 0xfff)) }
         kick(); return true
     }
@@ -278,7 +277,7 @@ object Files {
     }
 
     /** `chatClear {files:true}`: every chat attachment is deleted from storage and the index (the thread is cleared by the caller). */
-    fun deleteChatFiles(c: Context) { all(c).filter { it.chat }.forEach { delete(c, it.id) } }
+    fun deleteChatFiles(c: Context) { runCatching { HistRows.fileChat(d(c)) }.getOrDefault(emptyList()).forEach { delete(c, it.id) } }
 
     /** [a] (chat entries) with each attachment's st derived from the index: deleted -> gone, a kid file no parent fetched yet -> wait. */
     fun chatView(c: Context, a: org.json.JSONArray): org.json.JSONArray = ChatLogic.decorate(a) { id -> get(c, id)?.let { it.dir == FilesLogic.OUT && it.st == FilesLogic.NEW } }
@@ -329,7 +328,8 @@ object Files {
         // chat attachments in Pictures / Download are the family's files: KEPT on release, only the index (and our caches) go
         runCatching { File(c.cacheDir, "thumbs").deleteRecursively() }; runCatching { File(c.cacheDir, "capture").deleteRecursively() }
         runCatching { File(c.filesDir, "outbox").deleteRecursively() }
-        synchronized(lock) { save(c, emptyList()) }
+        if (HistDb.exists(c)) runCatching { HistRows.fileClear(d(c)) }
+        runCatching { c.applicationContext.getSharedPreferences("kgfiles", 0).edit().remove("idx").apply() }   // an un-migrated old index must not come back
     }
 
     // ---------------- relay (worker /c/<id>/file, 1 MiB chunks, <= 50 MB, 1 h TTL, 24 h quota 300 MB / 30 files) ----------------
@@ -339,7 +339,7 @@ object Files {
     fun command(c: Context, t: String, o: JSONObject): String {
         if (t == "chatFileDel") {   // chat attachment(s) {id} | {ids:[...]}: file + index entry go, the chat entry keeps its text with att.st = "gone"
             val ids = FilesLogic.ids(o) ?: return "bad id"
-            ids.forEach { delete(c, it) }; Store.of(c).chatFilesGone(ids.toSet()); kick(); return "ok"
+            ids.forEach { delete(c, it) }; kick(); return "ok"   // the entry shows "gone": derived from the index
         }
         if (t == "fileDel" && o.has("files")) {   // bulk: {files:[ids]} (the single {file} form below stays)
             val ids = FilesLogic.ids(JSONObject().put("ids", o.optJSONArray("files") ?: org.json.JSONArray())) ?: return "bad id"
@@ -400,6 +400,23 @@ object Files {
         if (e.dir == FilesLogic.OUT && e.st == FilesLogic.NEW) { setSt(c, e.id, FilesLogic.FETCHED); kick() }   // on the relay for the parent: a chat bubble stops saying "waiting"
     }
 
+    /** A file of any size up to the relay's cap to the parent, in 1 MB chunks (history export). */
+    fun pushFile(c: Context, fid: String, name: String, f: File) {
+        require(FilesLogic.isId(fid))
+        val (base, token) = relay(c) ?: return
+        val size = f.length(); val n = FilesLogic.chunks(size)
+        f.inputStream().use { ins ->
+            for (i in 0 until n) {
+                val want = if (i < n - 1) FilesLogic.CHUNK else (size - FilesLogic.CHUNK.toLong() * (n - 1)).toInt()
+                val buf = ByteArray(want); var got = 0
+                while (got < want) { val r = ins.read(buf, got, want - got); if (r < 0) throw IOException("short"); got += r }
+                val q = "?fid=$fid&i=$i&n=$n&to=parent&size=$size&name=${URLEncoder.encode(name, "UTF-8")}"
+                val h = conn(base + q, "POST", token).apply { doOutput = true; setRequestProperty("Content-Type", FilesLogic.OCTET); setFixedLengthStreamingMode(want) }
+                try { h.outputStream.use { it.write(buf) }; val rc = h.responseCode; if (rc != 200) throw PushRefused(rc) } finally { h.disconnect() }
+            }
+        }
+    }
+
     /** One small blob (< 1 chunk, e.g. a wrong-PIN photo, Shot.kt) to the relay for the parent, same file channel. */
     fun pushBytes(c: Context, fid: String, name: String, b: ByteArray, extra: String = "") {
         require(b.size <= FilesLogic.CHUNK && FilesLogic.isId(fid))
@@ -435,6 +452,12 @@ object Files {
                                 cur = try { if (g.responseCode != 200) throw IOException("chunk HTTP ${g.responseCode}"); java.io.ByteArrayInputStream(g.inputStream.use { it.readBytes() }) } finally { g.disconnect() }
                             }
                         }
+                    }
+                    val histKinds = HistImport.relayName(f.optString("name"))
+                    if (histKinds != null) {   // a history backup from the parent: merged, never shown in the shared folder
+                        runCatching { HistDb.importFrom(c, ins, HistLogic.kinds(histKinds, HistLogic.EXPORT_KINDS)) }.onFailure { Log.w(TAG, "hist import", it) }
+                        val d = conn("$base?fid=$fid", "DELETE", token); runCatching { d.responseCode }; d.disconnect()
+                        continue
                     }
                     val (e, code) = if (get(c, fid) != null) null to "dup" else receive(c, f.optString("name"), if (size <= FilesLogic.MAX_RELAY) size else -1, null, ins, fid, f.optInt("chat") == 1)
                     // network trouble or a full phone: keep it on the relay (1 h TTL) for the next sync; anything else will not get better

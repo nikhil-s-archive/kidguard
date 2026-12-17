@@ -109,6 +109,7 @@ j=await S({state:{t:1,battery:50,gone:1,apps:[{pkg:"a",ms:5},{pkg:"b",ms:3}],tra
 j=await S({state:{_part:1,t:2,_drop:["gone"],_apps:{set:[{pkg:"b",ms:9},{pkg:"c",ms:1}],del:["a"]},_trk:{from:20,add:[[20,1,1,5],[30,2,2,5]]}}});
 let g=await G();ck("partial merged: key, drop, apps, track",j.merge===1&&g.t===2&&g.battery===50&&!("gone" in g)&&g.apps.map(x=>x.pkg).join()==="b,c"&&g.track.map(p=>p[0]).join()==="20,30");
 j=await S({state:{_part:1,track:[]}});g=await G();ck("partial whole track replace",g.track.length===0&&g.battery===50);
+j=await S({state:{_part:1,batLog:[[100,80,0]]}});j=await S({state:{_part:1,_bat:{from:100,add:[[100,80,0],[200,79,1]]}}});g=await G();ck("partial _bat appends battery points",g.batLog.map(p=>p[0]).join()==="100,200");
 j=await (await fetch(`${B}/c/5555aaaa5555aaaa/sync`,{method:"POST",headers:H(),body:JSON.stringify({state:{_part:1,t:1}})})).json();ck("partial with nothing stored -> full:true",j.full===true);
 }
 // icons: phone uploads base64 webp once, <img> reads with ?k=
@@ -216,7 +217,7 @@ ck("logday PUT ok",(await (await PL("logday",{day:"2026-11-10",days:{"2026-11-10
 ck("logday: ask cleared after the PUT",!(await (await PL("sync",{})).json()).logday);
 l=await (await fetch(`${B}/c/${idl}/logday?day=2026-11-10`,{headers:H()})).json();ck("logday GET returns stored + at",l.logday&&l.logday.ev.length==1&&l.logday.lg.length==1&&l.logday.at>0&&l.logday.days["2026-11-10"]===2);
 ck("logday GET does not ask",!(await (await PL("sync",{})).json()).logday);
-ck("logday PUT >100KB 413",(await PL("logday",{day:"2026-11-09",lg:[{m:"a".repeat(110000)}]},"PUT")).status==413);
+ck("logday PUT >160KB 413",(await PL("logday",{day:"2026-11-09",lg:[{m:"a".repeat(170000)}]},"PUT")).status==413);
 for(const d of ["2026-11-01","2026-11-02","2026-11-03","2026-11-04","2026-11-05"])await PL("logday",{day:d,ev:[],lg:[]},"PUT");
 l=await (await fetch(`${B}/c/${idl}/logday?day=2026-11-10`,{headers:H()})).json();ck("logday keeps only the newest 4 days",l.logday===null);
 l=await (await fetch(`${B}/c/${idl}/logday?day=2026-11-05`,{headers:H()})).json();ck("logday newest still there",!!l.logday);
@@ -290,6 +291,9 @@ ms=(await tgs()).slice(n0+3);
 ck("tg: sos, request, newApp, tamper sent (battery not), kid name, no notes / app names",ms.length==4&&ms.some(m=>/SOS: Bé bNa\/b/.test(m.text))&&ms.some(m=>/30 more minutes/.test(m.text))&&ms.some(m=>/new app/.test(m.text))&&ms.some(m=>/tamper/.test(m.text))&&!JSON.stringify(ms).includes("bí mật")&&!JSON.stringify(ms).includes("TikTok"));
 await PT("sync",{state:{sos:[{id:"t1",t:now}],requests:[{id:"q1",t:now,min:30}]}});await new Promise(s=>setTimeout(s,500));
 ck("tg: same ids not sent again",(await tgs()).length==n0+7);
+await PT("sync",{state:{events:[{id:"u1",t:now,kind:"unusual",text:"YouTube: 3h today, usually 20m"},{id:"u2",t:now,kind:"watchOpen",text:"Opened Roblox"},{id:"u3",t:now,kind:"speed",text:"Moving at 70 km/h",lat:10.77,lng:106.7},{id:"u4",t:now,kind:"battery",text:"x"}]}});await new Promise(s=>setTimeout(s,800));
+ms=(await tgs()).slice(n0+7);
+ck("tg: unusual, watchOpen, speed (with a map link) sent with their text, battery not",ms.length==3&&ms.some(m=>/YouTube: 3h today/.test(m.text))&&ms.some(m=>/Opened Roblox/.test(m.text))&&ms.some(m=>/Moving at 70[^]*maps\.google\.com\/\?q=10\.77,106\.7/.test(m.text)));
 await upd("/stop_"+idT,99);ck("tg /stop_<id> from another chat does nothing",(await (await PT("tg",null,"GET")).json()).linked===true);
 await upd("/stop_"+idT,42);ck("tg /stop_<id> from the linked chat unlinks",(await (await PT("tg",null,"GET")).json()).linked===false);
 j=await (await PT("tg",{name:"Na"})).json();await upd("/start "+j.link.split("start=")[1]);
@@ -703,6 +707,7 @@ r=await Q("rules",A,{dailyMin:60},"PUT");j=await r.json();r=await Q("sync",Tq,{}
 r=await Q("invite",A,{});j=await r.json();const inv=j.inv;ck("parents: invite = 32 hex, 10 min",r.status==200&&/^[0-9a-f]{32}$/.test(inv)&&j.exp-Date.now()>590e3);
 r=await Q("join",null,{inv,name:"Mẹ",kind:"web"});j=await r.json();const M=j.token;ck("parents: an invite joins without the PIN",r.status==200&&/^[0-9a-f]{48}$/.test(M)&&j.pin=="inv");
 ck("parents: an invite works once",(await Q("join",null,{inv,name:"Kid",kind:"web"})).status==403);
+{const d=(await (await Q("invite",A,{})).json()).inv;r=await Q("invite",A,{drop:d});ck("parents: invite drop",r.status==200&&(await r.json()).dropped==1);ck("parents: a dropped invite 403",(await Q("join",null,{inv:d,name:"X",kind:"web"})).status==403);}
 ck("parents: a made-up invite 403",(await Q("join",null,{inv:hx(16),name:"Kid"})).status==403);
 ck("parents: invited browser opens (unlocked 12 h)",(await Q("state",M)).status==200);
 r=await Q("parents",M);j=await r.json();ck("parents: list has both, me marked, pinKnown",j.parents.length==2&&j.parents.find(p=>p.me).name=="Mẹ"&&j.pinKnown===true);

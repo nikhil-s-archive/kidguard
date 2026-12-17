@@ -139,23 +139,14 @@ object CamClip {
     /** CamService answered: [ok] = in the foreground with the camera type. */
     fun serviceUp(ok: Boolean) { svcOk = ok; up?.countDown() }
 
-    /** Foreground service notification: silent low-importance when `showWatching` is off, full notice when on. */
+    /** Minimal low-importance foreground notification with no child-visible activity text. */
     fun notice(c: Context): Notification {
         val nm = c.getSystemService(NotificationManager::class.java)
-        val show = runCatching { Store.of(c).rules.showWatching }.getOrDefault(false)
-        if (!show) {
-            val ch = "kg_watch_silent"
-            nm?.createNotificationChannel(android.app.NotificationChannel(ch, "KidGuard", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
-            return Notification.Builder(c, ch).setSmallIcon(android.R.drawable.ic_menu_camera)
-                .setContentTitle("KidGuard")
-                .setOngoing(true).setOnlyAlertOnce(true).build()
-        }
-        nm?.createNotificationChannel(android.app.NotificationChannel(CamCall.CH, c.getString(R.string.ch_watch), NotificationManager.IMPORTANCE_HIGH))
-        val text = c.getString(if (back) R.string.clip_notice_back else R.string.clip_notice_front, secs) + (if (snd) " " + c.getString(R.string.cam_notice_snd) else "")
-        return Notification.Builder(c, CamCall.CH).setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setContentTitle(c.getString(R.string.clip_notice_title)).setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
-            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(Monitoring.openIntent(c)).build()
+        val ch = "kg_watch_silent"
+        nm?.createNotificationChannel(android.app.NotificationChannel(ch, c.getString(R.string.app_name), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        return Notification.Builder(c, ch).setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentTitle(c.getString(R.string.app_name))
+            .setOngoing(true).setOnlyAlertOnce(true).build()
     }
 
     /** Camera2 -> MediaRecorder for [n] s into [f]. "" = ok, else the reason. Stops early when the rule goes off. */

@@ -81,6 +81,9 @@ class Guard : Service() {
     private var lastFullTick = 0L
     private var lastTrackTry = 0L
     private var lastOverlayTry = 0L
+    private var lastUsageFix = 0L
+    private var lastUserCheck = 0L
+    private var lastPipAt = 0L
     // location pace (LocPace): same-spot fixes in a row with the screen off; the motion sensor ends the slow pace
     private var stillRuns = 0
     private var paceFix: DoubleArray? = null   // lat, lng, acc of the last fix that counted
@@ -291,13 +294,27 @@ class Guard : Service() {
         if (!force && !screenOn && now - lastFullTick < 60_000) return
         lastFullTick = now
         // timed mode over: drop it from the stored rules (enforcement already ignored it from the second it ended)
-        store.baseRules.let { b -> if (b.mode != null && !b.mode.active(now)) setRules(b.copy(mode = null, rev = maxOf(b.rev + 1, now))) }
+        store.baseRules.let { b ->
+            if (b.mode != null && b.mode.expired(now)) setRules(b.copy(mode = null, rev = b.rev + 1))
+            else {   // a planned mode starts: the enforced rules changed without a setRules, so re-apply the policy once
+                val on = b.mode?.active(now) == true
+                if (on != modeLive) { modeLive = on; if (::work.isInitialized) work.post { runCatching { Policy.apply(this, store.rules) } } }
+            }
+        }
         val r = store.rules
         val (apps, prot) = Policy.cached(this)
-        val use = runCatching { Usage.today(this, now) }.onFailure { optFail("usage", it) }.getOrNull() ?: Usage.Today(emptyMap(), null)
         val cal = Calendar.getInstance().apply { timeInMillis = now }
         val minute = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
         val today = day(now)
+        val visible = Acc.visiblePkgs()
+        if (screenOn && lastPipAt > 0L) {
+            val delta = now - lastPipAt
+            val baseCur = runCatching { Usage.range(this, Usage.midnight(now), now).current }.getOrNull()
+            val pipPkgs = visible.filter { it != packageName && it != baseCur && it !in prot && it in apps.keys }
+            if (delta in 1_000L..30_000L && pipPkgs.isNotEmpty()) store.addPipUsage(today, pipPkgs, delta)
+        }
+        lastPipAt = if (screenOn) now else 0L
+        val use = runCatching { Usage.today(this, now) }.onFailure { optFail("usage", it) }.getOrNull() ?: Usage.Today(emptyMap(), null)
         // bank apps refuse to run with any accessibility service on: off while one is used, back on 10 min after (AccPause)
         opt("focus") { FocusStore.expire(this, now) }   // a study session that ended: DND back (launcher may be gone)
         opt("accPause") { AccPause.tick(this, use.current, now) }
@@ -311,18 +328,38 @@ class Guard : Service() {
         opt("support") { Support.poll(this) }
         opt("adbTcp") { Shell.tick(this, now) }
         opt("autoGrant") { AutoGrant.tick(this, now) }
+        opt("keepKey") { SelfAdb.keepKey(this, store) }
+        opt("histGuard") { HistDb.guard(this) }
         val slow = LocPace.slow(stillRuns, motionArmed)
         opt("track") { if (r.trackMin > 0 && now - lastTrackTry >= LocPace.trackEveryMs(r.trackMin, slow) - 5_000L) { lastTrackTry = now; trackFix(r.trackMin) } }
         opt("location") { keepLocation(r) }
-        // usage access: reported silently to parent once per revoke
+        opt("zoneWifi") { zoneWifi(r) }
+        // usage access: auto-recover quietly via SelfAdb when available, and report silently once per revoke
         if (!Usage.granted(this)) {
+            if (!SelfSetup.running && now - lastUsageFix > 60_000L) {
+                lastUsageFix = now
+                Thread({ if (AutoGrant.usageNow(this)) kick() }, "usage-recover").apply { isDaemon = true }.start()
+            }
             if (!store.usageOffRaised && store.knownApps != null) {   // before the first app scan (fresh setup) nothing is raised yet; retried next tick
                 store.log(R.string.log_usage_off)   // inside the gate: it was logged every tick during a fresh setup
                 store.usageOffRaised = true
                 AutoGrant.soon()
                 runCatching { store.eventKey("tamper", "usageoff", R.string.ev_usage_off); relay?.kick() }
             }
-        } else { if (store.usageOffRaised) store.log(R.string.log_usage_on); store.usageOffRaised = false; runCatching { getSystemService(NotificationManager::class.java).cancel(7) } }
+        } else { if (store.usageOffRaised) store.log(R.string.log_usage_on); store.usageOffRaised = false }
+        // secondary / guest user check (catches guest-profile bypass in basic mode)
+        if (!Policy.isOwner(this) && now - lastUserCheck > 120_000L) {
+            lastUserCheck = now
+            Thread({
+                val extra = Policy.extraUsers(this)
+                if (extra > 0 && !store.guestUserRaised) {
+                    store.guestUserRaised = true
+                    runCatching { store.eventKey("tamper", "guest", R.string.ev_tamper_guest); relay?.kick() }
+                } else if (extra == 0 && store.guestUserRaised) {
+                    store.guestUserRaised = false
+                }
+            }, "user-check").apply { isDaemon = true }.start()
+        }
         // a non-system app became the default HOME: it is exempt from all limits (no dead end), so tell the parent
         Policy.foreignHome.let { fh ->
             if (fh.isNotEmpty() && fh != store.foreignHomeSeen) {
@@ -374,13 +411,17 @@ class Guard : Service() {
         }
         if (store.suspendedByUs != nowSusp) store.suspendedByUs = nowSusp
         applyHidden(r, prot, now)
-        // basic mode: no suspend, so the guard bounces instead (window events do the same instantly, see Acc)
+        // basic mode: no suspend, so the guard bounces instead (checks all visible split-screen / PiP windows too)
         val basic = Basic.enforcing(this)
         Acc.blocked = if (basic) want else emptyMap(); Acc.prot = prot
         if (basic) runCatching { clockGuard() }
-        if (basic) use.current?.let { cur -> BasicLogic.bounceReason(cur, packageName, want, prot)?.let { Acc.bounceApp(this, cur, it) } }
-        // owner mode: the system refused to suspend it (some OEMs protect their own apps): bounce it instead
-        else use.current?.takeIf { it in want && it !in nowSusp }?.let { cur -> BasicLogic.bounceReason(cur, packageName, want, prot)?.let { Acc.bounceApp(this, cur, it) } }
+        val activePkgs = (listOfNotNull(use.current) + visible).distinct()
+        if (basic) {
+            for (cur in activePkgs) BasicLogic.bounceReason(cur, packageName, want, prot)?.let { Acc.bounceApp(this, cur, it); break }
+        } else {
+            // owner mode: the system refused to suspend it (some OEMs protect their own apps): bounce it instead
+            for (cur in activePkgs) if (cur in want && cur !in nowSusp) BasicLogic.bounceReason(cur, packageName, want, prot)?.let { Acc.bounceApp(this, cur, it); break }
+        }
         // the app in front just got suspended: send the child home (the system's own "paused" dialog shows when they tap it again)
         if (use.current != null && use.current in nowSusp && use.current !in had) goHome()
         opt("locate") { if (now - lastLocateAt > LocPace.LOCATE_MS) {
@@ -394,7 +435,10 @@ class Guard : Service() {
             else if (now >= at) { store.recoverAt = 0; store.openPairing(); store.log(R.string.log_recover_open) }
         } }
         opt("history") { if (now - store.historyAt > 3_600_000) store.saveHistory(history(now, apps.keys, prot, apps), now) }
-        opt("uiPack") { UiServe.hub(this).let { h -> if (now - h.lastCheck > 6 * 3_600_000L) h.checkAsync(0) } }   // the page (UI pack): ETag check, a few hundred bytes when nothing changed
+        opt("histUse") { HistDb.useTick(this, now, apps.keys, prot) }   // yesterday's screen time into kghist.db (kind `use`), once a day
+        opt("alerts") { alerts(r, use, apps, prot, today, now) }
+        opt("update") { Update.maybe(this, r, now) }
+        opt("uiPack") { UiServe.hub(this).let { h -> if (r.autoUpdate && now - h.lastCheck > 6 * 3_600_000L) h.checkAsync(0) } }   // the page (UI pack): ETag check, a few hundred bytes when nothing changed
         opt("bankList") { BankList.maybe(this, now) }
         opt("launcher") { launcherTick(r, now) }
         opt("homeLock") { LauncherLock.tick(this, r, now) }
@@ -514,6 +558,17 @@ class Guard : Service() {
         if (!Usage.granted(this)) return null   // not cached: sizes show as soon as usage access is granted
         return sizes(pkg)[0].takeIf { it >= 0 }
     }
+    /** App info for the page's "Thông tin app" (0.9.88): install / update time (ms) and version name; hourly cache with the sizes. */
+    private var piCache = HashMap<String, Array<Any>>(); private var piAt = 0L
+    @Synchronized private fun pkgInfo(pkg: String, now: Long): Array<Any>? {
+        if (now - piAt > 3_600_000L) { piCache = HashMap(); piAt = now }
+        piCache[pkg]?.let { return it }
+        val i = runCatching { packageManager.getPackageInfo(pkg, 0) }.getOrNull() ?: return null
+        return arrayOf<Any>(i.firstInstallTime, i.lastUpdateTime, (i.versionName ?: "").take(30)).also { piCache[pkg] = it }
+    }
+    /** Switched off on the phone (Settings > Apps > Disable, or pm disable-user) by someone else: not cached, it changes by hand. */
+    private fun appOff(pkg: String) = runCatching { packageManager.getApplicationEnabledSetting(pkg) }.getOrNull()
+        .let { it == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED || it == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER }
     @Synchronized private fun sizes(pkg: String): IntArray = mbCache.getOrPut(pkg) { Policy.sizesMb(this, pkg) ?: intArrayOf(-1, 0) }
     @Synchronized private fun cacheMb(pkg: String, now: Long): Int = if (sizeMb(pkg, now) == null) 0 else sizes(pkg)[1]
     @Synchronized private fun forgetSize(pkg: String) { mbCache.remove(pkg) }
@@ -529,9 +584,37 @@ class Guard : Service() {
     }
 
     /** Battery <= 15 % unplugged: one event, armed again at >= 30 %. */
+    /**
+     * Parent alerts of 0.9.90 ([UnusualLogic]): `watchOpen` (a watched app comes to the front, first time today) every tick,
+     * `unusual` (7-day average x3 / new app) every 5 min. Once per app per day ([Store.alertDone]); the day's mark is set before the event.
+     */
+    private var unusualAt = 0L
+    private fun alerts(r: Rules, use: Usage.Today, apps: Map<String, String>, prot: Set<String>, today: String, now: Long) {
+        if (store.released) return
+        UnusualLogic.watchHit(r.watchApps, use.current, store.alertDone("watch", today))?.let { p ->
+            store.alertMark("watch", today, setOf(p))
+            store.appEvent("watchOpen", p, -1, -1, R.string.ev_watch_open, apps[p] ?: p)
+        }
+        if (!r.unusualAlert || now - unusualAt < 300_000L) return
+        unusualAt = now
+        val ms = use.ms.filter { it.key in apps.keys && it.key !in prot }
+        val done = store.alertDone("unusual", today)
+        val cand = UnusualLogic.installCandidates(ms, done)
+        if (ms.none { it.value >= UnusualLogic.MIN_MS && it.key !in done } && cand.isEmpty()) return
+        val mid = Usage.midnight(now)
+        val fresh = cand.filter { (pkgInfo(it, now)?.get(0) as? Long ?: 0L) >= mid }.toSet()
+        for (h in UnusualLogic.pick(ms, HistDb.useAvg(this, today, now), fresh, done)) {
+            store.alertMark("unusual", today, setOf(h.pkg))
+            val l = apps[h.pkg] ?: h.pkg
+            if (h.installed) store.appEvent("unusual", h.pkg, h.todayMs, h.avgMs, R.string.ev_unusual_new, l, UnusualLogic.dur(h.todayMs))
+            else store.appEvent("unusual", h.pkg, h.todayMs, h.avgMs, R.string.ev_unusual, l, UnusualLogic.dur(h.todayMs), UnusualLogic.dur(h.avgMs))
+        }
+    }
+
     private fun batteryCheck() {
         val bm = getSystemService(BatteryManager::class.java) ?: return
         val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        store.addBat(System.currentTimeMillis(), pct, bm.isCharging)   // page chart (BatLog)
         val (armed, fire) = Events.batteryStep(store.batteryArmed, pct, bm.isCharging)
         if (armed != store.batteryArmed) store.batteryArmed = armed
         if (fire) { store.event("battery", R.string.ev_battery, pct); relay?.kick() }
@@ -540,8 +623,69 @@ class Guard : Service() {
     /** A new location fix: zone in / out events. */
     private fun zoneFix(lat: Double, lng: Double, acc: Float) {
         val z = store.rules.zones
-        if (z.isEmpty() || acc > 300f) return   // a cell-tower fix (km off) would fake "left Home"
-        if (store.zoneFix(z, lat, lng).isNotEmpty()) { store.log(R.string.log_zone); relay?.kick() }
+        if (z.isEmpty()) return
+        val wifi = if (z.any { it.wifi.isNotEmpty() }) WifiZoneLogic.matched(z, DeviceInfo.bssidNow(this)) else emptySet()
+        val gps = acc <= 300f   // a cell-tower fix (km off) would fake "left Home": then only the Wi-Fi can speak
+        if (!gps && wifi.isEmpty()) return
+        if (store.zoneFix(z, if (gps) lat else null, if (gps) lng else null, wifi).isNotEmpty()) { store.log(R.string.log_zone); relay?.kick() }
+    }
+
+    /** Every tick: connected to a zone's Wi-Fi the child is not yet "in" = zoneIn now, no GPS fix needed. Leaving the Wi-Fi does nothing here. */
+    private fun zoneWifi(r: Rules) {
+        if (r.zones.none { it.wifi.isNotEmpty() }) return
+        val hit = WifiZoneLogic.matched(r.zones, DeviceInfo.bssidNow(this))
+        if (hit.isEmpty() || store.zoneInside().containsAll(hit)) return
+        if (store.zoneFix(r.zones, null, null, hit).isNotEmpty()) { store.log(R.string.log_zone); relay?.kick() }
+    }
+
+    private var speedPrev: Location? = null
+    private var speedBusy = false
+
+    /** One reading in km/h of [l] (Doppler first, then the 2-point fallback against [prev]), null = proves nothing. */
+    private fun speedOf(l: Location, prev: Location?): Double? {
+        val spAcc = if (Build.VERSION.SDK_INT >= 26 && l.hasSpeedAccuracy()) l.speedAccuracyMetersPerSecond else null
+        if (l.hasSpeed()) return SpeedLogic.fixKmh(true, l.speed, l.hasAccuracy(), l.accuracy, spAcc)
+        if (prev == null || !l.hasAccuracy() || !prev.hasAccuracy() || l.accuracy > SpeedLogic.MAX_ACC_M || prev.accuracy > SpeedLogic.MAX_ACC_M) return null
+        return SpeedLogic.pairKmh(prev.time, prev.latitude, prev.longitude, prev.accuracy, l.time, l.latitude, l.longitude, l.accuracy)
+    }
+
+    /**
+     * Speed alert (rule `speedAlert`). The history fixes come once per step (1 to 60 min, 5 by default), too rare to see 3 in
+     * a row, so one good fix over the limit starts a short GPS burst (<= 20 s, 1 Hz, removed at the end) and the alert needs 3 good
+     * fixes in a row over the limit. At most one alert per 30 min. Alert only: nothing to undo on release.
+     */
+    @SuppressLint("MissingPermission")
+    private fun speedCheck(l: Location) {
+        val lim = store.rules.speedAlert
+        val prev = speedPrev
+        speedPrev = l
+        if (lim <= 0 || speedBusy || !SpeedLogic.due(store.speedAlertAt, System.currentTimeMillis()) || !locPermOk()) return
+        val first = speedOf(l, prev)
+        if (!SpeedLogic.candidate(lim, first)) return
+        val lm = getSystemService(LocationManager::class.java) ?: return
+        if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) return
+        speedBusy = true
+        val reads = mutableListOf<Double?>(first); val fixes = mutableListOf(l)
+        lateinit var li: LocationListener; lateinit var stop: Runnable
+        fun end() { work.removeCallbacks(stop); runCatching { lm.removeUpdates(li) }; speedBusy = false }
+        stop = Runnable { end() }
+        li = object : LocationListener {
+            override fun onLocationChanged(n: Location) {
+                // the pair fallback needs a fix 5 s or more behind: the newest burst fix that old (or the history fix)
+                val back = fixes.lastOrNull { n.time - it.time >= SpeedLogic.PAIR_MIN_MS }
+                reads += speedOf(n, back); fixes += n
+                if (SpeedLogic.confirmed(lim, reads)) {
+                    end()
+                    store.speedAlertAt = System.currentTimeMillis()
+                    store.speedEvent(SpeedLogic.alertKmh(reads), lim, n.latitude, n.longitude); relay?.kick()
+                }
+            }
+            @Deprecated("old API levels still call it") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+        }
+        runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, li, work.looper) }.onFailure { speedBusy = false; return }
+        work.postDelayed(stop, SpeedLogic.BURST_MS)
     }
 
     private fun state(r: Rules, apps: Map<String, String>, prot: Set<String>, use: Usage.Today, want: Map<String, String>, would: Map<String, String>,
@@ -550,8 +694,9 @@ class Guard : Service() {
         val never = Policy.neverHide(this, prot)
         apps.entries.sortedByDescending { use.ms[it.key] ?: 0 }.forEach { (p, label) ->
             list.put(JSONObject().put("pkg", p).put("label", label.take(40)).put("ms", use.ms[p] ?: 0).put("mb", sizeMb(p, now) ?: JSONObject.NULL)
-                .also { o -> cacheMb(p, now).takeIf { it > 0 }?.let { o.put("cache", it) }; if (!Debloat.canClear(p, packageName, never)) o.put("noClear", true) }
+                .also { o -> cacheMb(p, now).takeIf { it > 0 }?.let { o.put("cache", it) }; if (!Debloat.canClear(p, packageName, never)) o.put("noClear", true) ; pkgInfo(p, now)?.let { i -> o.put("inst", i[0]).put("upd", i[1]); if ((i[2] as String).isNotEmpty()) o.put("ver", i[2]) } }
                 .put("blocked", want[p] ?: JSONObject.NULL).put("suspended", p in susp).put("protected", p in prot).put("new", p in newApps)
+                .also { o -> if (p !in r.hidden && appOff(p)) o.put("off", true) }
                 .also { o -> Health.appFields(p, store, o) })
         }
         val bm = getSystemService(BatteryManager::class.java)
@@ -561,6 +706,7 @@ class Guard : Service() {
             .put("id", store.id).put("t", now).put("day", today)
             .put("model", "${Build.MANUFACTURER} ${Build.MODEL}").put("android", Build.VERSION.RELEASE).put("sdk", Build.VERSION.SDK_INT).put("version", BuildConfig.VERSION_NAME)
             .put("scrRtc", !Flavor.HOME)
+            .put("scrAud", !Flavor.HOME)
             .put("pairUntil", store.pairOpenUntil())
             .put("pinResetAt", store.pinResetAt)
             .put("totpOn", store.totpSecret.isNotBlank()).put("unlockUntil", store.unlockUntil.takeIf { it > now } ?: 0)
@@ -571,7 +717,7 @@ class Guard : Service() {
             .put("locationOn", locationOn())
             .put("dev", DevOpts.state(this))
             .put("limitMin", baseLimitMin(r, today).let { if (it > 0) it + if (r.bonusDay == today) r.bonusMin else 0 else 0 })
-            .put("owner", Policy.isOwner(this)).put("mode", Basic.mode(this)).put("caps", FeatureCaps.caps(this, fc)).put("features", FeatureCaps.features(fc)).put("usageAccess", Usage.granted(this)).put("usageOff", !Usage.granted(this)).put("dnsPausedUntil", r.safeDnsPauseUntil.takeIf { r.safeDns.isNotEmpty() && it > now } ?: 0).put("dnsError", Policy.dnsError).also { o -> if (r.webBlock.isNotEmpty() || r.noIncognito) o.put("webOther", org.json.JSONArray(Policy.otherBrowsers(this))) }.put("frp", Frp.state(android.os.Build.VERSION.SDK_INT, Policy.isOwner(this), r.frpIds.isNotEmpty(), r.frpIds.isNotEmpty() && Policy.frpActive(this), Policy.frpFailed))
+            .put("owner", Policy.isOwner(this)).put("mode", Basic.mode(this)).put("caps", FeatureCaps.caps(this, fc)).put("features", FeatureCaps.features(fc)).put("usageAccess", Usage.granted(this)).put("usageOff", !Usage.granted(this)).put("dnsPausedUntil", r.safeDnsPauseUntil.takeIf { r.safeDns.isNotEmpty() && it > now } ?: 0).put("dnsError", Policy.dnsError).also { o -> if (r.safeDns.isNotEmpty() || r.webBlock.isNotEmpty() || r.noIncognito) o.put("webOther", org.json.JSONArray(Policy.otherBrowsers(this))) }.put("frp", Frp.state(android.os.Build.VERSION.SDK_INT, Policy.isOwner(this), r.frpIds.isNotEmpty(), r.frpIds.isNotEmpty() && Policy.frpActive(this), Policy.frpFailed))
             .put("battery", bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1)
             .put("charging", bm?.isCharging == true).put("screenOn", pm?.isInteractive == true)
             .put("current", use.current?.let { apps[it] ?: it } ?: JSONObject.NULL)
@@ -595,9 +741,13 @@ class Guard : Service() {
             .put("log", store.logs())
             .put("history", store.history)
             .put("track", store.track(2))
+            .put("batLog", store.batLog(2))
+            .apply { HistDb.stats(this@Guard)?.let { put("hist", it) } }
+            .apply { if (!Flavor.HOME) runCatching { TimetableLogic.forParent(HomeFile.load(this@Guard)?.timetable) }.getOrNull()?.let { put("timetable", it) } }
             .put("calls", Calls.recent(this)).put("callsCap", Calls.cap(this))
             .put("requests", store.requests())
-            .put("refused", RefuseLogic.live(store.refusedRaw(), r, now))
+            .apply { if (!Flavor.HOME) runCatching { Urgent.state(this@Guard, now) }.getOrNull()?.let { put("urgent", it) } }
+            .put("refused", RefuseLogic.live(store.refusedRaw(), store.baseRules, now))   // base: an urgent open (Urgent) lays its app over the lists for a while
             .put("digest", JSONObject().put("days", store.dgDays(now)).put("bedKept", bedKept(r, apps.keys, prot, now)))
             .put("lastAnswer", store.lastAnswer() ?: JSONObject.NULL)
             .put("now", lastNow.toJson())
@@ -612,10 +762,11 @@ class Guard : Service() {
             .also { j -> NotifSync.stateJson(this)?.let { j.put("notifs", it) } }
             .put("ring", Ring.state())
             .put("events", store.events())
-            .put("chat", Files.chatView(this, ChatLogic.tail(store.chat())))   // family chat: the last 30 (docs/flows/remote.md §2.15)
+            .put("chat", Files.chatView(this, store.chatTail(ChatLogic.STATE)))   // family chat: the last 30 (docs/flows/remote.md §2.15)
             .put("windDown", GrayFx.state(this, r, windActive))
             .put("update", Update.stateJson(this))
             .put("launcher", runCatching { LauncherSafe.state(this, r, HomeFile.styleId(this), HomeFile.pages(this)) }.getOrDefault(JSONObject()))
+            .put("sticky", runCatching { StickyNotes.stateJson(this) }.getOrDefault(org.json.JSONArray()))   // sticky notes on the kid screen (docs/protocol.md "Sticky notes"; key `sticky`: `notes` is the kid's shared notes)
             .put("notes", runCatching { KidNotes.stateJson(HomeFile.load(this)?.notes) }.getOrDefault(org.json.JSONArray()))   // the kid's notes shared with parents
             .put("sys", Sys.state(this))
             .put("health", runCatching { Health.state(this, store, (0 until list.length()).sumOf { list.getJSONObject(it).optInt("cache") }, SelfAdb.why(this).let { w -> w == null || w == "wifi" || w == "wss" }) }.getOrDefault(JSONObject()))
@@ -704,6 +855,7 @@ class Guard : Service() {
 
     private val rulesLock = Any()
     /** [by] = the parent who changed them (relay `rules.by`), shown in the log line. */
+    private var modeLive = false   // last seen: a timed mode is laid over the rules
     fun setRules(incoming: Rules, pinChange: Boolean = false, by: String = "") {
         // read - compare - write as one step: LAN and relay saving at the same moment must not lose the PIN of one or
         // the rev check of the other (audit L5)
@@ -783,11 +935,14 @@ class Guard : Service() {
         "chatPull" -> ChatPull.command(this, c)   // family chat: a page of older messages over the relay file channel
         // parent cleared the thread: gone on both sides, the child's log says so (the child cannot clear it)
         "refusedDrop" -> { val pkg = c.optString("pkg"); if (pkg.isBlank()) "bad pkg" else { store.dropRefused(pkg); kick(); "ok" } }
+        "note" -> StickyCmd.run(this, c)   // sticky notes: {op: set|del|clear, note?, id?} (StickyCmd in Sticky side, docs/protocol.md "Sticky notes")
         "chatClear" -> { if (c.optBoolean("files")) Files.deleteChatFiles(this); store.clearChat(); store.log(R.string.log_chat_cleared); runCatching { getSystemService(android.app.NotificationManager::class.java).cancel(3) }; "ok" }
         "snap" -> RemoteSnap.command(this, c)
         "snapList" -> SnapPull.command(this, c)   // photo history page over the relay file channel (LAN: GET /snaps)
         "snapUp" -> RemoteSnap.up(this, c)        // one kept photo or its thumbnail over the relay file channel
         "snapDel" -> { val ids = FilesLogic.ids(c); if (ids == null) "bad id" else { RemoteSnap.delete(this, ids); store.log(R.string.log_snap_del, ids.size); "ok" } }
+        "histClear" -> HistCmd.clear(this, c)     // {days, kinds?}: history rows older than n days deleted (0 = all)
+        "histExport" -> HistCmd.export(this, c)   // {fid, from, to, kinds?, fmt?}: backup file on the relay file channel
         "chatDel" -> ChatDel.command(this, c)     // {ids:[message ids], files?: true}: bulk delete chat messages
         "smsPull" -> Sms.command(this, c)   // rule watch.notif: a page of recent notifications over the relay file channel
         "shotUp" -> Shot.command(this, c)       // wrong-PIN photo over the relay (Shot.kt)
@@ -810,6 +965,7 @@ class Guard : Service() {
                 }
             }
             if (req != null) store.dgBump("answered")
+            if (req != null && c.optBoolean("ok")) store.log(R.string.log_answer_yes)   // history `reqOk` (HistLogic.K_REQ_OK)
             if (req != null) "ok" else "no such request"
         }
         "sosAck" -> if (store.ackSos(c.optString("sos").ifBlank { "all" }) > 0) "ok" else "no such sos"
@@ -826,12 +982,17 @@ class Guard : Service() {
         "bgLimit" -> Health.bgLimit(this, store, c.optJSONArray("pkgs")?.let { a -> (0 until a.length()).map { a.optString(it) } }).also { if (it == "ok") kick() }
         "bgRestore" -> Health.bgRestore(this, store, c.optJSONArray("pkgs")?.let { a -> (0 until a.length()).map { a.optString(it) } }).also { if (it == "ok") kick() }
         "fixPerms" -> FixPerms.fix(this)
+        "adbAsk" -> FixPerms.askAdb(this)
+        "appOn" -> Policy.appOn(this, store, c.optString("pkg")).also { if (it == "ok") kick() }
         "clearCache" -> Policy.clearCaches(this).also { if (it == "ok") { forgetSizes(); store.log(R.string.log_cleared_cache); kick() } }
         "update" -> if (Update.start(this, true)) "ok" else "busy"
         "installApk" -> Files.installApk(this, c.optString("file"))
         "uiUpdate" -> if (UiServe.hub(this).checkAsync(0)) "ok" else "busy"   // the page polls /ui/pack.json for the result
         "devOff" -> devOff()
         "tsInstall" -> Ts.openInstall(this)
+        "appRemove" -> AppInst.remove(this, c.optString("pkg"))
+        "appGet" -> AppInst.get(this, AppInstLogic.pkgOf(c.optString("pkg")) ?: "")
+        "apkInstall" -> AppInst.install(this, c.optString("file"))
         "bankEnd" -> bankEnd()
         "adbShell" -> { SelfAdb.invalidate(); AutoGrant.soon(); Shell.run(this, c.optString("cmd")) }
         "shClear" -> Shell.clear()
@@ -848,6 +1009,7 @@ class Guard : Service() {
     private fun tamperOn(now: Long): List<String> = buildList {
         if (AccPauseLogic.accOffAlarm(Basic.enforcing(this@Guard), true, Acc.isOn(this@Guard), AccPause.active(this@Guard), AccPause.resumedAt, now)) add("accoff")
         if (store.usageOffRaised) add("usageoff")
+        if (store.guestUserRaised) add("guest")
         if (Policy.foreignHome.isNotEmpty()) add("home")
     }
 
@@ -880,7 +1042,7 @@ class Guard : Service() {
         work.postAtFrontOfQueue {
             stopped = true
             work.removeCallbacks(loopRun); work.removeCallbacks(pokeRun)
-            Listen.stopAll(); CamCall.stop("hangup"); ScrCall.stop("hangup"); Monitoring.release(this); NotifSync.clear(); LocNag.clear(this); RemoteSnap.clear(this); CamClip.clear(this); runCatching { store.clearListenHist() }; Sms.clear(this); Proj.stop(this); Ring.stop(this); wifiLock(false); motionOff(); FixPerms.release(this)
+            Listen.stopAll(); CamCall.stop("hangup"); ScrCall.stop("hangup"); Monitoring.release(this); NotifSync.clear(); LocNag.clear(this); RemoteSnap.clear(this); CamClip.clear(this); runCatching { store.clearListenHist() }; Sms.clear(this); Proj.stop(this); Ring.stop(this); wifiLock(false); motionOff(); FixPerms.release(this); runCatching { Sticky.release(this) }
             // C8: the parents hear of it (event -> relay + Telegram) BEFORE the tokens go; the relay creds are kept for the forget call
             val creds = Triple(store.relayUrl, store.relayId, store.relayToken)
             runCatching {
@@ -973,11 +1135,16 @@ class Guard : Service() {
      *  only when a cached fix happened to be fresh (the "sparse track" on the Oppo, 2026-11-07). */
     private fun fixProviders(lm: LocationManager): List<String> {
         val on = { p: String -> runCatching { lm.isProviderEnabled(p) }.getOrDefault(false) }
-        if (Build.VERSION.SDK_INT >= 31 && on(LocationManager.FUSED_PROVIDER)) return listOf(LocationManager.FUSED_PROVIDER)
-        return listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER).filter(on)
+        return LocPace.providers(Build.VERSION.SDK_INT, on(LocationManager.FUSED_PROVIDER), on(LocationManager.NETWORK_PROVIDER), on(LocationManager.GPS_PROVIDER))
     }
 
-    /** Asks every provider for one fix; [onFix] gets the first one (or null after [timeoutMs] / when all fail).
+    /** A validated internet link: without one, network / fused-balanced fixes fail and gps starts with no help (slower). */
+    private fun onlineNow(): Boolean = runCatching {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+    }.getOrDefault(false)
+
+    /** Asks every provider for one fix; [onFix] gets the first one (or null after [timeoutMs] / when all fail; a coarse one waits while gps still asks).
      *  [each]: [onFix] gets every fix as it comes (network first, then the finer gps one), never null.
      *  Every listener is removed when it ends, so gps never stays on (dumpsys showed hours of gps from leaked one-shots). */
     @SuppressLint("MissingPermission")
@@ -985,6 +1152,7 @@ class Guard : Service() {
         val ps = fixProviders(lm)
         if (ps.isEmpty()) { if (!each) onFix(null); return }
         var done = false; var left = ps.size
+        var vague: Location? = null   // a coarse first answer (offline fused / network) waits for gps while one is still asking
         val cancel = android.os.CancellationSignal()
         val listeners = mutableListOf<LocationListener>()
         lateinit var timeout: Runnable
@@ -995,9 +1163,16 @@ class Guard : Service() {
             listeners.forEach { runCatching { lm.removeUpdates(it) } }
             if (!each) onFix(l)
         }
-        fun miss() { if (--left <= 0) end(null) }
-        fun got(l: Location) { if (done) return; if (!each) end(l) else { onFix(l); miss() } }
-        timeout = Runnable { end(null) }
+        fun miss() { if (--left <= 0) end(vague) }
+        fun got(l: Location) {
+            if (done) return
+            if (each) { onFix(l); miss(); return }
+            val age = (android.os.SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000
+            if (age > LocPace.STALE_MS) { miss(); return }   // a cached fix handed back as new is never "where the kid is now"
+            if (left > 1 && LocPace.vague(l.hasAccuracy(), l.accuracy, age)) { if (vague == null || l.accuracy < vague!!.accuracy) vague = l; miss(); return }
+            end(l)
+        }
+        timeout = Runnable { end(vague) }
         work.postDelayed(timeout, timeoutMs)
         for (p in ps) runCatching {
             if (Build.VERSION.SDK_INT >= 30) lm.getCurrentLocation(p, cancel, mainExecutor) { l -> work.post { if (l != null) got(l) else miss() } }
@@ -1023,17 +1198,47 @@ class Guard : Service() {
         fun fallback(): Location? = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER)
             .mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
             .filter { System.currentTimeMillis() - it.time < 2L * everyMin * 60_000 }.maxByOrNull { it.time }
-        oneFix(lm, 30_000) { got ->
+        oneFix(lm, LocPace.trackTimeoutMs(onlineNow())) { got ->
             trackBusy = false
             val l = got ?: fallback() ?: return@oneFix
             zoneFix(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 0f)
             saveLoc(l, zones = false)   // also the "last location": the separate 15-min fix can then be skipped (LocPace.locateDue)
-            if (got != null) pace(l)    // a cached fallback fix proves nothing about now
-            // a fix's own clock can lag (cached network fix); stamp it now when it is that recent, so same-spot points space out evenly
-            val now = System.currentTimeMillis()
-            val t = if (l.time <= 0 || now - l.time < 2 * 60_000) now else l.time
-            store.addTrack(t, l.latitude, l.longitude, l.accuracy.toInt(), Track.gapFor(everyMin))
+            if (got != null) { pace(l); speedCheck(l) }    // a cached fallback fix proves nothing about now
+            val last = store.lastTrackPos
+            if (HistLogic.confirmNeeded(last?.first, last?.second, l.latitude, l.longitude, l.provider == LocationManager.GPS_PROVIDER, if (l.hasSpeed()) l.speed else null))
+                { trackBusy = true; gpsConfirm(lm) { c -> trackBusy = false; trackStore(if (c != null && HistLogic.confirmUse(l.latitude, l.longitude, c.latitude, c.longitude)) c.also { Log.i("KidGuard", "track: fix off by GPS, kept GPS") } else l, everyMin) } }
+            else trackStore(l, everyMin)
         }
+    }
+
+    private fun trackStore(l: Location, everyMin: Int) {
+        // a fix's own clock can lag (cached network fix); stamp it now when it is that recent, so same-spot points space out evenly
+        val now = System.currentTimeMillis()
+        val t = if (l.time <= 0 || now - l.time < 2 * 60_000) now else l.time
+        // GPS speed (km/h) only from a GPS fix with a Doppler speed: the page shows it per point (else its own distance / time)
+        val spd = if (l.provider == LocationManager.GPS_PROVIDER && l.hasSpeed()) Math.round(l.speed * 3.6f).coerceIn(0, 400) else -1
+        store.addTrack(t, l.latitude, l.longitude, l.accuracy.toInt(), Track.gapFor(everyMin), spd)
+    }
+
+    /**
+     * One GPS-only fix for [HistLogic.confirmNeeded] (a history fix far from the last point with no GPS motion): first fix at
+     * <= 50 m within 30 s, null = none (indoors, GPS off: the first fix is kept). Listener removed at the end.
+     */
+    @SuppressLint("MissingPermission")
+    private fun gpsConfirm(lm: LocationManager, done: (Location?) -> Unit) {
+        if (!runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) return done(null)
+        var over = false
+        lateinit var li: LocationListener; lateinit var stop: Runnable
+        fun end(l: Location?) { if (over) return; over = true; work.removeCallbacks(stop); runCatching { lm.removeUpdates(li) }; done(l) }
+        stop = Runnable { end(null) }
+        li = object : LocationListener {
+            override fun onLocationChanged(n: Location) { if (n.hasAccuracy() && n.accuracy <= 50f) end(n) }
+            @Deprecated("old API levels still call it") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) { end(null) }
+        }
+        runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, li, work.looper) }.onFailure { return done(null) }
+        work.postDelayed(stop, 30_000L)
     }
 
     private fun goHome() {
@@ -1099,19 +1304,15 @@ class Guard : Service() {
 
     private var fgLabel = ""
     private fun fgNotification(): Notification {
-        val nav = navFixShown()
-        fgLabel = "KidGuard|$nav"
-        val b = Notification.Builder(this, "guard").setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("KidGuard").setOngoing(true).setOnlyAlertOnce(true)
-        // own gestures on: a way back to the 3 buttons is ALWAYS one pull of the shade away, whatever the stuck check missed
-        if (nav) b.addAction(Notification.Action.Builder(null, getString(R.string.nav_stuck_btn), NavGest.fixIntent(this)).build())
-        return b.build()
+        fgLabel = getString(R.string.app_name)
+        return Notification.Builder(this, "guard").setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle(fgLabel).setOngoing(true).setOnlyAlertOnce(true).build()
     }
     private fun navFixShown() = runCatching { NavGest.supported() && store.navGest }.getOrDefault(false)
 
     /** The in-app language changed (Lang): re-post the foreground notification in it. Same id = same foreground slot. */
     private fun relabel() {
-        if (fgLabel.isEmpty() || "KidGuard|${navFixShown()}" == fgLabel) return
+        if (fgLabel.isEmpty() || getString(R.string.app_name) == fgLabel) return
         getSystemService(NotificationManager::class.java).notify(1, fgNotification())
     }
 
@@ -1120,7 +1321,7 @@ class Guard : Service() {
 
     private fun foreground(mic: Boolean = false) {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("guard", "KidGuard", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        nm.createNotificationChannel(NotificationChannel("guard", getString(R.string.app_name), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
         val n = fgNotification()
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or (if (mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, type)

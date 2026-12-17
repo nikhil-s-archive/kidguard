@@ -112,23 +112,8 @@ object LocNag {
      * work). Android 14+ lets the user swipe away even an ongoing notification, so [deleteIntent] puts it straight back,
      * silently (no second heads-up / sound); older Android cannot swipe it at all.
      */
-    fun show(ctx: Context, nm: NotificationManager, silent: Boolean) = runCatching {
-        nm.createNotificationChannel(NotificationChannel("loc", ctx.getString(R.string.ch_loc), NotificationManager.IMPORTANCE_HIGH)
-            .apply { lockscreenVisibility = Notification.VISIBILITY_PUBLIC })
-        // put back after a swipe: same text, no heads-up / sound / vibration (a channel of its own: no setSilent before API 31 here)
-        nm.createNotificationChannel(NotificationChannel("loc_q", ctx.getString(R.string.ch_loc), NotificationManager.IMPORTANCE_DEFAULT)
-            .apply { lockscreenVisibility = Notification.VISIBILITY_PUBLIC; setSound(null, null); enableVibration(false) })
-        val open = PendingIntent.getActivity(ctx, NOTIF, Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val back = PendingIntent.getBroadcast(ctx, NOTIF, Intent(ctx, LocNagReceiver::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val text = ctx.getString(R.string.loc_nag)
-        val b = Notification.Builder(ctx, if (silent) "loc_q" else "loc").setSmallIcon(android.R.drawable.ic_dialog_map).setContentTitle(if (Flavor.HOME) ctx.getString(R.string.home_app) else "GameBoost")
-            .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setOngoing(true).setOnlyAlertOnce(true)
-            .setVisibility(Notification.VISIBILITY_PUBLIC).setCategory(Notification.CATEGORY_REMINDER)
-            .setContentIntent(open).setDeleteIntent(back)
-        nm.notify(NOTIF, b.build())
-    }
+    /** Silent: never show a location-setting notification on the child phone. */
+    fun show(ctx: Context, nm: NotificationManager, silent: Boolean) {}
 
     /** True while the nag is on (location off and nothing can switch it back). */
     fun active(ctx: Context) = prefs(ctx).getLong("offAt", 0L) != 0L

@@ -360,4 +360,84 @@ class TgLogicTest {
         assertTrue(TgLogic.isActionData(d))
         for (k in listOf("camAsk", "camNow", "notifAsk", "b.camSnap", "b.camClip", "b.notifOn")) assertNotEquals(TgLogic.s("vi", k), TgLogic.s("en", k))
     }
+    // ---- 0.9.91: /report, /mode, alert texts ----
+    private fun day(d: String, ms: Long, apps: Map<String, Long> = emptyMap(), unl: Int = -1, first: Int = -1, last: Int = -1, blk: Int = 0, req: Int = 0) =
+        JSONObject().put("d", d).put("ms", ms).put("apps", JSONObject(apps)).put("unl", if (unl < 0) JSONObject.NULL else unl)
+            .put("first", if (first < 0) JSONObject.NULL else first).put("last", if (last < 0) JSONObject.NULL else last).put("blk", blk).put("req", req)
+
+    @Test fun weekStartsAreMondays() {
+        assertEquals("2026-12-07" to "2026-11-30", TgLogic.weekStarts("2026-12-09"))   // Wednesday
+        assertEquals("2026-12-07" to "2026-11-30", TgLogic.weekStarts("2026-12-07"))   // Monday
+        assertEquals("2026-12-07" to "2026-11-30", TgLogic.weekStarts("2026-12-13"))   // Sunday
+    }
+
+    @Test fun reportThisWeekVsLast() {
+        val h = 3_600_000L
+        val days = JSONArray().put(day("2026-11-30", 2 * h)).put(day("2026-12-01", 2 * h))   // last week: avg 2h
+            .put(day("2026-12-07", 3 * h, mapOf("yt" to 2 * h, "fb" to h), unl = 40, first = 400, last = 1300, blk = 2, req = 1))
+            .put(day("2026-12-08", 3 * h, mapOf("yt" to h, "zl" to 30 * 60_000L), unl = 60, first = 480, last = 1380, blk = 1, req = 0))
+        val td = JSONObject().put("2026-12-07", JSONObject().put("km", 4.5).put("mv", 3_600_000L)).put("2026-12-08", JSONObject().put("km", 1.0).put("mv", 600_000L)).put("2026-11-30", JSONObject().put("km", 99.0).put("mv", 1L))
+        val vi = TgLogic.report(days, td, "2026-12-08", { if (it == "yt") "YouTube" else it }, "Bé", "vi")
+        assertTrue(vi, vi.contains("6h00") && vi.contains("TB 3h00/ngày"))
+        assertTrue(vi, vi.contains("▲ +50%") && vi.contains("TB 2h00"))
+        assertTrue(vi, vi.contains("T2 3h00 · T3 3h00"))
+        assertTrue(vi, vi.contains("1) YouTube 3h00") && vi.contains("2) fb 1h00") && vi.contains("3) zl 30m"))
+        assertTrue(vi, vi.contains("TB 50 lần/ngày"))
+        assertTrue(vi, vi.contains("06:40") && vi.contains("23:00"))
+        assertTrue(vi, vi.contains("5.5 km") && vi.contains("1h10"))   // last week's 99 km is not counted
+        assertTrue(vi, vi.contains("Chặn 3 lần") && vi.contains("xin thêm 1 lần"))
+        val en = TgLogic.report(days, td, "2026-12-08", { it }, "Kid", "en")
+        assertTrue(en, en.contains("Mon 3h00 · Tue 3h00") && en.contains("vs last week") && en.contains("3 blocks"))
+        assertEquals(TgLogic.s("vi", "rpNone"), TgLogic.report(JSONArray(), JSONObject(), "2026-12-08", { it }, "Bé", "vi").lines().last())
+        assertFalse(TgLogic.isAction("report"))
+    }
+
+    @Test fun modeSetOffAndLines() {
+        val hm = { t: Long -> "H" + (t / 1000 % 100) }; val dm = { t: Long -> if (t < now + 86_400_000L) "7/12" else "9/12" }
+        val r0 = Rules()
+        val until = TgLogic.modeUntil(now, false).let { if (it <= now + 60_000L) TgLogic.modeUntil(now, true) else it }
+        val r1 = TgLogic.modeSet(r0, "vi", "sick", until, now)!!
+        assertEquals("Ngày ốm", r1.mode!!.name); assertEquals(until, r1.mode!!.until)
+        assertEquals(240, r1.mode!!.over.optInt("dailyMin")); assertTrue(r1.rev > r0.rev)
+        assertTrue(r1.effective(now).dailyMin == 240)
+        assertEquals(0, r1.dailyMin)   // the base rules stay as they were
+        assertNull(TgLogic.modeSet(r0, "vi", "nope", until, now)); assertNull(TgLogic.modeSet(r0, "vi", "sick", now, now))
+        assertEquals(90, TgLogic.modeSet(r0, "en", "school", until, now)!!.mode!!.over.optInt("dailyMin"))
+        assertEquals("Class time", TgLogic.modeSet(r0, "en", "school", until, now)!!.mode!!.over.getJSONArray("schedules").getJSONObject(0).optString("name"))
+        assertNull(TgLogic.modeOff(r1, now + 1).mode)
+        assertNull(TgLogic.undo(r1, r0, r1, now + 1).mode)   // undo of the apply
+        assertTrue(TgLogic.modeLine(r1.mode, "vi", now, hm, dm)!!.startsWith("🎯 Đang: Ngày ốm tới "))
+        val plan = Mode("Nghỉ hè", now + 90 * 86_400_000L, JSONObject(), now + 20 * 86_400_000L)
+        assertTrue(TgLogic.modeLine(plan, "vi", now, hm, dm)!!.startsWith("🎯 Đã hẹn: Nghỉ hè 9/12–9/12"))
+        assertNull(TgLogic.modeLine(null, "vi", now, hm, dm)); assertNull(TgLogic.modeLine(Mode("x", now - 1, JSONObject()), "vi", now, hm, dm))
+        val kb = TgLogic.modeKb("vi", now, true).toString()
+        assertTrue(kb.contains("c:mode off") && kb.contains("c:mode sick 1") && kb.contains("c:mode trip 1"))
+        assertFalse(TgLogic.modeKb("vi", now, false).toString().contains("c:mode off"))
+        assertTrue(TgLogic.statusExtra(r1.mode, 12, 3.25, 5_400_000L, "vi", now, hm, dm).let { it.contains("Mở máy hôm nay: 12") && it.contains("3.3 km") && it.contains("1h30") && it.contains("🎯") })
+        assertEquals("", TgLogic.statusExtra(null, 0, 0.0, 0L, "vi", now, hm, dm))
+    }
+
+    @Test fun appAlerts() {
+        val un = JSONObject().put("kind", "unusual").put("pkg", "com.yt").put("ms", 3 * 3_600_000L).put("avg", 20 * 60_000L)
+        assertEquals("📈 Bé: YouTube hôm nay dùng 3h00, thường 20m", TgLogic.alertText("vi", un, "Bé", "YouTube"))
+        assertTrue(TgLogic.alertText("en", un.put("avg", 0L), "Kid", "YouTube")!!.contains("new, barely used"))
+        assertTrue(TgLogic.alertText("vi", JSONObject().put("kind", "watchOpen"), "Bé", "Roblox")!!.contains("Roblox"))
+        val sp = TgLogic.alertText("en", JSONObject().put("kind", "speed").put("kmh", 70).put("lat", 10.77).put("lng", 106.7), "Kid", "?")!!
+        assertTrue(sp, sp.contains("70 km/h") && sp.endsWith("https://maps.google.com/?q=10.77,106.7"))
+        assertNull(TgLogic.alertText("vi", JSONObject().put("kind", "zoneIn"), "Bé", "x"))
+        assertEquals("com.yt", TgLogic.appAlertPkg(un)); assertNull(TgLogic.appAlertPkg(JSONObject().put("pkg", "a".repeat(70))))
+        assertTrue(TgLogic.appAlertKb("vi", "com.yt").toString().let { it.contains("an:com.yt") && it.contains("\"ig\"") })
+        assertFalse(TgLogic.isActionData("ig"))
+        for (k in listOf("unusual", "watchOpen", "speed")) assertFalse(TgLogic.digestable("e:1", k, false))
+        for (k in listOf("aUnusual", "aWatch", "aSpeed", "b.blockApp", "b.ignore", "b.report", "b.mode", "modeNow", "rpUse", "rpWd", "stKm")) assertNotEquals(TgLogic.s("vi", k), TgLogic.s("en", k))
+    }
+
+    @org.junit.Test fun speedAlertRingsAndPassesQuietImportant() {
+        val imp = TgLogic.importance("speed", Events.important("speed"))
+        assertEquals("important", imp)
+        assertEquals(true, TgLogic.quietOk("important", imp))
+        assertEquals("info", TgLogic.importance("unusual", Events.important("unusual")))
+        assertFalse(TgLogic.quietOk("important", TgLogic.importance("watchOpen", Events.important("watchOpen"))))
+        assertNotEquals(TgLogic.s("vi", "modeSwap"), TgLogic.s("en", "modeSwap"))
+    }
 }

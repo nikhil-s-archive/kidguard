@@ -24,7 +24,7 @@ object ChatDel {
     fun command(g: Context, c: JSONObject): String {
         val ids = FilesLogic.ids(c) ?: return "bad id"
         val st = Store.of(g)
-        if (c.optBoolean("files")) ChatLogic.attIdsOf(st.chat(), ids.toSet()).forEach { Files.delete(g, it) }
+        if (c.optBoolean("files")) st.chatAttIds(ids.toSet()).forEach { Files.delete(g, it) }
         val n = st.chatRemove(ids.toSet())
         if (n > 0) st.log(R.string.log_chat_del, n)
         Guard.running?.kick()

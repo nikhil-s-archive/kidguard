@@ -27,20 +27,15 @@ function appsTab(b) {
   if ($("#apUse")) $("#apUse").onclick = () => { lgDay = dkey(Date.now()); lgEv = "u:"; lgNEv = LG_PAGE; goTab("log"); };
 }
 function appsList(b) {
-  const hid = () => edit.hidden || (edit.hidden = []);
-  const mode = p => hid().includes(p) ? "hide" : edit.blocked.includes(p) ? "block" : edit.allow.includes(p) ? "allow" : edit.appMin[p] ? "limit" : "normal";
+  const FILT_H = ["hidden", ic("eye-off") + " " + t("f.hidden")];
+  const mode = appsList.mode, canHide = Array.isArray(edit.hidden) && ((!isBasic() && st.owner !== false) || !!st.preinstalled);
   const isNew = x => x.new && !edit.approved.includes(x.pkg);
-  const canHide = canFeat("debloat");
-  const FILT = [["all", t("f.all")], ["new", ic("sparkles") + " " + t("f.new")], ["blocked", ic("octagon-x") + " " + t("f.blocked")], ["limited", ic("timer") + " " + t("f.limited")]].concat(canHide ? [["hidden", ic("eye-off") + " " + t("f.hidden")]] : []);
-  const pass = x => { const m = mode(x.pkg); return sel.f === "all" || (sel.f === "new" && isNew(x)) || (sel.f === "blocked" && (m === "block" || x.suspended)) || (sel.f === "limited" && m === "limit") || (sel.f === "hidden" && (m === "hide" || x.hidden)); };
-  const allApps = () => {
-    const base = st.apps || [], seen = new Set(base.map(x => x.pkg));
-    const extra = (st.preinstalled || []).filter(x => !seen.has(x.pkg) && (x.hidden || hid().includes(x.pkg))).map(x => ({ pkg: x.pkg, label: x.label || x.pkg, ms: 0, hidden: true }));
-    return base.concat(extra);
-  };
+  const FILT = [["all", t("f.all")], ["new", ic("sparkles") + " " + t("f.new")], ["blocked", ic("octagon-x") + " " + t("f.blocked")], ["limited", ic("timer") + " " + t("f.limited")]].concat((Array.isArray(edit.hidden) && edit.hidden.length) || appsList.all().some(x => x.off && !x.protected) ? [FILT_H] : []);
+  const pass = x => { const m = mode(x.pkg); return sel.f === "all" || (sel.f === "new" && isNew(x)) || (sel.f === "blocked" && (m === "block" || x.suspended)) || (sel.f === "limited" && m === "limit") || (sel.f === "hidden" && (edit.hidden.includes(x.pkg) || x.off)); };
   // "trinh duyet" finds "Trình duyệt"; the package name matches as typed
-  const visible = () => { const raw = sel.q.trim().toLowerCase(), q = qsFold(raw); return allApps().filter(x => !x.protected && pass(x) && (!raw || (q && qsFold(x.label).includes(q)) || x.pkg.toLowerCase().includes(raw))); };
+  const visible = () => { const raw = sel.q.trim().toLowerCase(), q = qsFold(raw); return appsList.all().filter(x => !x.protected && pass(x) && (!raw || (q && qsFold(x.label).includes(q)) || x.pkg.toLowerCase().includes(raw))); };
   b.innerHTML = `<div><div class="row"><b class="sp">${t("apps.h", st.apps.length)}</b><button id="selTog" class="sm${sel.on ? " pri" : ""}">${sel.on ? ic("x") + " " + t("sel.exit") : ic("square-check") + " " + t("sel.on")}</button></div>
+    <button type="button" id="apInst" class="sm" style="width:100%;margin-top:8px">${ic("download")} ${t("ap.inst")}</button>
     <input id="f-q" type="search" value="${esc(sel.q)}" placeholder="${esc(t("apps.search"))}" aria-label="${esc(t("apps.search"))}" style="width:100%;margin:10px 0 6px">
     ${chipRow(FILT.map(([v, n]) => chipBtn(`data-f="${v}"`, n, sel.f === v)), { scroll: 1, id: "flt" })}
     <div id="list"></div><p class="mute">${ic("lightbulb")} ${t("apps.tip")}</p></div>
@@ -51,12 +46,12 @@ function appsList(b) {
     // one slim header (count + select all/none) and one sideways-scrolling row of actions: ~2 rows on a phone, not 5
     const all = visible().length > 0 && visible().every(x => sel.set.has(x.pkg));
     bar.innerHTML = `<div class="row nw"><b class="sp">${ic("check")} ${t("sel.n", n)}</b><button class="sm" id="selAllNone">${all ? ic("square") + " " + t("sel.none") : ic("square-check") + " " + t("sel.all")}</button></div>
-      <div class="chips scroll" style="margin-top:6px"><button ${dis} data-a="block" class="bad">${ic("octagon-x")} ${t("block")}</button><button ${dis} data-a="unblock">${ic("circle-check")} ${t("unblock")}</button><button ${dis} data-a="allow">${ic("star")} ${t("allow")}</button><button ${dis} data-a="lim">${ic("timer")} ${t("limitX")}</button><button ${dis} data-a="unlim">${ic("trash-2")} ${t("unlimit")}</button><button ${dis} data-a="approve">${ic("thumbs-up")} ${t("approve")}</button>${canHide ? `<button ${dis} data-a="hide">${ic("eye-off")} ${t("app.hide")}</button><button ${dis} data-a="unhide">${ic("eye")} ${t("unhide")}</button>` : ""}</div>
+      <div class="chips scroll" style="margin-top:6px"><button ${dis} data-a="rm" class="bad"${kidOld("0.9.87") ? " hidden" : ""}>${ic("trash-2")} ${t("ap.rmBtn")}</button><button ${dis} data-a="block" class="bad">${ic("octagon-x")} ${t("block")}</button><button ${dis} data-a="unblock">${ic("circle-check")} ${t("unblock")}</button><button ${dis} data-a="allow">${ic("star")} ${t("allow")}</button><button ${dis} data-a="lim">${ic("timer")} ${t("limitX")}</button><button ${dis} data-a="unlim">${ic("trash-2")} ${t("unlimit")}</button><button ${dis} data-a="approve">${ic("thumbs-up")} ${t("approve")}</button>${canHide ? `<button ${dis} data-a="hide">${ic("eye-off")} ${t("ap.hide")}</button><button ${dis} data-a="unhide">${ic("eye")} ${t("unhide")}</button>` : ""}</div>
       ${sel.limOpen ? `<div class="row" style="margin-top:6px"><input id="f-lim" type="number" min="1" max="1440" step="5" inputmode="numeric" placeholder="${esc(t("minPerDay"))}" aria-label="${esc(t("minPerDay"))}" style="width:9em"><button id="limOk" class="pri" ${dis}>${ic("circle-check")} ${t("apply")}</button></div>` : ""}`;
     const clr = p => { edit.blocked = edit.blocked.filter(x => x !== p); edit.allow = edit.allow.filter(x => x !== p); edit.hidden = hid().filter(x => x !== p); delete edit.appMin[p]; };
     // k: "bulk.<k>" asks "Block 3 apps?", "bulk.<k>Done" says "Blocked 3 apps"; m: minutes for "lim"
     const apply = async (k, fn, m) => {
-      const pk = [...sel.set].filter(p => { const a = allApps().find(x => x.pkg === p); return a && !a.protected; });
+      const pk = [...sel.set].filter(p => { const a = appsList.find(p); return a && !a.protected; });
       if (!pk.length) return toast("warn|" + t("sel.noneYet"));
       if (!(await ask(t("bulk." + k, pk.length, m)))) return;
       pk.forEach(fn); changed(); toast("ok|" + t("bulk." + k + "Done", pk.length, m)); sel.set.clear(); sel.limOpen = false; draw(); setTimeout(refresh, 1200);   // one PUT (debounced), then refresh
@@ -64,6 +59,7 @@ function appsList(b) {
     bar.querySelectorAll("[data-a]").forEach(x => x.onclick = () => {
       const a = x.dataset.a;
       if (a === "block") apply("block", p => { clr(p); edit.blocked.push(p); });
+      else if (a === "rm") appsList.rmMany([...sel.set].map(p => appsList.find(p)).filter(y => y && !y.noClear && !y.protected));
       else if (a === "unblock") apply("unblock", p => { edit.blocked = edit.blocked.filter(v => v !== p); });
       else if (a === "allow") apply("allow", p => { clr(p); edit.allow.push(p); });
       else if (a === "unlim") apply("unlim", p => { delete edit.appMin[p]; });
@@ -78,36 +74,36 @@ function appsList(b) {
       apply("lim", p => { edit.blocked = edit.blocked.filter(v => v !== p); edit.allow = edit.allow.filter(v => v !== p); edit.appMin[p] = m; }, m);
     };
   };
-  // a 150-app list = ~1200 nodes (a <select> per row): build 40 rows, then 40 more when the end scrolls near
+  // a 150-app list = ~1200 nodes (was a <select> per row): build 40 rows, then 40 more when the end scrolls near
   let vis = [], shown = 0, io = null;
   const rowHtml = x => {
       const m = mode(x.pkg), nw = isNew(x);
-      // ONE tag: the enforced state, only when the dropdown beside it does not already say it (A2.7)
-      const on = x.suspended || x.blocked, tag = nw ? tagEl("", "sparkles", t("newInst"), "background:#fef3c7;color:#92400e")
+      // ONE tag: the enforced state, only when the mode chip beside it does not already say it (A2.7)
+      const hid = edit.hidden.includes(x.pkg), on = x.suspended || x.blocked, tag = hid ? tagEl("", "eye-off", t("f.hidden")) : x.off ? tagEl("warn", "ban", t("f.off")) : nw ? tagEl("", "sparkles", t("newInst"), "background:#fef3c7;color:#92400e")
         : on ? (m === "block" && x.blocked === "blocked" ? "" : `<span class="tag bad">${reason(x.blocked)}</span>`)
         : m === "block" ? tagEl("warn", "hourglass", t("app.waitPhone")) : "";
       const info = `<div class="nm"><b>${esc(x.label)}</b><span class="mute">${t("todayV", fmt(x.ms))}${tag}</span></div>`;
       if (sel.on) return `<label class="app r"><input type="checkbox" data-c="${esc(x.pkg)}" ${sel.set.has(x.pkg) ? "checked" : ""}>${icon(x)}${info}</label>`;
-      return `<div class="app${nw ? "" : " r"}">${icon(x)}${info}
+      const MC = { normal: ["", "circle-check", t("normal")], allow: ["ok", "star", t("allow")], limit: ["warn", "timer", t("perDay", edit.appMin[x.pkg])], block: ["bad", "octagon-x", t("block")] }[m];
+      // name / usage / chip (the mode when it is not "normal", + the enforced-state tag): the dots stay the only thing on the right
+      const nmx = `<div class="nm"><b>${esc(x.label)}</b><span class="mute">${t("todayV", fmt(x.ms))}</span>${m !== "normal" || tag ? `<span class="apc">${m !== "normal" ? tagEl(MC[0], MC[1], MC[2], "margin:0") : ""}${tag}</span>` : ""}</div>`;
+      return `<div class="app r apr" data-row="${esc(x.pkg)}" role="button" tabindex="0" aria-label="${esc(t("apps.rule", x.label))}">${icon(x)}${nmx}
       ${nw ? `<button class="pri" data-ok="${esc(x.pkg)}">${ic("circle-check")} ${t("permit")}</button>` : ""}
-      <select data-p="${esc(x.pkg)}" aria-label="${esc(t("apps.rule", x.label))}">
-        <option value="normal" ${m === "normal" ? "selected" : ""}>${t("normal")}</option>
-        ${[15, 30, 45, 60, 90, 120].map(n => `<option value="${n}" ${m === "limit" && edit.appMin[x.pkg] === n ? "selected" : ""}>${t("perDay", n)}</option>`).join("")}
-        ${m === "limit" && ![15, 30, 45, 60, 90, 120].includes(edit.appMin[x.pkg]) ? `<option value="${edit.appMin[x.pkg]}" selected>${t("perDay", edit.appMin[x.pkg])}</option>` : ""}
-        <option value="block" ${m === "block" ? "selected" : ""}>${t("block")}</option>
-        <option value="allow" ${m === "allow" ? "selected" : ""}>${t("allow")}</option>
-        ${canHide || m === "hide" ? `<option value="hide" ${m === "hide" ? "selected" : ""}>${t("app.hide")}</option>` : ""}
-      </select></div>`;
+      <button type="button" class="ghost apm" data-ap="${esc(x.pkg)}" aria-label="${esc(t("ap.rowMore", x.label))}">${ic("ellipsis")}</button></div>`;
   };
   const bindRows = box => {
     box.querySelectorAll("[data-ok]").forEach(bt => bt.onclick = () => { edit.approved.push(bt.dataset.ok); changed(); draw(); toast("ok|" + t("permitted")); });
     box.querySelectorAll("[data-c]").forEach(c => c.onchange = () => { c.checked ? sel.set.add(c.dataset.c) : sel.set.delete(c.dataset.c); drawBar(); });
-    box.querySelectorAll("select").forEach(s => s.onchange = () => {
-      const p = s.dataset.p, v = s.value;
-      edit.blocked = edit.blocked.filter(x => x !== p); edit.allow = edit.allow.filter(x => x !== p); edit.hidden = hid().filter(x => x !== p); delete edit.appMin[p];
-      if (v === "block") edit.blocked.push(p); else if (v === "allow") edit.allow.push(p); else if (v === "hide") edit.hidden.push(p); else if (v !== "normal") edit.appMin[p] = +v;
-      changed();
+    box.querySelectorAll(".apr").forEach(r => {
+      const go = () => appsList.sheet(r.dataset.row, () => rowRedraw(r.dataset.row));
+      r.onclick = e => { if (!e.target.closest("[data-ok]")) go(); };
+      r.onkeydown = e => { if (e.target === r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); go(); } };
     });
+  };
+  // one row again after the sheet changed its rule (keeps the scroll place; the filter applies on the next draw)
+  const rowRedraw = p => {
+    const old = [...document.querySelectorAll("#list [data-row]")].find(e => e.dataset.row === p), x = appsList.find(p); if (!old || !x) return;
+    const box = document.createElement("div"); box.innerHTML = rowHtml(x); bindRows(box); old.replaceWith(box.firstChild);
   };
   const more = () => {
     const l = $("#list"); if (!l) return;
@@ -128,11 +124,147 @@ function appsList(b) {
     const want = sel.n; if (vis.length) do more(); while (shown < Math.min(want, vis.length));
     drawBar();
   };
+  $("#apInst").onclick = () => appsList.inst();
   $("#f-q").oninput = e => { sel.q = e.target.value; sel.n = 40; draw(); };
   $("#selTog").onclick = () => { sel.on = !sel.on; sel.set.clear(); sel.limOpen = false; appsList(b); };
   b.querySelectorAll("#flt [data-f]").forEach(x => x.onclick = () => { sel.f = x.dataset.f; sel.n = 40; appsList(b); });
   draw();
 }
+
+// st.apps + the hidden ones that are no longer launchable (rules.hidden, label from st.preinstalled), so they can be shown again
+appsList.all = () => {
+  const have = new Set((st.apps || []).map(a => a.pkg)), pre = new Map((st.preinstalled || []).map(a => [a.pkg, a]));
+  return (st.apps || []).concat((Array.isArray(edit.hidden) ? edit.hidden : []).filter(p => !have.has(p)).map(p => ({ pkg: p, label: (pre.get(p) || {}).label || p, ms: 0, ghost: true })));
+};
+appsList.find = p => appsList.all().find(a => a.pkg === p);
+appsList.mode = p => edit.blocked.includes(p) ? "block" : edit.allow.includes(p) ? "allow" : edit.appMin[p] ? "limit" : "normal";
+// v: "normal" | "allow" | "block" | minutes per day (a number): the rules are a full replace, so edit the whole object and let changed() send it
+appsList.setMode = (p, v) => {
+  edit.blocked = edit.blocked.filter(x => x !== p); edit.allow = edit.allow.filter(x => x !== p); delete edit.appMin[p];
+  if (v === "block") edit.blocked.push(p); else if (v === "allow") edit.allow.push(p); else if (v !== "normal") edit.appMin[p] = +v;
+  changed();
+};
+// ONE action sheet per app (row tap or the dots): header, mode (radio rows + minutes), then every other per-app action the page has
+appsList.sheet = (pkg, onChange) => {
+  if (!st || !edit || !appsList.find(pkg)) return;
+  const MINS = [15, 30, 45, 60, 90, 120]; let newG = false, view = "main";
+  const sec = h => `<div class="aph">${h}</div>`;
+  const act = (id, icn, label, hint, cls, on) => `<button type="button" class="apa${cls ? " " + cls : ""}" data-a="${id}"${on === undefined ? "" : ` role="switch" aria-checked="${!!on}"`}>${ic(icn)}<span class="x"><b>${label}</b>${hint ? `<span class="mute">${hint}</span>` : ""}</span>${on ? ic("check") : ""}</button>`;
+  // "Thông tin app" (like Android's App info): only what the phone's state already has (st.apps entry, st.history top, rules)
+  const info = () => {
+    const x = appsList.find(pkg) || {}, m = appsList.mode(pkg), kv = (k, v) => `<div class="apk"><span class="mute">${k}</span><b>${v}</b></div>`;
+    let wk = 0, seen = false; (st.history || []).slice(0, 7).forEach(d => (d.top || []).forEach(a => { if (a.pkg === pkg) { wk += +a.ms || 0; seen = true; } }));
+    const gs = (edit.groups || []).filter(g => (g.pkgs || []).includes(pkg)).map(g => esc(g.name || "?")), hid = Array.isArray(edit.hidden) && edit.hidden.includes(pkg);
+    const stat = [hid ? t("f.hidden") : "", x.off && !hid ? t("ap.off") : "", x.blocked ? esc(reason(x.blocked)) : "", x.suspended && !x.blocked ? t("f.blocked") : ""].filter(Boolean);
+    return `<button type="button" class="apa" data-a="back">${ic("chevron-left")}<span class="x"><b>${t("ap.info")}</b></span></button>
+      <div class="apkv">${kv(t("ap.kPkg"), `<span style="overflow-wrap:anywhere">${esc(pkg)}</span> <button type="button" class="ghost sm" data-a="cp" aria-label="${esc(t("ap.cp"))}">${ic("clipboard-copy")}</button>`)}
+      ${kv(t("ap.kToday"), fmt(x.ms || 0))}${seen ? kv(t("ap.k7"), fmt(wk)) : ""}
+      ${kv(t("ap.kMode"), m === "limit" ? t("perDay", edit.appMin[pkg]) : t(m === "block" ? "block" : m === "allow" ? "allow" : "normal"))}
+      ${gs.length ? kv(t("ap.grpH"), gs.join(", ")) : ""}${stat.length ? kv(t("ap.kState"), stat.join(", ")) : ""}
+      ${x.ver ? kv(t("ap.kVer"), esc(x.ver)) : ""}${x.inst > 0 ? kv(t("ap.kInst"), new Date(x.inst).toLocaleDateString(lang, { dateStyle: "medium" })) : ""}${x.upd > x.inst ? kv(t("ap.kUpd"), new Date(x.upd).toLocaleDateString(lang, { dateStyle: "medium" })) : ""}
+      ${x.mb > 0 ? kv(t("ap.kSize"), mbTxt(x.mb) + (x.cache > 0 ? " · " + t("clean.cacheOf", mbTxt(x.cache)) : "")) : ""}</div>
+      <div class="row" style="margin-top:14px">${!kidOld("0.9.87") && !x.protected ? `<button type="button" class="sp" data-a="play">${ic("external-link")} ${t("ap.openPlay")}</button>` : ""}<a class="btn sp" href="https://play.google.com/store/apps/details?id=${encodeURIComponent(pkg)}" target="_blank" rel="noopener">${ic("external-link")} ${t("ap.playMine")}</a></div>`;
+  };
+  const body = () => {
+    if (view === "info") return info();
+    const x = appsList.find(pkg) || {}, m = appsList.mode(pkg), lim = edit.appMin[pkg], nw = x.new && !edit.approved.includes(pkg);
+    const owner = !isBasic() && st.owner !== false, cc = owner ? canClear() : !!st.preinstalled, prot = x.protected;
+    const canHide = Array.isArray(edit.hidden) && !prot && (owner || !!st.preinstalled);   // same test as the Dọn máy card
+    const noWss = st.caps && st.caps.owner === false && st.caps.wss === false, dev = Array.isArray(edit.devPause);
+    const RAD = [["normal", "circle-check", t("normal")], ["allow", "star", t("allow")], ["limit", "timer", m === "limit" ? t("perDay", lim) : t("ap.limitDay")], ["block", "octagon-x", t("block")]];
+    const grp = edit.groups || [], back = " " + t("ap.back");
+    const more = [
+      nw ? act("new", "sparkles", t("permit"), t("newInst")) : "",
+      x.off && !edit.hidden?.includes(pkg) && !prot && !kidOld("0.9.101") ? act("on", "circle-check", t("ap.on"), t("ap.onD")) : "",
+      canHide ? act("hide", "eye-off", t(edit.hidden.includes(pkg) ? "ap.unhide" : "ap.hide"), t("ap.hideD")) : "",
+      Array.isArray(edit.accPause) && !noWss ? act("pause", "landmark", t(dev ? "ap.pauseAcc" : "ap.pauseBoth"), t(dev ? "ap.pauseAccD" : "ap.pauseBothD") + back, "", edit.accPause.includes(pkg)) : "",
+      dev && !noWss ? act("pdev", "terminal", t("ap.pauseDev"), t("ap.pauseDevD") + back, "", edit.devPause.includes(pkg)) : "",
+      Array.isArray(edit.watchApps) && !prot ? act("watch", "eye", t("ap.watch"), t("ap.watchD"), "", edit.watchApps.includes(pkg)) : "",
+      !kidOld("0.9.87") && !prot ? act("play", "external-link", t("ap.openPlay"), t("ap.playUp")) : "",
+      act("info", "info", t("ap.info")),
+      act("hist", "history", t("ap.use")),
+      cc && !prot && !x.noClear ? act("clr", "eraser", t("ap.clr"), t("ap.clrD"), "bad") : "",
+      !kidOld("0.9.87") && !prot && !x.noClear ? act("rm", "trash-2", t("ap.rmBtn"), appsList.silent() ? "" : t("ap.needOk"), "bad") : ""].join("");
+    const lm = m === "limit" ? `<div class="aplm">${chipRow(MINS.map(n => chipBtn(`data-n="${n}"`, t("mins", n), lim === n)), { scroll: 1 })}<div class="row"><input id="apLm" type="number" min="1" max="1440" step="5" inputmode="numeric" placeholder="${esc(t("minPerDay"))}" aria-label="${esc(t("minPerDay"))}" style="width:9em"><button type="button" id="apLmOk" data-a="lm">${ic("circle-check")} ${t("apply")}</button></div></div>` : "";
+    return `${sec(t("ap.sh.rule"))}<div class="apg" role="radiogroup" aria-label="${esc(t("ap.sh.rule"))}">${RAD.map(([v, icn, l]) => `<button type="button" class="apo${m === v ? " on" : ""}" role="radio" aria-checked="${m === v}" data-m="${v}">${ic(icn)}<span class="x">${l}</span>${m === v ? ic("check") : ""}</button>${v === "limit" ? lm : ""}${v === "block" && m === "block" ? `<p class="mute apn">${t("ap.blockHint")}</p>` : ""}`).join("")}</div>
+      ${Array.isArray(edit.groups) ? sec(t("ap.grpH")) + grp.map((g, i) => act("g" + i, "layout-grid", esc(g.name || "?"), "", "", (g.pkgs || []).includes(pkg))).join("") + (grp.length >= 10 ? "" : newG ? `<div class="row apng"><input id="apGn" class="sp" maxlength="40" placeholder="${esc(t("grp.newName"))}" aria-label="${esc(t("grp.newName"))}" style="min-width:0"><button type="button" class="pri" data-a="gok">${ic("check")} ${t("apply")}</button></div>` : act("gnew", "plus", t("ap.grpNew"))) : ""}
+      ${sec(t("ap.sh.more"))}${more}`;
+  };
+  const x0 = appsList.find(pkg);
+  sheet(`<div class="dp" role="dialog" aria-modal="true" aria-labelledby="askT"><div class="shh">${icon(x0)}<div class="sp" style="min-width:0"><h2 id="askT">${esc(x0.label)}</h2><span class="mute">${t("todayV", fmt(x0.ms))}</span></div><button type="button" class="close" id="askNo" aria-label="${esc(t("close"))}">${ic("x")}</button></div><div id="apS"></div></div>`, (pop, done) => {
+    const box = pop.querySelector("#apS");
+    const draw = focus => { box.innerHTML = body(); if (focus) { const f = box.querySelector(focus); if (f) f.focus(); } onChange && onChange(); };
+    const toggle = (k, v) => { const a = edit[k] || (edit[k] = []); const i = a.indexOf(v); i < 0 ? a.push(v) : a.splice(i, 1); changed(); };
+    box.onclick = e => {
+      const b = e.target.closest("button"); if (!b || !box.contains(b)) return;
+      const a = b.dataset.a;
+      if (b.dataset.m) { const v = b.dataset.m; appsList.setMode(pkg, v === "limit" ? (edit.appMin[pkg] || 30) : v); draw(`[data-m="${v}"]`); }
+      else if (b.dataset.n) { appsList.setMode(pkg, +b.dataset.n); draw(`[data-n="${b.dataset.n}"]`); }
+      else if (a === "lm") { const n = Math.round(+box.querySelector("#apLm").value); if (!(n >= 1 && n <= 1440)) return toast("warn|" + t("lim.range")); appsList.setMode(pkg, n); draw("#apLm"); }
+      else if (a === "new") { edit.approved.push(pkg); changed(); toast("ok|" + t("permitted")); draw(); }
+      else if (a === "hide") { toggle("hidden", pkg); draw('[data-a="hide"]'); }
+      else if (a === "pause") { toggle("accPause", pkg); draw('[data-a="pause"]'); }
+      else if (a === "watch") { toggle("watchApps", pkg); draw('[data-a="watch"]'); }
+      else if (a === "pdev") { toggle("devPause", pkg); draw('[data-a="pdev"]'); }
+      else if (a === "info") { view = "info"; draw('[data-a="back"]'); }
+      else if (a === "back") { view = "main"; draw('[data-a="info"]'); }
+      else if (a === "cp") { navigator.clipboard?.writeText(pkg).then(() => toast("ok|" + t("copied")), () => toast("warn|" + t("copyFail"))); }
+      else if (a === "on") { done(true); cmd({ type: "appOn", pkg }, t("ap.onSent"), false); }
+      else if (a === "play") { done(true); cmd({ type: "appGet", pkg }, t("ap.playSent"), false); }
+      else if (a === "gnew") { newG = true; draw("#apGn"); }
+      else if (a === "gok") { const n = box.querySelector("#apGn").value.trim().slice(0, 40); if (!n) return box.querySelector("#apGn").focus(); if (edit.groups.length < 10) { edit.groups.push({ id: newId("g"), name: n, pkgs: [pkg], min: 60, hours: [] }); changed(); } newG = false; draw(); }
+      else if (a && /^g\d+$/.test(a)) { const g = edit.groups[+a.slice(1)]; if (g) { g.pkgs = g.pkgs || []; const i = g.pkgs.indexOf(pkg); i < 0 ? g.pkgs.push(pkg) : g.pkgs.splice(i, 1); changed(); } draw(`[data-a="${a}"]`); }
+      else if (a === "hist") { done(true); lgDay = dkey(Date.now()); lgEv = "u:" + pkg; lgNEv = LG_PAGE; goTab("log"); }
+      else if (a === "clr") { const x = appsList.find(pkg); done(true); cmd({ type: "clearData", pkg }, t("clean.cleared", x.label), [t("clean.askClear", x.label), t("delete"), true]).then(() => setTimeout(refresh, 2000)); }
+      else if (a === "rm") { const x = appsList.find(pkg); done(true); appsList.rmMany([x]); }
+    };
+    box.innerHTML = body();
+  });
+};
+
+// Remote uninstall / install (commands appRemove, appGet, apkInstall; docs/protocol.md). Silent on Device Owner or basic + adb, else the child taps OK.
+appsList.silent = () => !!(st && (st.owner || (st.sh && st.sh.can)));
+appsList.rmMany = async list => {
+  if (!list.length) return toast("warn|" + t("sel.noneYet"));
+  const names = list.slice(0, 6).map(a => a.label).join(", ") + (list.length > 6 ? " +" + (list.length - 6) : "");
+  if (!(await ask(t("ap.rmAsk", names) + (appsList.silent() ? "" : "\n\n" + t("ap.needOk")), t("ap.rmBtn"), true))) return;
+  const k = cur; sel.set.clear();
+  for (const a of list) { if (k !== cur) break; await cmd({ type: "appRemove", pkg: a.pkg }, t("ap.rmSent", a.label), false); }
+  setTimeout(refresh, 3000);
+};
+appsList.inst = () => {
+  const noteOk = t(appsList.silent() ? "ap.apkSilent" : "ap.needOk");
+  sheet(`<div class="dp" role="dialog" aria-modal="true" aria-labelledby="askT">${sheetHead("download", t("ap.inst"))}
+    <b>${ic("puzzle")} ${t("ap.play")}</b>
+    <p class="mute" style="margin:4px 0 8px">${t("ap.playD")}</p>
+    <input id="apLink" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(t("ap.linkPh"))}" aria-label="${esc(t("ap.linkPh"))}" style="width:100%;margin-bottom:8px">
+    <button type="button" class="pri" id="apPlay" style="width:100%">${ic("external-link")} ${t("ap.openPlay")}</button>
+    <hr style="margin:16px 0;border:0;border-top:1px solid var(--line,#8884)">
+    <b>${ic("package")} ${t("ap.apk")}</b>
+    <p class="mute" style="margin:4px 0 8px">${t("ap.apkD")} ${noteOk}</p>
+    <input id="apFile" type="file" accept=".apk,application/vnd.android.package-archive" hidden>
+    <button type="button" id="apPick" style="width:100%">${ic("upload")} ${t("ap.pick")}</button></div>`, (pop, done) => {
+    pop.querySelector("#apPlay").onclick = () => {
+      const v = pop.querySelector("#apLink").value.trim(), m = /[?&]id=([A-Za-z][\w]*(?:\.\w+)+)/.exec(v), p = m ? m[1] : v;
+      if (!/^[A-Za-z][\w]*(\.\w+)+$/.test(p)) return toast("warn|" + t("ap.badLink"));
+      done(true); cmd({ type: "appGet", pkg: p }, t("ap.playSent"), false);
+    };
+    pop.querySelector("#apPick").onclick = () => pop.querySelector("#apFile").click();
+    pop.querySelector("#apFile").onchange = e => {
+      const f = e.target.files[0]; if (!f) return;
+      if (!/\.apk$/i.test(f.name)) return toast("warn|" + t("ap.apkBad"));
+      done(true);
+      const k = cur; fxSend([f]); const job = fx.jobs[0];
+      if (!job || job.file !== f) return;
+      toast("send|" + t("ap.apkSending", f.name));
+      // the file goes through the file transfer first; the install command follows once the phone has it
+      const wait = setInterval(() => {
+        if (k !== cur || job.state === "err" || job.state === "stop") { clearInterval(wait); if (job.state === "err") toast("err|" + job.err); return; }
+        if (job.state === "done" && job.fid) { clearInterval(wait); cmd({ type: "apkInstall", file: job.fid }, t("ap.apkSent", f.name), false); }
+      }, 800);
+    };
+  });
+};
 
 // v0.8 phone clean-up: hide preinstalled bloat (owner), clear an app's data (owner, Android 9+), heaviest apps (both modes)
 // Hiding is edited as a draft (hideDraft, only while it differs from rules.hidden) and saved with ONE rules update.
@@ -211,7 +343,7 @@ let cacheBusy = 0;      // clearCache sent at (ms): animated busy box until the 
 let healthBusy = "";   // fix-all / single fix running: the i18n key of the step now; the list is locked, one command at a time
 let scanBusy = 0;       // rescan sent at (ms): the "Quét lại" button spins, the list is locked
 // ---- "Sức khoẻ máy": state.health {score, checks[{id, ok, w, fix, v}], limited} (docs/protocol.md "Phone health"). The score comes from the phone.
-const HL_GROUPS = [["safe", "shield", ["devOpts", "installs", "admins", "sideload", "patch"]], ["speed", "zap", ["storage", "cache", "bg"]], ["bat", "battery-full", ["battery"]]];
+const HL_GROUPS = [["safe", "shield", ["devOpts", "installs", "admins", "doh", "guest", "sideload", "store", "patch"]], ["speed", "zap", ["storage", "cache", "bg"]], ["bat", "battery-full", ["battery"]]];
 const HL_ORDER = ["cache", "bg", "devOpts"];   // review order: devOpts last (it takes KidGuard's own adb away)
 const HL_STEP = {   // id -> the command and the i18n key of the busy line
   cache: () => ({ id: "cache", c: { type: "clearCache" }, busy: "hl.s.cache" }),

@@ -5,6 +5,12 @@
   "model": "Samsung Galaxy A15",
   "android": "14",
   "sdk": 34,
+  "sticky": [
+    {"id": "a1b2c3d4", "by": "p", "who": {"vi": "Mẹ", "en": "Mum"}, "text": {"vi": "Nhớ cho mèo ăn lúc 5 giờ nhé", "en": "Feed the cat at 5 pm"}, "color": "yellow", "x": 0.55, "y": 0.2, "w": 0.4, "h": 0.2, "min": false, "on": true, "at": "@-3h", "upd": "@-3h",
+     "media": {"kind": "img", "fid": "0011223344556677"}},
+    {"id": "b2c3d4e5", "by": "k", "text": "- [x] Toán trang 12\n- [ ] Đọc sách 15 phút", "color": "green", "x": 0.1, "y": 0.5, "w": 0.5, "h": 0.2, "min": false, "on": true, "at": "@-1d", "upd": "@-1h"},
+    {"id": "c3d4e5f6", "by": "p", "who": {"vi": "Bố", "en": "Dad"}, "text": {"vi": "Xem video hướng dẫn bài tập", "en": "Watch the homework video"}, "color": "blue", "x": 0.2, "y": 0.1, "w": 0.5, "h": 0.2, "min": true, "on": false, "at": "@-2d", "upd": "@-2d", "media": {"kind": "web", "url": "https://example.com/bai-tap"}}
+  ],
   "version": "0.9.11",
   "owner": true,
   "mode": "owner",

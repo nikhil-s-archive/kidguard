@@ -9,8 +9,8 @@ object WakeLogic {
 object ProjLogic {
     /** Below this API level frames come from MediaProjection (Acc.takeScreenshot is API 30+). */
     const val ACC_SHOT_API = 30
-    /** Min ms between two real frames from the projection (~8 fps). */
-    const val GAP_MS = 120L
+    /** Min ms between two real frames from the projection (~30 fps). */
+    const val GAP_MS = 33L
     /** Projection stops this long after the last capture (the parent stopped viewing). */
     const val IDLE_MS = 20_000L
     /** After "Cancel" (or a dialog that never answered) wait this long before asking again. */
@@ -105,7 +105,23 @@ object LiveLogic {
 
     fun send(changed: Boolean, sinceLast: Long): Boolean = changed || sinceLast >= RESEND_MS
 
-    /** [2 bytes header length][header JSON {w,h[,err]}][JPEG or nothing]. */
+    /** Screen capture profile: longest side px, WebP/JPEG quality (20..90), and max packet byte cap. */
+    data class ScrProfile(val maxSide: Int, val quality: Int, val maxBytes: Int)
+
+    /** Resolves parent quality mode ("auto"|"hd"|"sd"|"low") + current send queue depth into capture settings. */
+    fun scrProfile(mode: String, bufferedBytes: Long = 0L): ScrProfile = when (mode) {
+        "hd" -> ScrProfile(1080, 78, 220_000)
+        "sd" -> ScrProfile(720, 62, 180_000)
+        "low" -> ScrProfile(540, 48, 120_000)
+        else -> when {
+            bufferedBytes <= 0L -> ScrProfile(960, 74, 200_000)
+            bufferedBytes <= 65_536L -> ScrProfile(780, 65, 175_000)
+            bufferedBytes <= 140_000L -> ScrProfile(640, 56, 130_000)
+            else -> ScrProfile(480, 44, 90_000)
+        }
+    }
+
+    /** [2 bytes header length][header JSON {w,h[,err]}][image or nothing]. */
     fun wsFrame(w: Int, h: Int, err: String, jpeg: ByteArray?): ByteArray {
         val hd = org.json.JSONObject().put("w", w).put("h", h).apply { if (err.isNotEmpty()) put("err", err) }.toString().toByteArray()
         val out = ByteArray(2 + hd.size + (jpeg?.size ?: 0))
@@ -113,5 +129,106 @@ object LiveLogic {
         System.arraycopy(hd, 0, out, 2, hd.size)
         jpeg?.let { System.arraycopy(it, 0, out, 2 + hd.size, it.size) }
         return out
+    }
+
+    /** [2 bytes header length][header JSON {"a":sampleRate}][IMA-ADPCM payload] for screen-share audio. */
+    fun audioFrame(sampleRate: Int, adpcm: ByteArray): ByteArray {
+        val hd = org.json.JSONObject().put("a", sampleRate).toString().toByteArray()
+        val out = ByteArray(2 + hd.size + adpcm.size)
+        out[0] = (hd.size ushr 8).toByte(); out[1] = hd.size.toByte()
+        System.arraycopy(hd, 0, out, 2, hd.size)
+        System.arraycopy(adpcm, 0, out, 2 + hd.size, adpcm.size)
+        return out
+    }
+
+    /** Prefixes [pkt] with a 4-byte big-endian length for chunked HTTP `/api/screen-audio` streaming. */
+    fun audioStreamPacket(pkt: ByteArray): ByteArray {
+        val n = pkt.size
+        val out = ByteArray(4 + n)
+        out[0] = (n ushr 24).toByte(); out[1] = (n ushr 16).toByte(); out[2] = (n ushr 8).toByte(); out[3] = n.toByte()
+        System.arraycopy(pkt, 0, out, 4, n)
+        return out
+    }
+
+    /** Fast pre-encode pixel sampling hash (skip Bitmap allocation / WebP encode on unchanged frames). */
+    object FrameDiff {
+        private const val FNV_OFFSET = -3750763034362895579L
+        private const val FNV_PRIME = 1099511628211L
+
+        fun mix(h0: Long, v: Int): Long {
+            var h = h0
+            h = (h xor (v and 0xff).toLong()) * FNV_PRIME
+            h = (h xor ((v ushr 8) and 0xff).toLong()) * FNV_PRIME
+            h = (h xor ((v ushr 16) and 0xff).toLong()) * FNV_PRIME
+            return (h xor ((v ushr 24) and 0xff).toLong()) * FNV_PRIME
+        }
+
+        fun sampleGrid(w: Int, h: Int, pixelAt: (x: Int, y: Int) -> Int): Long {
+            if (w <= 0 || h <= 0) return 0L
+            val cols = minOf(12, w); val rows = minOf(20, h)
+            var hash = mix(FNV_OFFSET, w); hash = mix(hash, h)
+            for (r in 0 until rows) {
+                val y = (r * (h - 1)) / maxOf(1, rows - 1)
+                for (c in 0 until cols) {
+                    val x = (c * (w - 1)) / maxOf(1, cols - 1)
+                    hash = mix(hash, pixelAt(x, y))
+                }
+            }
+            return hash
+        }
+
+        fun bufferHash(buf: java.nio.ByteBuffer, rowStride: Int, pixelStride: Int, w: Int, h: Int): Long {
+            if (w <= 0 || h <= 0 || pixelStride <= 0 || rowStride <= 0) return 0L
+            val lim = buf.limit()
+            return sampleGrid(w, h) { x, y ->
+                val off = y * rowStride + x * pixelStride
+                if (off + 4 <= lim) buf.getInt(off) else 0
+            }
+        }
+    }
+
+    /** Pure IMA-ADPCM mono 16-bit PCM encoder with running predictor state & packet header for loss-tolerant streaming. */
+    object Adpcm {
+        private val INDEX_TABLE = intArrayOf(-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8)
+        private val STEP_TABLE = intArrayOf(
+            7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73,
+            80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494,
+            544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499,
+            2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487,
+            12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
+        )
+
+        fun isSilent(pcm: ShortArray, len: Int, threshold: Int = 48): Boolean {
+            for (i in 0 until minOf(len, pcm.size)) if (kotlin.math.abs(pcm[i].toInt()) >= threshold) return false
+            return true
+        }
+
+        /** Encodes [len] PCM16 samples -> [4-byte state header: pred LE16, stepIdx, 0][packed 4-bit nibbles]. [state] holds [pred, idx]. */
+        fun encode(pcm: ShortArray, len: Int, state: IntArray): ByteArray {
+            val n = minOf(len, pcm.size)
+            var pred = state[0].coerceIn(-32768, 32767)
+            var idx = state[1].coerceIn(0, 88)
+            val out = ByteArray(4 + (n + 1) / 2)
+            out[0] = (pred and 0xff).toByte(); out[1] = ((pred shr 8) and 0xff).toByte()
+            out[2] = idx.toByte(); out[3] = 0
+            for (i in 0 until n) {
+                var step = STEP_TABLE[idx]
+                var diff = pcm[i].toInt() - pred
+                var code = if (diff < 0) { diff = -diff; 8 } else 0
+                var vpdiff = step shr 3
+                if (diff >= step) { code = code or 4; diff -= step; vpdiff += step }
+                step = step shr 1
+                if (diff >= step) { code = code or 2; diff -= step; vpdiff += step }
+                step = step shr 1
+                if (diff >= step) { code = code or 1; vpdiff += step }
+                pred = (if ((code and 8) != 0) pred - vpdiff else pred + vpdiff).coerceIn(-32768, 32767)
+                idx = (idx + INDEX_TABLE[code]).coerceIn(0, 88)
+                val bIdx = 4 + (i ushr 1)
+                if ((i and 1) == 0) out[bIdx] = (code and 0x0f).toByte()
+                else out[bIdx] = (out[bIdx].toInt() or ((code and 0x0f) shl 4)).toByte()
+            }
+            state[0] = pred; state[1] = idx
+            return out
+        }
     }
 }

@@ -117,7 +117,7 @@ internal fun HomeActivity.msgWidget(s: Store, w: Int, h: Int): View {
     // family chat (kid flavor, paired): an unread parent message is shown first, a tap opens the chat; the dot = unread (cached prefs)
     val chatOn = !Flavor.HOME && s.everPaired
     val unread = chatOn && s.chatUnread
-    val chatLast = if (!chatOn) null else s.chat().let { a -> (a.length() - 1 downTo 0).firstNotNullOfOrNull { i -> a.optJSONObject(i)?.takeIf { it.optString("from") == "p" }?.optString("text") } }
+    val chatLast = if (!chatOn) null else s.chatLastFrom("p")?.optString("text")
     val note = (if (unread) chatLast else null) ?: Notes.clean(s.rules.blockNote, Notes.NOTE_MAX).ifEmpty { chatLast.orEmpty() }
     fun open(c: View) = if (chatOn) kit.tap(c, 22f) { if (debounce()) runCatching { startActivity(android.content.Intent(this, ChatActivity::class.java)) } } else wOpen(c)
     val req = s.requests().let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.maxByOrNull { it.optLong("t") } }

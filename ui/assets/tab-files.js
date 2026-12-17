@@ -7,8 +7,11 @@ const FXNO = APP && !(() => { try { return !!(window.KGApp && KGApp.files && KGA
 const fx = { jobs: [], list: null, kid: null, sig: "", raf: 0, hide: new Set() };
 const fxSize = n => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
 const fxHex = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, "0")).join("");
-const fxRelay = (k = cur) => !!k && k.via !== "lan";
-const fxHdr = k => k.token ? { "X-KG-Token": k.token } : {};   // on-device page: the HttpOnly cookie instead
+// a LAN kid on its relay fallback (core.js k.fb) moves files over its relay too (was: LAN only, "offline" away from home)
+const fxRelay = (k = cur) => !!k && (k.via !== "lan" || fxRelay.fb(k));
+fxRelay.fb = k => !!k && k.via === "lan" && !!k.fb && !!k.relay;
+fxRelay.base = k => fxRelay.fb(k) ? (APP ? "/k/" + b64u(k.relay.url) : relayOf.alt ? relayOf.swap(k.relay.url) : k.relay.url) + "/c/" + encodeURIComponent(k.relay.id) : base(k);
+const fxHdr = k => fxRelay.fb(k) ? { "X-KG-Token": k.relay.token } : k.token ? { "X-KG-Token": k.token } : {};   // on-device page: the HttpOnly cookie instead
 const fxErr = e => e && e.raw === "abort" ? t("fx.stopped") : tc("fx.e.", (e && e.raw) || "", (e && e.message) || t("fx.e.failed"));
 const fxStop = () => errOf("abort", t("fx.stopped"));
 function fxFiles() {
@@ -53,7 +56,7 @@ async function fxUp(job) {
   const k = job.kid, f = job.file; job.state = "run"; job.pct = 0; job.err = ""; fxPaint();
   try {
     if (!fxRelay(k)) {
-      const j = await fxXhr(job, "PUT", base(k) + "/files/" + encodeURIComponent(f.name) + (job.chat ? "?chat=1" : ""), f, n => { job.pct = n / Math.max(1, f.size); fxPaint(); });
+      const j = await fxXhr(job, "PUT", fxRelay.base(k) + "/files/" + encodeURIComponent(f.name) + (job.chat ? "?chat=1" : ""), f, n => { job.pct = n / Math.max(1, f.size); fxPaint(); });
       job.fid = j.file && j.file.id; job.state = "done"; job.pct = 1; fxLoad(k); if (job.chat) refresh();
     } else {
       const fid = job.fid = fxHex(), n = Math.max(1, Math.ceil(f.size / FX.chunk));
@@ -63,9 +66,10 @@ async function fxUp(job) {
         // a dropped chunk is sent again (same fid: the relay takes a repeat chunk as is) instead of dropping the whole file:
         // each new start costs the relay's daily quota (review 2026-11-18)
         for (let a = 0; ; a++) {
-          try { await fxXhr(job, "POST", base(k) + "/file" + q, f.slice(i * FX.chunk, (i + 1) * FX.chunk), b => { job.pct = (i * FX.chunk + b) / Math.max(1, f.size); fxPaint(); }); break; }
+          try { await fxXhr(job, "POST", fxRelay.base(k) + "/file" + q, f.slice(i * FX.chunk, (i + 1) * FX.chunk), b => { job.pct = (i * FX.chunk + b) / Math.max(1, f.size); fxPaint(); }); break; }
           catch (e) {
-            if (a >= 2 || job.state === "stop" || !(e.raw === "net" || /^HTTP 5/.test(e.raw || ""))) throw e;
+            // "offline" = the parent app's proxy could not reach the relay (502): as transient as "net"
+            if (a >= 2 || job.state === "stop" || !(e.raw === "net" || e.raw === "offline" || /^HTTP 5/.test(e.raw || ""))) throw e;
             await new Promise(s => setTimeout(s, 3000 * (a + 1)));
           }
         }
@@ -74,7 +78,7 @@ async function fxUp(job) {
     }
   } catch (e) {
     job.state = e.raw === "abort" ? "stop" : "err"; job.err = fxErr(e);
-    if (job.fid && fxRelay(k)) fetch(base(k) + "/file?fid=" + job.fid, { method: "DELETE", headers: fxHdr(k) }).catch(() => {});
+    if (job.fid && fxRelay(k)) fetch(fxRelay.base(k) + "/file?fid=" + job.fid, { method: "DELETE", headers: fxHdr(k) }).catch(() => {});
   }
   job.abort = null; fxPaint();
 }
@@ -104,7 +108,7 @@ async function fxFetch(k, f, job, thumb, toDisk) {
   const parts = [];
   if (!fxRelay(k)) {
     const ctl = new AbortController(); job.abort = () => ctl.abort();
-    const r = await fetch(base(k) + "/files/" + f.id + (thumb ? "?thumb=1" : ""), { headers: fxHdr(k), signal: ctl.signal }).catch(e => { throw e.name === "AbortError" ? fxStop() : errOf("net"); });
+    const r = await fetch(fxRelay.base(k) + "/files/" + f.id + (thumb ? "?thumb=1" : ""), { headers: fxHdr(k), signal: ctl.signal }).catch(e => { throw e.name === "AbortError" ? fxStop() : errOf("net"); });
     if (!r.ok) { const j = await r.json().catch(() => ({})); throw errOf(j.error || "HTTP " + r.status); }
     const total = +r.headers.get("content-length") || f.size || 1, rd = r.body.getReader(); let got = 0;
     // parent app: written straight to Downloads as it comes (a 200 MB file held twice in the WebView, ~400 MB, could
@@ -139,11 +143,11 @@ async function fxFetch(k, f, job, thumb, toDisk) {
   for (let i = 0; i < meta.n; i++) {
     if (job.state === "stop") throw fxStop();
     const ctl = new AbortController(); job.abort = () => ctl.abort();
-    const r = await fetch(base(k) + `/file?fid=${meta.fid}&i=${i}`, { headers: fxHdr(k), signal: ctl.signal }).catch(e => { throw e.name === "AbortError" ? fxStop() : errOf("net"); });
+    const r = await fetch(fxRelay.base(k) + `/file?fid=${meta.fid}&i=${i}`, { headers: fxHdr(k), signal: ctl.signal }).catch(e => { throw e.name === "AbortError" ? fxStop() : errOf("net"); });
     if (!r.ok) throw errOf("HTTP " + r.status);
     parts.push(await r.arrayBuffer()); job.pct = (i + 1) / meta.n; fxPaint();
   }
-  return { parts, drop: () => fetch(base(k) + "/file?fid=" + meta.fid, { method: "DELETE", headers: fxHdr(k) }).catch(() => {}) };
+  return { parts, drop: () => fetch(fxRelay.base(k) + "/file?fid=" + meta.fid, { method: "DELETE", headers: fxHdr(k) }).catch(() => {}) };
 }
 async function fxGet(f) {
   const k = cur;
@@ -164,10 +168,10 @@ async function fxGet(f) {
 function fxResend(job) {
   if (job.state !== "wait") return; const k = job.kid;
   if (job.kind === "down") { call(k, "/cmd", "POST", { type: "fileUp", file: job.fid }).then(() => toast("send|" + t("pw.resent"))).catch(e => toast("err|" + fxErr(e))); return; }
-  if (job.fid) fetch(base(k) + "/file?fid=" + job.fid, { method: "DELETE", headers: fxHdr(k) }).catch(() => {});
+  if (job.fid) fetch(fxRelay.base(k) + "/file?fid=" + job.fid, { method: "DELETE", headers: fxHdr(k) }).catch(() => {});
   job.state = "queue"; job.pct = 0; job.fid = null; fxPaint(); fxPump(); toast("send|" + t("pw.resent"));
 }
-function fxCancel(job) { if (!/^(queue|run|wait)$/.test(job.state)) return; const a = job.abort; job.state = "stop"; job.err = t("fx.stopped"); if (a) a(); else if (job.kind === "up" && job.fid && fxRelay(job.kid)) fetch(base(job.kid) + "/file?fid=" + job.fid, { method: "DELETE", headers: fxHdr(job.kid) }).catch(() => {}); fxPaint(); }
+function fxCancel(job) { if (!/^(queue|run|wait)$/.test(job.state)) return; const a = job.abort; job.state = "stop"; job.err = t("fx.stopped"); if (a) a(); else if (job.kind === "up" && job.fid && fxRelay(job.kid)) fetch(fxRelay.base(job.kid) + "/file?fid=" + job.fid, { method: "DELETE", headers: fxHdr(job.kid) }).catch(() => {}); fxPaint(); }
 async function fxDel(f) {
   if (!(await ask(t(f.dir === "in" ? "fx.delInAsk" : "fx.delOutAsk", f.name), t("fx.del"), true))) return;
   const k = cur;
@@ -283,7 +287,7 @@ async function shotGet(k, id) {
   if (shotUrls[id]) return shotUrls[id];
   let blob;
   if (!fxRelay(k)) {
-    const r = await fetch(base(k) + "/shot/" + id, { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
+    const r = await fetch(fxRelay.base(k) + "/shot/" + id, { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
     if (!r.ok) throw errOf(r.status === 404 ? "shot.gone" : "HTTP " + r.status);
     blob = await r.blob();
   } else {
@@ -295,10 +299,10 @@ async function shotGet(k, id) {
       if (Date.now() > end) throw errOf("timeout");
       meta = ((await call(k, "/file?to=parent").catch(() => ({}))).files || []).find(x => x.fid === id && x.done) || null;
     }
-    const r = await fetch(base(k) + `/file?fid=${id}&i=0`, { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
+    const r = await fetch(fxRelay.base(k) + `/file?fid=${id}&i=0`, { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
     if (!r.ok) throw errOf("HTTP " + r.status);
     blob = new Blob([await r.arrayBuffer()], { type: "image/jpeg" });
-    fetch(base(k) + "/file?fid=" + id, { method: "DELETE", headers: fxHdr(k) }).catch(() => {});
+    fetch(fxRelay.base(k) + "/file?fid=" + id, { method: "DELETE", headers: fxHdr(k) }).catch(() => {});
   }
   return (shotUrls[id] = URL.createObjectURL(blob));
 }

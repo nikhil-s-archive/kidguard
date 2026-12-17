@@ -44,6 +44,8 @@ object Proj {
     private var vw = 0; private var vh = 0
     private var last: Acc.Frame? = null
     private var lastShot = 0L
+    private var lastRawHash = 0L
+    private var lastKey = ""
     @Volatile private var lastUse = 0L
     private var askedAt = 0L; private var deniedAt = 0L
     // consent result handed from ProjActivity to ProjService (a projection may only be made once the service is foreground on API 29)
@@ -52,8 +54,32 @@ object Proj {
 
     private val idle = object : Runnable {
         override fun run() {
-            if (System.currentTimeMillis() - lastUse > ProjLogic.IDLE_MS) app?.let { stop(it) } else main.postDelayed(this, 5_000)
+            if (System.currentTimeMillis() - lastUse > ProjLogic.IDLE_MS && !ScrAudio.active) app?.let { stop(it) }
+            else main.postDelayed(this, 5_000)
         }
+    }
+
+    fun isOn(): Boolean = mp != null
+    fun projection(): MediaProjection? = mp
+    fun touch() { lastUse = System.currentTimeMillis() }
+
+    /** Ensures a MediaProjection handle exists (prompting child via [ProjActivity] when needed). Null sets [err]. */
+    fun ensure(ctx: Context): MediaProjection? {
+        app = ctx.applicationContext
+        lastUse = System.currentTimeMillis()
+        mp?.let { return it }
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            if (mp == null && ProjLogic.next(state, now, askedAt, deniedAt) == "ask") {
+                state = "asking"; askedAt = now
+                runCatching {
+                    ctx.startActivity(Intent(ctx, ProjActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS))
+                }.onFailure { Log.w("KidGuard", "proj ask", it) }
+            }
+        }
+        err = ProjLogic.waitError(state)
+        return null
     }
 
     /** One frame of the screen (JPEG or WebP), longest side <= [maxSide]; null + [err]. Not on the main thread. */
@@ -83,26 +109,36 @@ object Proj {
             val now = System.currentTimeMillis()
             last?.let { if (now - lastShot < ProjLogic.GAP_MS) return it }
             // nothing new from the reader = the screen did not change: the last frame is still right
-            var tries = if (last == null) 30 else 1
+            val key = "$maxSide/$quality/$webp"
+            var tries = if (last == null) 25 else 1
             while (tries-- > 0) {
-                val f = grab(w, h, quality, webp)
-                if (f != null) { last = f; lastShot = System.currentTimeMillis(); err = ""; return f }
-                if (tries > 0) Thread.sleep(40)
+                val f = grab(w, h, maxSide, quality, webp, key)
+                if (f != null) { last = f; err = ""; return f }
+                if (tries > 0) Thread.sleep(30)
             }
             return last ?: run { err = "timeout"; null }
         }
     }
 
-    private fun grab(w: Int, h: Int, quality: Int, webp: Boolean): Acc.Frame? {
+    private fun grab(w: Int, h: Int, maxSide: Int, quality: Int, webp: Boolean, key: String): Acc.Frame? {
         val img = runCatching { reader?.acquireLatestImage() }.getOrNull() ?: return null
         try {
             val pl = img.planes[0]
+            val now = System.currentTimeMillis()
+            val rawHash = LiveLogic.FrameDiff.bufferHash(pl.buffer, pl.rowStride, pl.pixelStride, img.width, img.height)
+            if (rawHash == lastRawHash && key == lastKey && last != null && now - lastShot < LiveLogic.RESEND_MS) {
+                lastShot = now
+                return last
+            }
             val full = Bitmap.createBitmap(ProjLogic.rowPx(pl.rowStride, pl.pixelStride, img.width), img.height, Bitmap.Config.ARGB_8888)
             try {
+                pl.buffer.rewind()
                 full.copyPixelsFromBuffer(pl.buffer)
                 val b = if (full.width != img.width) Bitmap.createBitmap(full, 0, 0, img.width, img.height) else full
                 try {
-                    return Acc.Frame(Acc.encode(b, quality, webp), w, h)
+                    val out = Acc.Frame(Acc.encode(b, quality, webp), w, h)
+                    lastRawHash = rawHash; lastKey = key; lastShot = now
+                    return out
                 } finally { if (b !== full) b.recycle() }
             } finally { full.recycle() }
         } catch (e: Throwable) { Log.w("KidGuard", "proj grab", e); return null } finally { img.close() }
@@ -163,7 +199,7 @@ object Proj {
             p = mp; mp = null
             runCatching { vd?.release() }; vd = null
             runCatching { reader?.close() }; reader = null
-            vw = 0; vh = 0; last = null
+            vw = 0; vh = 0; last = null; lastRawHash = 0L; lastKey = ""
             if (state == "on" || state == "asking") state = "off"
         }
         if (stopProjection) runCatching { p?.stop() }
@@ -194,17 +230,10 @@ class ProjService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
-        val show = runCatching { Store.of(this).rules.showWatching }.getOrDefault(false)
-        val n = if (!show) {
-            val ch = "kg_watch_silent"
-            nm.createNotificationChannel(NotificationChannel(ch, "KidGuard", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
-            Notification.Builder(this, ch).setSmallIcon(android.R.drawable.ic_menu_view)
-                .setContentTitle("KidGuard").setOngoing(true).setOnlyAlertOnce(true).build()
-        } else {
-            nm.createNotificationChannel(NotificationChannel(CH, getString(R.string.ch_proj), NotificationManager.IMPORTANCE_LOW))
-            Notification.Builder(this, CH).setSmallIcon(android.R.drawable.ic_menu_view)
-                .setContentTitle(getString(R.string.notice_viewing)).setOngoing(true).setOnlyAlertOnce(true).build()
-        }
+        val ch = "kg_watch_silent"
+        nm.createNotificationChannel(NotificationChannel(ch, getString(R.string.app_name), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        val n = Notification.Builder(this, ch).setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle(getString(R.string.app_name)).setOngoing(true).setOnlyAlertOnce(true).build()
         runCatching {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) else startForeground(NID, n)
         }.onFailure { Log.w("KidGuard", "proj fg", it); stopSelf(); return START_NOT_STICKY }

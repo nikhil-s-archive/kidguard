@@ -2,24 +2,41 @@
 <html><head><meta charset="utf-8">
 <!-- Direct WebRTC DataChannel live screen stream (child phone side): headless WebView (ScrCall.kt)
      loads https://appassets.androidplatform.net/scr.html, opens a peer connection from KG.offer(),
-     streams compact WebP frames via same-origin /frame over an unordered DataChannel, and forwards
-     parent touch/key inputs to KG.input(). -->
+     streams adaptive HD/SD WebP frames via same-origin /frame and optional Android 10+ playback ADPCM
+     via /audio over the DataChannel, optional Opus mic via getUserMedia, and forwards parent inputs to KG.input(). -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self'">
 <title>KidGuard</title></head><body>
 <script>
 "use strict";
 const O = JSON.parse(KG.offer() || "null");
-let pc = null, dc = null, over = false;
+let pc = null, dc = null, mic = null, over = false;
+let qMode = "auto", audMode = (O && O.aud) || "", audOn = false, lastAErr = (O && O.audErr) || "";
 const wait = ms => new Promise(r => setTimeout(r, ms));
+function sendJson(obj) { try { if (dc && dc.readyState === "open") dc.send(JSON.stringify(obj)); } catch {} }
+function reportAud(err) {
+  lastAErr = err || "";
+  sendJson({ t: "audSt", mode: audMode || "off", ok: !lastAErr, err: lastAErr });
+}
 function end(why, tell) {
   if (over) return; over = true;
-  try { if (dc && dc.readyState === "open") dc.send(JSON.stringify({ t: "bye" })); } catch {}
+  if (mic) { try { mic.getTracks().forEach(t => t.stop()); } catch {} mic = null; }
+  sendJson({ t: "bye" });
   try { if (dc) dc.close(); } catch {}
   try { if (pc) pc.close(); } catch {}
   if (tell) try { KG.signal("end", "", why); } catch {}
   setTimeout(() => KG.close(why), 250);
 }
 window.kgEnd = why => end(why || "hangup", false);
+function tuneOpus(sdp) {
+  const pt = (sdp.match(/a=rtpmap:(\d+) opus\/48000/i) || [])[1];
+  if (!pt) return sdp;
+  return sdp.replace(new RegExp("a=fmtp:" + pt + " ([^\\r\\n]*)"), (m, p) => {
+    const o = {};
+    for (const kv of p.split(";")) { const [k, v] = kv.trim().split("="); if (k) o[k] = v; }
+    Object.assign(o, { stereo: "0", "sprop-stereo": "0", useinbandfec: "1", usedtx: "1", maxaveragebitrate: "32000" });
+    return "a=fmtp:" + pt + " " + Object.entries(o).map(([k, v]) => k + "=" + v).join(";");
+  });
+}
 async function gather(p) {
   if (p.iceGatheringState === "complete") return;
   await new Promise(res => {
@@ -30,37 +47,96 @@ async function gather(p) {
 }
 async function pump(ch) {
   while (!over && ch.readyState === "open") {
-    if (ch.bufferedAmount > 196608) { await wait(25); continue; }
+    if (ch.bufferedAmount > 180000) { await wait(16); continue; }
     let r;
-    try { r = await fetch("/frame", { cache: "no-store" }); } catch { break; }
+    try { r = await fetch("/frame?q=" + encodeURIComponent(qMode) + "&buf=" + (ch.bufferedAmount | 0), { cache: "no-store" }); } catch { break; }
     if (!r.ok) break;
+    const busy = r.headers.get("X-KG-Busy") === "1";
     const buf = await r.arrayBuffer();
     if (over || ch.readyState !== "open") break;
-    if (buf.byteLength > 2) { try { ch.send(buf); } catch { break; } await wait(40); }
-    else await wait(70);
+    if (buf.byteLength > 2) { try { ch.send(buf); } catch { break; } await wait(2); }
+    else await wait(busy ? 12 : 25);
   }
+}
+async function pumpAud(ch) {
+  if (audOn) return;
+  audOn = true;
+  try {
+    while (!over && ch.readyState === "open" && audMode === "app") {
+      let r;
+      try { r = await fetch("/audio", { cache: "no-store" }); } catch { break; }
+      if (!r.ok) break;
+      const aErr = r.headers.get("X-KG-AErr") || "";
+      if (aErr !== lastAErr) reportAud(aErr);
+      const buf = await r.arrayBuffer();
+      if (over || ch.readyState !== "open" || audMode !== "app") break;
+      if (buf.byteLength > 2) {
+        if (ch.bufferedAmount <= 196608) { try { ch.send(buf); } catch { break; } }
+      } else {
+        await wait(20);
+      }
+    }
+  } finally { audOn = false; }
 }
 (async () => {
   if (!O) return end("", false);
   try {
-    pc = new RTCPeerConnection({ iceServers: O.ice || [] });
+    pc = new RTCPeerConnection({ iceServers: O.ice || [], bundlePolicy: "max-bundle", rtcpMuxPolicy: "require" });
     pc.oniceconnectionstatechange = () => {
       if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "closed") end("failed", true);
     };
     pc.ondatachannel = ev => {
       dc = ev.channel; dc.binaryType = "arraybuffer";
-      dc.onopen = () => pump(dc);
+      dc.onopen = () => {
+        if (lastAErr) reportAud(lastAErr);
+        else if (audMode) reportAud("");
+        pump(dc);
+        if (audMode === "app") pumpAud(dc);
+      };
       dc.onclose = () => end("hangup", true);
       dc.onmessage = ev => {
         if (typeof ev.data !== "string") return;
         let m; try { m = JSON.parse(ev.data); } catch { return; }
         if (m.t === "in" && m.i) KG.input(JSON.stringify(m.i));
-        else if (m.t === "stop" || m.t === "bye") end("hangup", true);
+        else if (m.t === "q" && m.v) qMode = String(m.v);
+        else if (m.t === "aud") {
+          const v = m.v === "app" ? "app" : "off";
+          const res = JSON.parse(KG.setAudio(v) || "{}");
+          audMode = res.mode === "app" ? "app" : "";
+          reportAud(res.err || "");
+          if (audMode === "app") pumpAud(dc);
+        } else if (m.t === "stop" || m.t === "bye") end("hangup", true);
       };
     };
     await pc.setRemoteDescription({ type: "offer", sdp: O.sdp });
+    if (audMode === "mic") {
+      try {
+        mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true, channelCount: 1 }, video: false });
+      } catch {
+        lastAErr = "mic failed";
+        audMode = "";
+      }
+    }
+    const tk = mic && mic.getAudioTracks()[0] || null;
+    for (const tr of pc.getTransceivers()) {
+      if (tr.receiver && tr.receiver.track && tr.receiver.track.kind === "audio") {
+        if (tk) {
+          await tr.sender.replaceTrack(tk);
+          try { tr.sender.setStreams(mic); } catch {}
+          tr.direction = "sendonly";
+          try {
+            const p = tr.sender.getParameters();
+            if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+            p.encodings[0].maxBitrate = 32000;
+            await tr.sender.setParameters(p);
+          } catch {}
+        } else {
+          tr.direction = "inactive";
+        }
+      }
+    }
     const ans = await pc.createAnswer();
-    await pc.setLocalDescription(ans);
+    await pc.setLocalDescription({ type: ans.type, sdp: tuneOpus(ans.sdp) });
     await gather(pc);
     if (over) return pc.close();
     const r = JSON.parse(KG.signal("answer", pc.localDescription.sdp, "") || "{}");

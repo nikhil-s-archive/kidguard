@@ -77,6 +77,10 @@ class DebloatTest {
         assertTrue(Debloat.listed(system = true, hasIcon = false, pkg = tt, hiddenByUs = false))
         assertTrue(Debloat.suggested(system = true, pkg = tt))
         assertTrue(Debloat.listed(system = false, hasIcon = false, pkg = tt, hiddenByUs = true))
+        val hub = "com.applovin.array.apphub.vincere"
+        assertTrue(Debloat.isSuggest(hub) && Debloat.canHide(hub))
+        assertTrue(Debloat.listed(system = false, hasIcon = true, pkg = hub, hiddenByUs = false))
+        assertTrue(Debloat.isSuggest("com.oplus.statistics.rom"))
         assertFalse(Debloat.isSuggest("com.miui.securityadd"))
         assertFalse(Debloat.isSuggest("com.heytap.usercenter"))
     }

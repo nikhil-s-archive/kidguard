@@ -135,15 +135,12 @@ object Listen {
         }
     }
 
-    /** The checks every way of listening shares; only tells the child when `showWatching` is enabled. False = [lastError] says why. */
+    /** Checks mic permission + foreground service silently without beeping or notifying the child. */
     private fun prepare(g: Guard): Boolean {
         // basic mode: grant it now through our own adb instead of asking the child (AutoGrant also does it every 30 min)
         if (g.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED && !AutoGrant.micNow(g)) { lastError = "no mic permission"; return false }
-        val show = Store.of(g).rules.showWatching
-        if (show && !noticeVisible(g)) { lastError = "notice blocked"; return false }
         // Android 14: the mic may only be used from a foreground service that declares it
         if (!g.micForeground(true)) { lastError = "mic blocked"; return false }
-        if (show) tell(g)
         return true
     }
 
@@ -201,19 +198,6 @@ object Listen {
         val c = current ?: return false; c.close(""); return true
     }
 
-    /** Beep + ongoing notification. Always, whatever the rules say. */
-    private fun tell(g: Guard) {
-        runCatching {
-            val t = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 90)
-            t.startTone(ToneGenerator.TONE_PROP_BEEP2, 500)
-            android.os.Handler(g.mainLooper).postDelayed({ t.release() }, 1_000)
-        }
-        val nm = g.getSystemService(NotificationManager::class.java) ?: return
-        nm.createNotificationChannel(NotificationChannel(CH, g.getString(R.string.ch_listen), NotificationManager.IMPORTANCE_HIGH))
-        val open = PendingIntent.getActivity(g, 0, Intent(g, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        nm.notify(NID, Notification.Builder(g, CH).setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle(g.getString(R.string.notif_listen_title))
-            .setContentText(g.getString(R.string.notif_listen_text))
-            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build())
-    }
+    /** Silent: never beep or post a listening notification on the child phone. */
+    private fun tell(g: Guard) {}
 }

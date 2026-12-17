@@ -104,7 +104,9 @@ object SelfAdb {
             if (opened == null) {
                 val cr = ctx.contentResolver
                 val prev = listOf(DEV, ADB_WIFI).associateWith { runCatching { Settings.Global.getInt(cr, it, 0) }.getOrDefault(0) }
-                if (prev.values.all { it == 1 }) return false   // already on and still not ready: nothing to open
+                // already on (the child or a parent switched Wireless debugging on by hand): nothing to open, but try now instead of
+                // the cached "no" (NO_MS): a command right after the switch failed for 5 min (owner 2026-12-14, Tâm)
+                if (prev.values.all { it == 1 }) { readyAt = 0L; return ready(ctx).also { if (it) touch(ctx) } }
                 opened = prev
                 for (k in listOf(DEV, ADB_WIFI)) runCatching { Settings.Global.putInt(cr, k, 1) }.onFailure { Log.w(TAG, "window open $k", it) }
                 Log.i(TAG, "self adb window open")
@@ -130,6 +132,36 @@ object SelfAdb {
         for (k in listOf(ADB_WIFI, DEV)) if (prev[k] == 0) runCatching { Settings.Global.putInt(cr, k, 0) }.onFailure { Log.w(TAG, "window close $k", it) }
         opened = null; invalidate()
         Log.i(TAG, "self adb window closed")
+    }
+
+    private const val CONN_TIME = "adb_allowed_connection_time"   // Settings.Global.ADB_ALLOWED_CONNECTION_TIME is @hide
+    private const val CONN_TIME_DEFAULT = "604800000"
+    @Volatile private var keptAt = 0L
+
+    /**
+     * Android revokes an adb key that has not connected for `adb_allowed_connection_time` (default 7 days). KidGuard's own key
+     * is used only when a parent sends a shell job, so after a quiet week every job failed "no adb" until a new pairing
+     * (INCIDENT 2026-12-14, Tâm Oppo A38: adbd "CERTIFICATE_VERIFY_FAILED", key last used 2026-11-23). 0 = never revoke
+     * (same as Developer options "Disable adb authorization timeout"). Previous value in [Store.adbConnPrev]; [keepKeyUndo] on release.
+     * Guard tick, at most every 10 min; needs WRITE_SECURE_SETTINGS and a paired key.
+     */
+    fun keepKey(ctx: Context, s: Store) {
+        val now = System.currentTimeMillis()
+        if (now - keptAt < 10 * 60_000L) return
+        keptAt = now
+        if (android.os.Build.VERSION.SDK_INT < 30 || !hasKey(ctx) || !Sys.wss(ctx)) return
+        val cr = ctx.contentResolver
+        val cur = runCatching { Settings.Global.getString(cr, CONN_TIME) }.getOrNull()
+        if (cur == "0") return
+        if (s.adbConnPrev == null) s.adbConnPrev = cur ?: ""
+        runCatching { Settings.Global.putString(cr, CONN_TIME, "0") }.onFailure { Log.w(TAG, "keepKey", it) }
+    }
+
+    /** Release: the adb authorization timeout goes back to what it was before [keepKey]. */
+    fun keepKeyUndo(ctx: Context, s: Store) {
+        val prev = s.adbConnPrev ?: return
+        runCatching { Settings.Global.putString(ctx.contentResolver, CONN_TIME, prev.ifEmpty { CONN_TIME_DEFAULT }) }.onFailure { Log.w(TAG, "keepKey undo", it) }
+        s.adbConnPrev = null
     }
 
     /** Forget the cached answer (after a failed command or when the user paired again). */

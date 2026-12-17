@@ -29,11 +29,14 @@ object FixPerms {
     @Volatile private var tap: List<String> = emptyList()     // still needs a tap on the phone after the last Fix
     @Volatile private var noted = false
 
-    /** Ids in display order: admin acc (basic mode only) usage listener location notify battery mic calls cam sms. Empty = all fine. */
+    @Volatile var pendingFix: String? = null
+
+    /** Ids in display order: restricted (Android 13+) admin acc (basic mode only) usage listener location notify battery overlay mic calls cam sms. Empty = all fine. */
     fun missing(ctx: Context): List<String> {
         if (Flavor.HOME) return emptyList()
         val owner = Policy.isOwner(ctx)
         return buildList {
+            if (Build.VERSION.SDK_INT >= 33 && Acc.restricted(ctx)) add("restricted")
             if (!owner && !Basic.adminActive(ctx)) add("admin")
             if (!owner && !Acc.isOn(ctx)) add("acc")
             if (!Usage.granted(ctx)) add("usage")
@@ -41,6 +44,7 @@ object FixPerms {
             if (!Basic.locationOk(ctx)) add("location")
             if (!Basic.notifyOk(ctx)) add("notify")
             if (!Basic.batteryOk(ctx)) add("battery")
+            if (!owner && !AccPause.canReopen(ctx) && Store.of(ctx).rules.accPause.isNotEmpty()) add("overlay")
             // "listen around" / Telegram recording: without it the parent had no way to get it back from the page (owner 2026-11-16)
             if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) add("mic")
             // Calls card (recent calls, "unknown caller"): basic mode had no way to ask for these (owner 2026-11-17)
@@ -117,10 +121,20 @@ object FixPerms {
         else -> null
     }
 
+    /** Context-aware runtime permissions: fine+coarse location when fine is still missing. */
+    fun runtime(ctx: Context, id: String): Array<String>? =
+        if (id == "location" && !has(ctx, Manifest.permission.ACCESS_FINE_LOCATION))
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        else runtime(id)
+
     /** The screen for [id]: the one-tap permission dialog when there is one, else the Settings page. */
     private fun intent(ctx: Context, id: String): Intent {
+        if (id == "restricted") return Acc.appInfo(ctx)
+        if (id == "location" && has(ctx, Manifest.permission.ACCESS_FINE_LOCATION))
+            return Intent(ctx, MainActivity::class.java).putExtra(EXTRA_ASK_PERM, "location_bg")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         // admin: its screen refuses a new task (a PendingIntent always is one), so MainActivity opens it from its own task
-        if (runtime(id) != null || id == "admin") return Intent(ctx, MainActivity::class.java).putExtra(EXTRA_ASK_PERM, id)
+        if (runtime(ctx, id) != null || id == "admin") return Intent(ctx, MainActivity::class.java).putExtra(EXTRA_ASK_PERM, id)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         // a PendingIntent can't fall back: the first screen this phone has (usage: the plain list when no per-app page)
         return (Intents.firstUsable(ctx, Intents.forCap(ctx, id)) ?: Intents.appDetails(ctx)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -131,12 +145,55 @@ object FixPerms {
         return if (r != 0) ctx.getString(r) else id
     }
 
-    /** Opens the first missing screen silently when background starts are allowed, without notifying the child. */
+    /** Opens the first missing screen silently when background starts are allowed (opening selfOpenUntil for Settings pages). */
     private fun ask(ctx: Context, rest: List<String>) = runCatching {
-        val first = intent(ctx, rest[0])
-        if (AccPause.canReopen(ctx)) runCatching { ctx.startActivity(first) }
+        val id = rest[0]
+        if (runtime(ctx, id) == null) Store.of(ctx).selfOpenUntil = System.currentTimeMillis() + CmdGate.SELF_OPEN_MS
+        val first = intent(ctx, id)
+        if (AccPause.canReopen(ctx)) {
+            pendingFix = null
+            runCatching { ctx.startActivity(first) }
+        } else {
+            pendingFix = id
+        }
     }
 
-    /** [Policy.release] / [Guard.release] hook: nothing durable is set here, only our notification goes. */
-    fun release(ctx: Context) { noted = false; runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(NOTE) } }
+    @Suppress("FunctionName")
+    private fun Notification(ctx: Context, text: String, open: PendingIntent) = android.app.Notification.Builder(ctx, "fix")
+        .setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle(ctx.getString(R.string.app_name)).setContentText(text)
+        .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).build()
+
+    private const val ADB_NOTE = 82
+    const val ADB_ASK = "adbWifi"   // MainActivity EXTRA_ASK_PERM value of the adbAsk notification
+
+    /**
+     * Command `adbAsk` (owner 2026-12-14, Tâm: "no adb" on a Wi-Fi the phone had not trusted for Wireless debugging): sent only when
+     * a parent taps "Nhờ con bật". One notification, nothing opens or turns on by itself ("không làm phiền con, không tự bật").
+     * The child's tap opens Developer options ([openAdb]); turning on Wireless debugging + "Always allow on this network" is theirs.
+     * "ok" | "unsupported" (Android < 11) | "no key" (KidGuard's adb never set up) | "no wifi".
+     */
+    fun askAdb(ctx: Context): String {
+        if (Flavor.HOME || Build.VERSION.SDK_INT < 30) return "unsupported"
+        if (!SelfAdb.hasKey(ctx)) return "no key"
+        if (!SelfAdb.onWifi(ctx)) return "no wifi"
+        return runCatching {
+            if (AccPause.canReopen(ctx)) { pendingFix = null; openAdb(ctx) }
+            else pendingFix = ADB_ASK
+            runCatching { Store.of(ctx).log(R.string.log_adb_ask) }
+            "ok"
+        }.getOrElse { Log.w("KidGuard", "adbAsk", it); "failed" }
+    }
+
+    /**
+     * The child tapped the adbAsk notification: KidGuard's own pairing screen (SelfSetupActivity pair mode), which walks them through
+     * Wireless debugging + the 6-digit code. Pairing again is what a revoked key needs (Android drops a key unused for 7 days,
+     * see SelfAdb.keepKey), and it also covers a network never allowed. That tap is theirs; nothing opens without it.
+     */
+    fun openAdb(act: android.app.Activity) {
+        runCatching { act.startActivity(Intent(act, SelfSetupActivity::class.java).putExtra(SelfSetupActivity.EXTRA_PAIR, true)) }
+            .onFailure { Log.w("KidGuard", "adbAsk open", it); runCatching { act.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) } }
+    }
+
+    /** [Policy.release] / [Guard.release] hook: nothing durable is set here, only our notifications go. */
+    fun release(ctx: Context) { noted = false; runCatching { ctx.getSystemService(NotificationManager::class.java).run { cancel(NOTE); cancel(ADB_NOTE) } } }
 }

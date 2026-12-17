@@ -21,14 +21,15 @@ function end(why, tell) {
 window.kgEnd = (why) => end(why || "hangup", false);   // the relay / rule off / release / the 10-minute cap
 (async () => {
   if (!O) return end("", false);
-  const cam = { back: O.face === "back", snd: !!O.snd };
+  const cam = { back: O.face === "back", snd: !!O.snd, q: O.q || "auto" };
   try {
-    c = await RTC.open({ ice: O.ice, offer: O.sdp, cam,
+    c = await RTC.open({ ice: O.ice, offer: O.sdp, cam, q: cam.q,
       onState: (s) => { if (s === "failed") end("failed", true); },
       onMsg: async (m) => {
         if (m.t === "bye") end("hangup", false);
         // the parent's "switch camera": the answer tells which one is on now
         else if (m.t === "flip" && c) { const ok = await c.flip(!cam.back); KG.face(cam.back ? "back" : "front"); c.send({ t: "face", back: cam.back, ok }); }
+        else if (m.t === "q" && c && m.v) { cam.q = m.v; c.setQuality && c.setQuality(m.v); }
       } });
     if (over) return c.close();
     const r = JSON.parse(KG.signal("answer", c.sdp, "") || "{}");

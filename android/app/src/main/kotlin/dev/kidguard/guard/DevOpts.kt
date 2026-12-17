@@ -19,9 +19,10 @@ object DevPauseLogic {
         "vms.com.vn.mymobifone",            // My MobiFone (INKA AppSealing, error 50052; owner 2026-11-11)
         "com.mservice.momotransfer",        // MoMo (owner 2026-11-20: debugging + adb port ticked by default)
         "com.vnid",                         // VNeID (owner 2026-11-21)
+        "com.gsm.customer",                 // Xanh SM (owner 2026-11-25)
     )
     /** Also refuse adb over the network (the port property, not just debugging): owner 2026-11-13, split so others keep the port. */
-    val TCP_DEFAULT: Set<String> = setOf("vms.com.vn.mymobifone", "com.mservice.momotransfer", "com.vnid")
+    val TCP_DEFAULT: Set<String> = setOf("vms.com.vn.mymobifone", "com.mservice.momotransfer", "com.vnid", "com.gsm.customer")
     /** What a phone from before the adb-port list (no `tcpSeen`) already had: anything added later still reaches it once. */
     val TCP_LEGACY: Set<String> = setOf("vms.com.vn.mymobifone")
 }
@@ -111,6 +112,20 @@ object DevOpts {
     fun canOn(ctx: Context) = canWrite(ctx) && !blocked(ctx)
     private fun blocked(ctx: Context) = runCatching {
         (ctx.getSystemService(Context.USER_SERVICE) as UserManager).hasUserRestriction(UserManager.DISALLOW_DEBUGGING_FEATURES) }.getOrDefault(false)
+
+    /**
+     * Debugging is blocked by someone else (owner 2026-11-24: a Family Link phone says "Developer options on" but the page
+     * only opens Settings home): the restriction is set and not by us as Device Owner (rule noDebug). Null = not blocked,
+     * else the text that says who blocks it and how to lift it (Family Link named when its child app is installed).
+     */
+    fun blockedBy(ctx: Context): String? {
+        if (!blocked(ctx)) return null
+        val ours = runCatching { Policy.isOwner(ctx) && Policy.dpm(ctx).getUserRestrictions(Policy.admin(ctx)).getBoolean(UserManager.DISALLOW_DEBUGGING_FEATURES) }.getOrDefault(false)
+        if (ours) return null
+        val fl = runCatching { ctx.packageManager.getApplicationInfo(FAMILY_LINK, 0); true }.getOrDefault(false)
+        return ctx.getString(if (fl) R.string.dev_block_fl else R.string.dev_block_mdm)
+    }
+    private const val FAMILY_LINK = "com.google.android.apps.kids.familylinkhelper"
 
     /** Developer options, then USB debugging (the parent's way back after "devOff"). "ok", "not allowed", "blocked" or "failed: ...". */
     fun on(ctx: Context): String {

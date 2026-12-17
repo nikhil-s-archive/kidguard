@@ -17,7 +17,9 @@ shape, say so in your report instead of silently diverging.
   "bedtime": {"on": true, "start": "21:30", "end": "06:30"},
   "schedules": [                   // NEW: like bedtime but on chosen days; window may cross midnight (it belongs to the day it starts)
     {"name": "Giờ học", "on": true, "days": [1,2,3,4,5], "start": "07:00", "end": "11:30"}   // days: ISO 1=Mon..7=Sun
+    // 0.9.80: "tt": true = made by the page from locked timetable periods (see "Timetable locks"); enforced the same way
   ],
+  "ttLock": {"cells": ["1:am:0", "3:pm:1"], "sig": "…"},   // 0.9.80, page-only: locked timetable periods + the bells they were made from
   "pausedUntil": 0,
   "bonus": {"day": "2026-11-06", "min": 30},   // extra minutes on top of that day's limit; ignored when the day has no limit (base 0)
   "blockNew": true,                // NEW: apps installed after setup stay blocked (reason "new") until approved
@@ -52,7 +54,7 @@ shape, say so in your report instead of silently diverging.
   "noInstall": false, "noDebug": false,
   "pinShot": true,                 // NEW (default true): 3rd/6th/9th wrong on-device admin PIN / code in a row (>= 2 min apart) ->
                                    //      one front-camera JPEG (long side <= 960 px), told on the PIN dialog; the newest `tamper`
-                                   //      event gets `"shot": "<16 hex>"`. Kept 7 days / 20 on the phone, deleted by release.
+                                   //      event gets `"shot": "<16 hex>"`. No count / age cap since 0.9.84 (kind `shot` in "History storage"); deleted by release.
                                    //      LAN `GET /api/shot/<id>` -> image/jpeg (404 gone); relay: command `shotUp {shot: <id>}` ->
                                    //      the phone posts it on the file channel (fid = id, to = parent, n = 1). Device Owner grants
                                    //      CAMERA; basic mode asks once after a right admin PIN. Not in the Home flavor.
@@ -77,7 +79,8 @@ from the stored rules (rev bumped; the page then shows no `mode`). Allowed keys 
 `rev`, lost mode, zones, DNS, launcher can never be overridden): `dailyMin dailyByDay appMin blocked allow bedtime bedByDay schedules
 groups blockNew noInstall monitor windDown oneMore`. `name` 1-24 chars and `until` > 0 are required, else the whole `mode` is dropped.
 `state.rules` and `GET /api/rules` carry the NORMAL rules + `mode` (never the laid-over copy), so a full-replace PUT from the page or a
-watch never bakes the override in; a PUT without `mode` ends it ("End now"). Release clears it. Page limit: `until` within 14 days.
+watch never bakes the override in; a PUT without `mode` ends it ("End now"). Release clears it. Page limit: `until` within 14 days for "now", 120 days for a planned one.
+**Planned mode (`mode.from`, 0.9.90).** Optional epoch ms; `0` / missing / `>= until` = starts now (an older phone ignores it: it would start at once, so the page offers dates only for kid >= 0.9.90, NEED `from`). While `now < from` nothing is laid over (`Rules.effective` returns the base, `mode` stays stored and is sent back); the tick re-applies the policy once at `from`, and drops the mode at `until` as before. One mode at a time: a new one (planned or not) replaces the stored one. The page sends whole local days: `from` = 00:00 of the first day, `until` = 00:00 after the last.
 Telegram / BankList edits work on the normal rules too (`Store.baseRules`); `Store.rules` is the read-only enforced view.
 
 Block reasons in `decide()` (priority): `blocked` > `appLimit` > `groupHours` > `groupLimit` (v0.9.4) > `new` > `paused` > `schedule` > `bedtime` > `daily`.
@@ -94,6 +97,7 @@ leftMs apps rules location lan relay log`), plus:
   "accPaused": [],                 // NEW: packages it is turned off for right now (rules.accPause); non-empty = acc false on purpose
   "tamperOn": ["accoff"],          // 0.9.25: tamper conditions still true (accoff | usageoff | home); an event with that "key" stops being news once its key is gone here (the parent app hides its notification). accoff waits 30 s after a bank pause ends
   "vpnPaused": [],                 // NEW: packages the VPN is off for right now (rules.vpnPause)
+  "urgent": {"pkg": "com.gsm.customer", "label": "Xanh SM", "at": 1764000000000, "until": 1764001800000, "on": true, "left": 1},   // 0.9.82: the current or last urgent open (24 h), absent when none; left = urgent opens left today
   "refused": [{"pkg": "vn.com.lpbank", "label": "LPBank", "kinds": ["acc", "vpn"], "at": 1763364000000}],   // 0.9.28: apps seen saying they won't run while accessibility (acc) / debugging (dev) / VPN (vpn) is on, kinds the rules don't cover yet; newest first, <= 6, 7 days (RefuseHint). Page: band + "Add to the list" (acc -> accPause, dev -> devPause, vpn -> vpnPause; a full rules PUT). Missing = older phone. Each hit is also an event `refused` (parent app push via FCM like any event; not sent on Telegram)
   "devPaused": [],                 // NEW: packages debugging is off for right now (rules.devPause)
   "degraded": [],                  // 0.9.68: protections skipped for lack of a privilege right now (Degraded.kt), keys "area" or "area.detail": bank.<pkg> (debugging not switched off), bankacc.<pkg> (bank opened from Recents, no WRITE_SECURE_SETTINGS), vpn, loc, uninstall, debloat, reopen. The kid got a notification and the log a line (once per key per 30 min); a key leaves the list when the protection works again. Page: one warn band. Missing = older phone
@@ -104,19 +108,19 @@ leftMs apps rules location lan relay log`), plus:
   "limitMin": 120,                 // NEW: today's limit in minutes incl. bonus (0 = none)
   "pairUntil": 1793940898493,      // v0.9.2: an opened pairing window (openPairing / PIN on the child) closes at this ms; 0 = closed (also before the first pairing)
   "apps": [{"pkg":"…","label":"…","ms":0,"blocked":"new|…|null","suspended":true,"protected":false,
-            "new": true}],         // NEW "new": installed after setup and not approved. With rules.monitor, "blocked" is always null (nothing enforced)
+            "new": true, "inst": 0, "upd": 0, "ver": "1.2"}],   // 0.9.88: inst / upd = first install / last update (ms), ver = versionName (absent if none). 0.9.99: "off": true = switched off on the phone by someone else (Settings > Apps > Disable; absent otherwise, and absent for apps in rules.hidden). NEW "new": installed after setup and not approved. With rules.monitor, "blocked" is always null (nothing enforced)
   "wouldBlock": {"pkg": "reason"}, // v0.9.11: what decide() computed but did not enforce (same reasons as apps[].blocked); {} unless rules.monitor
   "history": [                     // NEW: last 7 days before today, newest first
     {"day": "2026-11-05", "ms": 5400000, "top": [{"pkg":"…","label":"…","ms":1200000}]}   // top: up to 5
   ],
   "net": {"type": "wifi|cell|ethernet|vpn|other|none", "metered": false, "ip": "192.168.1.5",   // 2026-11-10: phone card (tap = details)
-          "ssid": "Home", "rssi": -60, "bars": 3, "ghz": 5.0, "mbps": 433,   // Wi-Fi; ssid only with location permission + location on
+          "ssid": "Home", "bssid": "a4:2b:b0:11:22:33", "rssi": -60, "bars": 3, "ghz": 5.0, "mbps": 433,   // Wi-Fi; ssid / bssid (0.9.90, lower case; the page's "Lấy Wi-Fi máy con đang bắt" for a zone) only with location permission + location on, else absent (Android returns 02:00:00:00:00:00: dropped)
           "carrier": "Viettel",                                             // cell
           "hwMac": "aa:bb:…"},                                              // Device Owner only (factory MAC); rssi/bars/mbps left out of the relay WS change hash
   "ts": {"state": "off|installing|on|error", "installed": true, "up": false, "ip": "100.x.y.z", "host": "kid-an", "err": "", "noExpiry": false, "doze": false},  // v0.4: Tailscale (never the key); noExpiry v0.9.6: node key expiry turned off; doze v0.9.24: Tailscale installed but battery-optimised (drops in Doze; AutoGrant whitelists it when the phone has its own adb)
   "ts.why": "",  // NEW 2026-11-13: why Tailscale is not being revived now: "bank" (VPN pause) | "bg-start" (no right to open an app from the background) | "hidden" (app suspended) | "screen-off" | "not-home" (our launcher not in front) | "wait" (10-min gate between opens; command `tailscale` resets it) | "" (nothing / reviving)
   "grayErr": "",  // NEW: last wind-down grayscale error ("" = fine, "no permission" | "write failed")
-  "autoGrant": {"left": 0, "at": 0, "next": 0, "err": ""},  // NEW: permissions still missing at the last tick, last real attempt (ms), next allowed attempt (ms), err "" | "no adb"
+  "autoGrant": {"left": 0, "at": 0, "next": 0, "err": ""},  // NEW: permissions still missing at the last tick, last real attempt (ms), next allowed attempt (ms), err "" | "no adb" | "died" (the process ended during the last run: next try in 6 h)
   "bankList": {"at": 0, "err": ""},  // NEW: last successful fetch of the website bank-app list (ms, 0 = never), last fetch error ("" = fine)
   "calls": [{"n": "+84912345678", "name": "Mẹ", "type": "in|out|missed|rejected|blocked", "t": 1793940898493, "dur": 62}],   // NEW 2026-11-15: last 30 calls of 7 days (CallLog), newest first, only with READ_CALL_LOG; dropped from a trimmed relay state
   "callsCap": {"api": true, "screen": false, "log": false, "contacts": false},   // NEW: api = Android 10+, screen = CALL_SCREENING role held, log / contacts = runtime permissions
@@ -134,6 +138,7 @@ leftMs apps rules location lan relay log`), plus:
 ## Commands (`POST /api/cmd` on LAN, queued via `POST /c/<id>/cmd` on the relay)
 
 v0.1: `lock locate message{text} ring relay{url} openPairing unpairAll release`. NEW:
+- `note {op: set|del|clear, note|id}` (0.9.96, 2026-12-10): sticky notes floating on the kid's phone; format, limits and media in "Sticky notes" at the end. Not ONCE (`set` is idempotent by id). Page: Rules tab, row "Màn hình chính của bé", part "Ghi chú nổi" + the "Gửi dạng ghi chú nổi" tick in the message sheet.
 - `refusedDrop {pkg}` (2026-11-17): the parent says a `state.refused` entry is a false alarm ("Bỏ qua, báo nhầm"). Phone drops it and never warns for that package again (prefs `refusedIgnore`). Result `ok` | `bad pkg`. Not destructive, not ONCE.
 - `unpair {id}`: revoke ONE paired parent device (`id` from `state.devices[].id`). Result `ok` or `no such device`.
   Destructive: the worker whitelists it and keeps it until acked (see v0.2.1 "Commands are idempotent"; in the `ONCE` list like `unpairAll`).
@@ -188,6 +193,9 @@ v0.4:
   once its 100.x address is up finds itself in `GET /tailnet/-/devices` and `POST /device/<id>/key {"keyExpiryDisabled": true}`
   (state `ts.noExpiry` true), then drops the token (also after 5 failed tries, or a 401/403). With a plain auth key
   `noExpiry` stays false and the page shows the manual "Disable key expiry" step (Tailscale signs a node out after 180 days).
+- `appRemove {pkg}` (0.9.87, code `ar`, deliver-once, SHORT, not PIN-gated, `AppInst.remove`): uninstall an app AND its data. Device Owner: `PackageInstaller.uninstall` (silent); basic + working self-shell: `pm uninstall --user 0 <pkg>` (silent, no `-k`); otherwise the system uninstall screen is opened (`ACTION_DELETE`, needs the background-start right) and the answer `ok` means "screen shown, the child taps OK". Answers `ok` | `bad pkg` | `protected` (KidGuard, parent app, Tailscale set up through us, bank / protected / never-hide set) | `system app` | `not installed` | `no bg start` | `unsupported` (Home flavor) | `failed`. Phone writes a log line and a notification "Bố mẹ đã gỡ X".
+- `appGet {pkg}` (0.9.87, code `ag`, SHORT, `AppInst.get`): open the Play Store page `market://details?id=<pkg>` (fallback https) on the child's screen; the child taps Install. The phone also accepts a pasted Play link in `pkg`. Answers `ok` | `bad pkg` | `no bg start` | `unsupported`.
+- `apkInstall {file}` (0.9.87, code `ax`, deliver-once, SHORT, `AppInst.install`): install the APK the parent already sent through the file transfer (`file` = the id of the received file, 16 hex). The phone copies it to its external files dir `apkin/`, checks zip header + package (never KidGuard / protected apps), installs: Device Owner = silent PackageInstaller session; basic + self-shell = `pm install -r` (silent); else the system install screen (needs "install unknown apps" for us = `REQUEST_INSTALL_PACKAGES`, answer `no install right` otherwise). The copy is deleted after. Answers `ok` | `bad id` | `no such file` | `bad size` (> 400 MB) | `not an apk` | `protected` | `no bg start` | `no install right` | `failed[: reason]`. The page tells "silent or child taps OK" from state `owner` / `sh.can`.
 - `tsInstall` (2026-11-16, repeatable, SHORT, not PIN-gated, `Ts.openInstall`): open Tailscale on the child's screen: the app if installed, else its Play Store page (`market://details?id=com.tailscale.ipn`, https if no Store). Needs the background-start right (Device Owner, or "display over other apps" in basic mode); result `ok | no bg start | failed | unsupported`. A person at the child phone still taps Install and signs in (basic mode cannot do that for them). State `ts.installed` / `ts.up` / `ts.ip` are read live from the phone (package + a 100.64/10 address on a `tun*` interface), also when KidGuard never set Tailscale up; `ts.up` false with `installed` = signed out or switched off (not told apart).
 - `installApk` (`ia`, 2026-11-26, `ONCE`, `SHORT`, `Files.installApk`): `{ type: "installApk", file: "<16-hex-id>" }`. Installs or updates an `.apk` previously sent by the parent to the shared folder (`dir = in`). Device Owner temporarily lifts `DISALLOW_INSTALL_APPS` / `DISALLOW_INSTALL_UNKNOWN_SOURCES`, commits a silent `PackageInstaller` session, restores `Policy.apply`, and logs `log_app_installed`; basic mode opens the system installer prompt. Result `ok | bad id | no such file | not apk | gone | failed[: <reason>]`.
 - `tailscaleOff`: undo all of it and uninstall Tailscale (also done by `release`). In the worker whitelist.
@@ -216,7 +224,9 @@ v0.9.7:
 - `bankEnd` (2026-11-13): end the bank-app pauses now (accessibility, VPN, debugging) instead of after the 10-minute wait; result `in use` while that app is in front. State `bankBackAt` = when they end by themselves (epoch ms, 0 = an app still in front / none). `ts.why` = "bank" while the VPN pause holds Tailscale.
 - `uiUpdate` (2026-11-17, `remote/UiServe.kt`, repeatable, SHORT, not PIN-gated: the phone only fetches a signed page): check for a newer UI pack now (below, "UI pack"); result `ok` or `busy`. The page then polls `GET /ui/pack.json` of the phone for the new `ver` and reloads.
 - `fixPerms` (2026-11-14, `guard/FixPerms.kt`, repeatable, SHORT, not PIN-gated: it only turns our own permissions back on): the page's "N things are off" Fix. The phone first grants what it can alone (Device Owner: location + notifications via `setPermissionGrantState`; our accessibility service via WRITE_SECURE_SETTINGS; the setup's grants over self-adb = `AutoGrant`), then for what is left opens the exact Settings screen on the kid phone (background start: Device Owner or overlay right) and posts a tap-to-open notification (id 8, channel `fix`, cleared when nothing is missing and on release). Answers `ok | working | none | retry` (`working` = the grants run in the background; read state `fixPerms`; `none` = nothing was missing; `retry` = nothing for the Settings screens but adb grants are still due; both moves the next `autoGrant` attempt to now: the page's "Try now" in Features). Runtime permissions (`mic`, `notify` 33+) open KidGuard with the system "Allow?" dialog (one tap) instead of App info; when the child chose "don't ask again" the dialog is skipped and App info opens.
-- State `missing` (2026-11-14): ids still off, in order, of `admin acc` (basic mode only) `usage listener location notify battery mic calls cam sms` (`calls` = READ_CALL_LOG + READ_CONTACTS for the Calls card; `cam` = CAMERA while rule `watch.cam`; `sms` = READ_SMS while `watch.sms`; all three one-tap dialogs; `listener` = notification access, `battery` = battery optimisation, `mic` = RECORD_AUDIO for listen / Telegram recording, 2026-11-16). `[]` = all fine; an old phone has no field (page: nothing shown). State `fixPerms` `{busy, at, fixed: [ids], tap: [ids]}`: the last Fix (`fixed` = got back by the phone itself, `tap` = still need a tap on the phone; only ids still in `missing`). OEM auto-start pages are not detectable, so they are not listed.
+- `appOn {pkg}` (0.9.101, `guard/Policy.appOn`, repeatable, not PIN-gated): turns back on an app switched off by hand (`apps[].off`), through KidGuard's own adb shell (`pm enable`); the phone's Settings has no Enable button for a downloaded app. Result `"ok"` | `"hidden"` (the parents hide it: use Show / `rules.hidden`) | `"no adb"` | `"failed"` | `"bad pkg"`.
+- `adbAsk` (0.9.97, `guard/FixPerms.askAdb`, repeatable, SHORT, not PIN-gated): sent only when the parent taps "Nhờ con bật" on a `"no adb"` result. The phone shows one notification (channel `fix`); the child's tap opens KidGuard's own adb pairing screen (SelfSetupActivity pair mode: Wireless debugging + 6-digit code), since 0.9.98 (0.9.97 opened Developer options). Nothing opens or turns on by itself. Result `"ok"` | `"unsupported"` (Android < 11 / Home flavor) | `"no key"` (self-adb never set up) | `"no wifi"` | `"failed"`. Release removes the notification.
+- State `missing` (2026-11-14): ids still off, in order, of `restricted` (Android 13+ sideload lock blocking admin/accessibility/notification-access/usage), `admin acc` (basic mode only) `usage listener overlay location notify battery mic calls cam sms` (`restricted` = Allow restricted settings in App info; `overlay` = SYSTEM_ALERT_WINDOW while `accPause` is non-empty and reopening isn't allowed; `calls` = READ_CALL_LOG + READ_CONTACTS for the Calls card; `cam` = CAMERA while rule `watch.cam`; `sms` = READ_SMS while `watch.sms`; runtime one-tap dialogs; `listener` = notification access, `battery` = battery optimisation, `mic` = RECORD_AUDIO for listen / Telegram recording, 2026-11-16). `[]` = all fine; an old phone has no field (page: nothing shown). State `fixPerms` `{busy, at, fixed: [ids], tap: [ids]}`: the last Fix (`fixed` = got back by the phone itself, `tap` = still need a tap on the phone; only ids still in `missing`). OEM auto-start pages are not detectable, so they are not listed.
 - `shClear`: empties `sh.log`. `adbTcp {on, pin}` (gated): on (also sent again as "Open now": retries at once and ends a debugging pause whose app is no longer in front) = USB debugging kept on and adbd `tcpip:5555`
   (classic `adb connect <ip>:5555`), re-opened by the Guard tick after a reboot (every 10 min while closed), paused while
   a bank app has debugging off; off (also `devOff` and release) = `usb:` then Developer options / USB debugging back as
@@ -272,8 +282,9 @@ The first capture / first input of a session is logged in the phone log.
 
 ### LAN (phone HTTP server, token header `X-KG-Token`)
 - `GET /api/screen?max=720&q=50[&fmt=webp]` -> `200 image/jpeg` (or `image/webp` when `fmt=webp`; default `max=540`, `q=45`) with headers `X-KG-W`, `X-KG-H`; or `503 {"error": "<lastError>"}`.
-- `GET /api/screen?stop=1` (0.9.60) -> `{"ok":true}`: the parent stopped viewing; notice + projection off now.
-- `POST /api/input` body = input object -> `{"result": "ok"}` or `{"result": "<error>"}`.
+- `GET /api/screen?stop=1` (0.9.60) -> `{"ok":true}`: the parent stopped viewing; projection off now.
+- `GET /api/screen-audio?mode=app|mic` -> streams `[4-byte BE len][packet]` where each packet is `[2B len][{"a":24000}][IMA-ADPCM]`; holds a long-route slot like `/api/listen`.
+- `POST /api/input` body = input object -> `{"result": "ok"}` or `{"result": "<error>"}` (`key` adds `volUp`, `volDown`, `volMute`, `paste` [+ optional `text`], `backspace`, `enter`).
 - Capacity: 16 worker threads + 32 queued connections; long-running routes (`/api/listen`, `/api/screen`, file bodies) share
   6 slots, so `/api/state` always finds a thread. Over the limit: `503` (`{"error":"busy"}` for a long route, empty body +
   `Retry-After: 2` when the whole pool is full) instead of a silently closed socket.
@@ -288,8 +299,12 @@ The first capture / first input of a session is logged in the phone log.
   `relayMigrate` offers it when `GET parents` shows `me.lk`). When a LAN call fails (or the parent app answers
   with a cached snapshot): probe `alt` then the `lan` / `ts.ip` of the relay state with `GET /api/hello` (4 s, `id` must
   match), switch `target` and retry ("đã tự kết nối lại" toast). Nothing found: `GET /state`, `POST /cmd`, `PUT /rules`
-  go to the relay for 60 s at a time (toast "đang đi qua relay"; relay reply shapes, commands `queued`), other routes
-  (screen, files, listen) fail as before. One heal attempt per kid per 20 s. Browser: probing works (CORS on `/api`),
+  go to the relay until the phone's address answers again (toast "đang đi qua relay"; relay reply shapes, commands `queued`;
+  a background `/api/hello` with proof + heal at most once a minute, `relocate.back`; the kid row reads "ngoài mạng nhà: qua relay"),
+  shared files / chat attachments / photos go over the relay file channel too (`fxRelay.base`), screen and listen fail as before.
+  Parent app: the proxy's `{"error":"offline"}` for a LAN kid counts as a network failure (falls back).
+  Parent app kid list "…" menu: "Chỉ đi qua relay" turns a LAN kid with relay credentials into a relay kid (its LAN
+  `target`/`id`/`token`/`alt` kept in `k.lan`), "Dùng lại mạng nhà" swaps back. Only the parent's list changes, not the phone. One heal attempt per kid per 20 s. Browser: probing works (CORS on `/api`),
   the relay fallback only in the parent app (the worker sends no CORS). A page served from the phone's old address
   dies with it (reload from the new one).
 - **LAN name** (0.9.38, `android/shared/LanName.kt`): while the guard runs, the kid phone advertises NSD (mDNS / DNS-SD)
@@ -347,6 +362,7 @@ relay (`relay`, `tailscale`) have no code. A new relay command = a new row here,
 | name | code |
 |---|---|
 | `aiToken` | `ai` |
+| `note` | `nt` |
 | `refusedDrop` | `rd` |
 | `uiUpdate` | `uu` |
 | `smsPull` | `sp` |
@@ -358,6 +374,11 @@ relay (`relay`, `tailscale`) have no code. A new relay command = a new row here,
 | `snapUp` | `su` |
 | `snapDel` | `sd` |
 | `snap` | `sn` |
+| `histClear` | `hz` |
+| `histExport` | `hq` |
+| `appRemove` | `ar` |
+| `appGet` | `ag` |
+| `apkInstall` | `ax` |
 | `lock` | `lk` |
 | `locate` | `lc` |
 | `message` | `ms` |
@@ -402,6 +423,8 @@ relay (`relay`, `tailscale`) have no code. A new relay command = a new row here,
 | `bgLimit` | `bl` |
 | `bgRestore` | `br` |
 | `fixPerms` | `fp` |
+| `adbAsk` | `aw` |
+| `appOn` | `ao` |
 | `selfOpen` | `so` |
 | `tsInstall` | `ti` |
 | `installApk` | `ia` |
@@ -482,7 +505,18 @@ cookies), `OPTIONS` = `204`. Command `type`s are codes ("Command codes" above).
   all phone-minted (`km`) tokens one shared counter; so guessing with the link never locks a parent's browser out.
   No PIN known: only the FIRST parent may join (`pin:"none"`), later ones `403 {"error":"invite needed"}`.
 - `POST /c/<id>/invite {}` (a parent token) -> `{inv: 32 hex, exp}`: one use, 10 min, <= 5 open. `POST /c/<id>/join
+  `POST /c/<id>/invite {"drop": inv}` (2026-12-10) -> `{dropped: n}`: that open invite stops working now (page "Huỷ mã" on the move-to-new-phone code; the code may hold only the kids the parent ticked).
   {name, kind, inv}` with NO `X-KG-Token` -> same reply with `pin:"inv"`; used / expired / unknown `403`. Two parents
+- Move to a new phone (2026-11-23, page only, `xfer` in `app-set.js`): the old phone makes one invite per kid that has a
+  relay link and shows ONE QR `${SITE}/app/#mv=<urlencoded JSON [[relay origin, id, inv, kid name], ...]>` (<= 20 kids;
+  LAN-only kids are listed as "not in it"). The new phone (scan, or the link) asks a parent name once and `join`s each.
+  The old phone keeps its own token until removed in "Bố mẹ".
+- Backup file (2026-11-23, page only): `{"kidguard":"backup","v":1,"it":310000,"salt","iv","data"}` (base64), data =
+  AES-256-GCM of `{v, at, pname, kids:[{name, target, via, id, token, lv, relay}]}` with a PBKDF2-SHA256 key from the
+  parent's own password (>= 8 chars, never stored). Restore merges by `id` + `via`. Needs WebCrypto (parent app / https).
+- Rules file (2026-11-23, page only, `rx` in `tab-set.js`): `{"kidguard":"rules","v":1,at,from,rules}`; `rules` = the rules
+  JSON without PIN / rev / name / mode / watch / frpIds / tsKeep / running pauses, bonus, lost mode. "Load" and "copy from
+  another kid" (its `GET /state` rules) keep those keys of THIS kid and PUT the whole object.
   scanning one invite: the Durable Object runs one request at a time, the first one wins.
 - `GET /c/<id>/parents` -> `{parents:[{id (12 hex), name, kind, at, seen, me, dev?}], pinKnown}` (`dev` = a watch's last `X-KG-Name`, e.g. "Zepp - Amazfit Bip Max", "Wear OS - Pixel Watch 2"; 2026-11-19); `POST parents {revoke:id}`
   (any parent, the token stops at once) | `{name}` (rename self) | `{rename:id, name}` (2026-11-19: rename a watch, kind "watch" only, else 403).
@@ -675,7 +709,7 @@ Steps 1-6 are identical on all four paths. `SelfSetup` omits steps 7-8 (`am star
   clearData update totpSet fileDel`) are delivered **at-least-once**: the worker keeps them until the phone acks the id
   (so a lost reply does not drop a `release`) and the phone de-dups by id. The worker stamps `sent` at the first hand-out
   and drops an unacked one 1 h later (the phone may have released and stopped syncing). "Now" commands (`lock locate
-  uiUpdate lock locate message ring wake ringStop listenStop reboot clearData pinSet pinReset pinResetCancel openPairing adbShell unlockEnd fixPerms selfOpen tsInstall`; list = `SHORT`, TTL `SHORT_TTL` = 10 min, reasons in the worker comment) expire on the worker after **10 min**; everything else (`setting devOn devOff bgLimit bgRestore rescan clearCache support ...`) lives 24 h (2026-11-15: friction that does not stop abuse), so a
+  uiUpdate lock locate message ring wake ringStop listenStop reboot clearData pinSet pinReset pinResetCancel openPairing adbShell unlockEnd fixPerms adbAsk selfOpen tsInstall`; list = `SHORT`, TTL `SHORT_TTL` = 10 min, reasons in the worker comment) expire on the worker after **10 min**; everything else (`setting devOn devOff bgLimit bgRestore rescan clearCache support ...`) lives 24 h (2026-11-15: friction that does not stop abuse), so a
   `ring` queued overnight does not fire in the morning. The queue holds 20 entries: when full, a new repeatable command replaces its older queued copy (see Limits), else `429 queue full`.
   `ONCE_WINDOW` (1 h): a command handed out and not acked within it is dropped (also any command that carried a secret).
   Secrets in a queued command (`pin`, `new`, `secret`, `token`): the first hand-out to the phone carries them, the copy that
@@ -717,7 +751,32 @@ Steps 1-6 are identical on all four paths. `SelfSetup` omits steps 7-8 (`am star
   (t ms, lat/lon 5 decimals, acc m int). Permissions: manifest declares ACCESS_BACKGROUND_LOCATION; as Device Owner
   call `setPermissionGrantState(GRANTED)` for FINE/COARSE/BACKGROUND location.
 - State: `"track": [[t,lat,lon,acc], …]` = points since local midnight of YESTERDAY (keeps state small).
-- LAN: `GET /api/track?days=7` -> `{"track": [...]}` (all stored points, max 7 days).
+
+## Timetable locks (2026-11-23, kid 0.9.80)
+- One school schedule: the kid makes the timetable on Kid Home (layout file `timetable`); the kid flavor sends it in the
+  state as `"timetable": {"days": {"1": {"am": [subject…], "pm": […]}}, "bells": {"am": [[start, end]…], "pm": […]}}`
+  (`TimetableLogic.forParent`: minutes, bells resolved to the defaults when the kid set none, days with no period left
+  out, key absent = no timetable). Read-only on the page.
+- Default = nothing locked. The page (Luật > Thời khoá biểu) locks a period / a session / a day: cell `"<day>:<am|pm>:<index>"`
+  in rules `ttLock.cells` (max 120); the page turns them into `schedules` entries with `"tt": true` (back-to-back periods =
+  one window, the same window on several days = one entry) at the bells of that moment, and stores those bells as
+  `ttLock.sig` (JSON of `timetable.bells`). The phone only keeps both. Bells changed later (sig differs) = the locks keep
+  the old times; the page says so with "Cập nhật giờ khoá" (rebuild). The kid can't move a lock by editing bells.
+- Schedules without `tt` are shown under "Khung giờ khác" as before.
+
+## Battery history (2026-11-22)
+- State: `"batLog": [[t, pct, charging 0/1], …]` = points since local midnight of YESTERDAY (`BatLog.kt`; rows live in HistDb table `bat` since 2026-12-07, no cap, see "History storage"). A point is stored by `Guard.batteryCheck` (every tick) when the percent or
+  charging changes, else every 30 min. No point for > 90 min = no data (phone off / app stopped): the page breaks the line.
+- Relay: sent like `track` (append-only): partial states carry `"_bat":{"from":<first t>,"add":[new points]}` (whole
+  `"batLog"` when the worker's last point is gone); left out of the WS "something the parent sees changed" hash.
+- Page: the battery cell of "Điện thoại của con" opens a sheet: 2-day line chart (green = charging, touch = time + %),
+  drain %/h over unplugged stretches of the last 24 h, last charge (from - to, % -> %). No `batLog` (older kid app) =
+  "update KidGuard on the kid's phone".
+- LAN: `GET /api/track` -> `{"track": [[t, lat, lon, acc(, kmh)], ...]}`, oldest first (`kmh` = GPS Doppler speed, kid 0.9.95, only on GPS fixes that have one; history DB v5 column `s`, -1 = none). Range (2026-12-07, history is no longer capped, see "History storage"):
+  `?from=<ms>&to=<ms>` (to exclusive) or `?day=yyyy-MM-dd` (phone time zone) or the old `?days=1..7` (since local midnight N-1 days ago; still
+  works for old pages). At most 20,000 points per answer (the newest kept; `"cut": true` when older ones were left out). `?summary=1` ->
+  `{"days": {"yyyy-MM-dd": {"n": points, "km": 12.3}}}` for every day with points (km = sum of the hops, hops over 5 km/min ignored = GPS jumps; kid 0.9.93: GPS spikes left out first, `HistLogic.spike` = page `journey.clean`: 1-3 points >= 800 m from the points before and after, which are closer than half that, within 60 min, out or back > 90 km/h; `n` counts the kept points; kid 0.9.94 also asks GPS once at record time when a fix lands >= 800 m away with no GPS motion, see docs/decisions/enforcement.md).
+  Relay: no `/track` route; one day rides in the `logday` answer (`"trk"`, `"tdays"`, below), the last 2 days in state `track`.
 - Page "Vị trí" tab: map of the chosen day (Hôm nay / Hôm qua; via LAN also older days) drawn WITHOUT external
   scripts: OSM tiles as <img> (`https://tile.openstreetmap.de/{z}/{x}/{y}.png` first, `https://tile.openstreetmap.org/...`
   as fallback per tile: .org is blocked on some ISPs) + an SVG polyline/dots, auto-fit zoom, point list with times, tap a
@@ -821,11 +880,11 @@ the relay as before (a LAN kid with an older app and a relay link), else "needs 
 A plain-http LAN page can watch the camera (receive only); a video call needs the parent's camera + mic, so it still needs a
 secure page (the parent app's `127.0.0.1`, or the relay's https page). Listen on a LAN kid keeps `GET /api/listen`.
 
-### Direct P2P screen share (`kind: "scr"`, `state.scrRtc: true`)
-Same `/call` slot (relay and LAN) with `kind: "scr"` to accelerate live screen viewing via an unordered WebRTC `RTCDataChannel`
-(`"scr"`, `ordered: false, maxRetransmits: 0`, binary frames `[2-byte BE header len][JSON][WebP]` + `{t:"in", i}` inputs).
-Headless phone WebView `ui/scr.html` (`ScrCall.kt`) captures compact 540px WebP frames with backpressure (`bufferedAmount` cap)
-while LAN HTTP or Relay WS/long-poll runs until the first P2P frame arrives. Gated on `state.scrRtc === true` (`409 old` on older APKs). Any incoming `call` / `listen` / `cam` offer supersedes an active `kind: "scr"` slot cleanly.
+### Direct P2P screen share (`kind: "scr"`, `state.scrRtc: true`, `state.scrAud: true`)
+Same `/call` slot (relay and LAN) with `kind: "scr"` (optional `aud: "mic" | "app"`) and `kind: "cam"`/`""` (optional `q: "auto" | "hd" | "sd"`) to stream live screen viewing via an unordered WebRTC `RTCDataChannel`
+(`"scr"`, `ordered: false, maxRetransmits: 0`, binary frames `[2-byte BE header len][JSON][WebP]`, binary internal audio `[2-byte BE header len][{"a":24000}][IMA-ADPCM]`, `{t:"in", i}` inputs, `{t:"q", v:"auto"|"hd"|"sd"|"low"}` quality, `{t:"aud", v:"off"|"app"}`, `{t:"audSt", mode, ok, err}` status) plus an optional `recvonly` Opus audio track when `aud: "mic"`.
+Headless phone WebView `ui/scr.html` (`ScrCall.kt` + `ScrAudio.kt`) captures adaptive WebP frames (`LiveLogic.scrProfile`, up to `1080px`/`q=78` capped under 220 KB with `bufferedAmount` backpressure and pre-encode pixel/buffer hash skip)
+while LAN HTTP (`Auto` adapts `600..960px` + `/screen-audio`) or Relay WS (`760px`, `q=64` + binary WS audio `{"a":24000}`) runs cleanly. Gated on `state.scrRtc === true` (`409 old` on older APKs). Any incoming `call` / `listen` / `cam` offer supersedes an active `kind: "scr"` slot cleanly.
 
 ## Instant push via FCM (v0.5, optional, relay kids only)
 - "Relay kid" = saved with `via: "relay"`, or a LAN / Tailscale kid saved with `relay {url, id, token}` (the parent app
@@ -909,6 +968,12 @@ while LAN HTTP or Relay WS/long-poll runs until the first P2P frame arrives. Gat
   mid-clip = nothing sent. /files (buttons `f:<id>` ->
   sendDocument, <= 50 MB) ; a document sent to the bot (<= 20 MB) is saved like a LAN upload (Download/KidGuard) /help /unlink.
   Rule edits go through `Guard.setRules` with `rev = max(now, rev + 1)`, so the page sees them as a newer rules object.
+  0.9.91: `/report` (read-only, menu button): this week (Monday..today) against last week from the page's own data (`HistDb.statsRange` days + `HistDb.trackDays`):
+  screen time total + per day + avg/day with the % change vs last week's avg, top 3 apps, avg unlocks/day, earliest / latest use, km + time moving, blocks / requests
+  (`TgLogic.report`, pure). `/mode` (panel, `Tg.runMode`): shows the running / planned timed mode (`rules.mode`, "Đang: Ốm tới 20:00" / "Đã hẹn: Nghỉ hè 1/6–31/8"); buttons `c:mode off`
+  (rules `mode` removed) and `c:mode <sick|weekend|school|exams|summer|trip> 0|1` = the page's built-in template (same fields: limit, bedtime, schedules; the parent's own templates live in the
+  browser, not on the phone) laid over the rules until 20:00 tonight (0, only while > 10 min ahead) or tomorrow (1); no date picking, no planned `from` from Telegram. Edits go through `editRules2` + `z:` Undo like /pause.
+  `/status` adds the lines that apply: mode, unlocks today, km + time moving today.
 - Buttons (TgLogic.menu/sub/statusKb/replyKb): /menu = inline panel of every command; callback data `c:<command line>` runs it,
   `n:<panel>` (main, bonus, pause, limit, bed, rec, clip) swaps the panel in place (editMessageText), `r:status` refreshes /status in place.
   A persistent reply keyboard (Status, Location, More time, Lock, Menu) is sent on /start, /help and link; its labels (vi or en) map back
@@ -949,6 +1014,8 @@ while LAN HTTP or Relay WS/long-poll runs until the first P2P frame arrives. Gat
 - Alerts, every Guard tick, each id once (`tgSeen`, last 80, SOS and requests only; linking a chat marks the past as seen): every SOS (+ location),
   every request with buttons `ry:<id>:<min>` (bonus + `answer ok`) / `rn:<id>` (`answer` no), every event; a `tamper` event waits up
   to 10 s for its wrong-PIN photo and is sent as a photo.
+  0.9.91 texts + buttons per kind (`TgLogic.alertText`): `unusual` ("YouTube hôm nay dùng 3h00, thường 20m") and `watchOpen` get buttons `an:<pkg>` (block, same answer text as a new-app block) / `ig` (ignore: buttons removed);
+  `speed` gets a Google Maps link to `lat,lng`; none of the three joins a "N new alerts" digest. `speed` is IMPORTANT (rings, passes /quiet important: safety, 0.9.92); `unusual` / `watchOpen` are info (silent, hidden by /quiet important).
   Events (2026-11-20) come from the history sqlite (HistDb, the Nhật ký rows) with a row-id cursor `evAt` instead of `tgSeen`: sent in order, so a
   backlog of more than 50 (the prefs copy) is not lost; extras (`shot`) are read from the prefs copy by event id; a failure stops at that row (retry 30 s);
   the first tick after an update starts at the newest row. Check-ins are now written to HistDb too (they were prefs only).
@@ -968,7 +1035,7 @@ while LAN HTTP or Relay WS/long-poll runs until the first P2P frame arrives. Gat
 - DO storage: `tg` = `{chat, name, lang, at}` (linked), `tgCode` = `{code, exp, name, lang}` (pending), `tgSeen` = last 50 event ids sent.
 - On every `sync` with a state, the same moments as FCM, each id once (own dedupe list, <= 5 per sync, a retry never double-sends):
   `sos` < 6 h, `requests` < 1 h, events < 1 h of kind `newApp` or `tamper`. Plain text, no buttons; kid name + kind (+ minutes), no location,
-  note or app name. Telegram answers 403 (bot blocked) = unlinked.
+  note or app name. 0.9.91: also kinds `unusual`, `watchOpen`, `speed` with the event's own text (<= 200 chars, to Telegram only: FCM still gets kind only) + a Google Maps link for `speed`; the 5-per-sync cap and `tgSeen` are shared. Telegram answers 403 (bot blocked) = unlinked.
 
 ## App icons (v0.5)
 - LAN: `GET /api/icon?pkg=<pkg>&k=<token>` -> 96 px PNG drawn by the phone.
@@ -1054,7 +1121,8 @@ Rules, NEW optional fields (phone ignores bad entries; limits enforced on the ph
 ```jsonc
 {
   "chores": [{"id": "c1", "name": "Rửa bát", "min": 20}],   // max 20; id [\w-]{1,16}; name <= 40 chars; min 5..120
-  "zones":  [{"id": "z1", "name": "Nhà", "lat": 21.03, "lng": 105.85, "r": 150}]  // max 10; r 50..2000 m
+  "zones":  [{"id": "z1", "name": "Nhà", "lat": 21.03, "lng": 105.85, "r": 150, "wifi": ["a4:2b:b0:11:22:33"]}]  // max 10; r 50..2000 m; wifi (0.9.90, optional, <= 5 BSSIDs, normalised lower-case, omitted when empty)
+  "speedAlert": 0,   // 0.9.90 km/h, 0 = off (else 20..200; page presets 40 / 60 / 80): event `speed`, see "Zones / events"
 }
 ```
 - **Chores**: the child's "Xin thêm giờ" dialog offers the parent's chores ("Rửa bát +20 phút") besides the free form.
@@ -1064,7 +1132,7 @@ Rules, NEW optional fields (phone ignores bad entries; limits enforced on the ph
   "Bố mẹ đã đồng ý / chưa đồng ý" notification ("… Bố mẹ nhắn: <note>").
 - **Zones / events**: the phone checks each new location fix against `zones` (inside = distance <= r; leaving needs
   distance > r + 50 m so a fix at the edge doesn't flap); fixes with accuracy > 300 m are ignored and appends events. State NEW:
-  `"events": [{"id": "e1a2b3", "t": <ms>, "kind": "zoneIn|zoneOut|battery|newApp|clock|pairing|checkin|launcher|adminOpen|call|tsDown|tsUp|refused", "text": "Đã đến Nhà"}]`; a tamper event of a lasting condition also has `"key": "accoff|usageoff|home"` (see state `tamperOn`),
+  `"events": [{"id": "e1a2b3", "t": <ms>, "kind": "zoneIn|zoneOut|speed|battery|newApp|unusual|watchOpen|clock|pairing|checkin|launcher|adminOpen|call|tsDown|tsUp|refused", "text": "Đã đến Nhà"}]`; a tamper event of a lasting condition also has `"key": "accoff|usageoff|home"` (see state `tamperOn`),
   newest last, at most 50, older than 7 days dropped. `text` is free text for people, in the child app's language
   (English or Vietnamese, from the phone / per-app language; the examples here are the Vietnamese ones). The same goes for
   log lines (`log[].m`; NEW `log[].k` = kind, the string id without `log_`: `pin_wrong`, `unlock`, `paired`, `tz`,
@@ -1074,11 +1142,20 @@ Rules, NEW optional fields (phone ignores bad entries; limits enforced on the ph
   `checkin`, `rules`; absent on older lines, pages show a plain dot) and error strings (`dnsError`, `update.err`, `ts.err`). Code must switch on `kind`, never parse `text`. Kinds:
   - `zoneIn` / `zoneOut`: "Đã đến <zone>" / "Đã rời <zone>" (`zone` field = zone id). First fix after a rules change
     only records where the phone is (no event).
+    Zone Wi-Fi (0.9.90, `zones[].wifi`): connected to a listed BSSID = inside that zone, GPS or not (`WifiZoneLogic`): checked every tick (zoneIn with no fix)
+    and at every fix (indoor GPS drift cannot fake a zoneOut while on that Wi-Fi). Losing the Wi-Fi is never zoneOut on its own: zoneOut still needs a GPS fix beyond r + 50 m
+    (a fix > 300 m is ignored, unless the Wi-Fi puts the child inside). BSSID needs ACCESS_FINE_LOCATION + location on (no NEARBY_WIFI_DEVICES); absent = zone by GPS only.
+  - `speed` (0.9.90, rule `speedAlert`): "Con đang đi từ 72 km/h trở lên (giới hạn 60)"; extra fields `kmh` (the slowest of the 3 readings), `lat`, `lng`. The speed is the fix's own
+    Doppler speed (`Location.getSpeed()`), never the distance between points; a fix counts only with accuracy <= 30 m and (API 26+) speed accuracy <= 2 m/s. History fixes come once per
+    `trackMin` step, too rare for 3 in a row, so one good fix over the limit starts a GPS burst (<= 20 s, 1 Hz) and the alert needs 3 good fixes in a row over the limit
+    (`SpeedLogic`). Fix without speed: 2-point speed only when the two fixes are 5..60 s apart, minus both accuracy radii (a lower bound). At most one alert per 30 min.
+    Needs `trackMin` > 0. Alert only: nothing to undo on release. Not IMPORTANT (FCM / log; Telegram: phone bot and the worker send it with a map link since 0.9.91).
   - `tsDown` / `tsUp`: "Tailscale mất kết nối <n> phút (<lý do>)" once per outage after >= 3 min down while Tailscale is expected on
     (keep-alive or set up by us) and was seen connected at least once; "Tailscale đã có lại sau <n> phút" when it returns (only after a
     `tsDown`). Log only: no Telegram / FCM / parent-app notification (`Events.NO_PUSH`, worker `pushNew`, `CheckJob`).
   - `battery`: "Pin còn <n>%" once when it drops to <= 15 % while not charging (re-armed after charging to >= 30 %).
   - `newApp`: "Đã cài <label>" when a new non-system app appears (also `apps[].new`).
+  - `unusual` / `watchOpen` (0.9.90): "<app>: hôm nay 1h30, thường 20m" / "<app>: mới cài hôm nay, đã dùng 45m" / "Con mở <app>"; extra fields `pkg`, `ms`, `avg` (see rule `unusualAlert` / `watchApps`).
   - `pairing` (v0.9.1): the child held "Mở ghép lại" on a paired phone with no PIN. Pairing opens 24 h later (state
     tick), unless a PIN is set before then.
   - `clock`: "Giờ máy bị đổi" on `ACTION_TIME_CHANGED` with a jump > 2 min versus elapsed time. v0.9.3: also "Múi giờ máy bị đổi: <tz>" on `ACTION_TIMEZONE_CHANGED`.
@@ -1181,7 +1258,7 @@ data. No "RAM cleaner" / killing background apps (they restart; costs battery) a
   installer / permission controller, `com.android.providers.*`, Bluetooth / NFC / keychain, and `Policy`'s protected apps.
 - **Command** `clearData {pkg}` (deliver-once): owner on Android 9+ = `DevicePolicyManager.clearApplicationUserData`; without
   Device Owner = `pm clear --user 0 <pkg>` through the self-adb shell (any Android 11+).
-  Result `"ok"` | `"not owner"` (no owner and no shell) | `"unsupported"` (owner, Android < 9) | `"protected"` (never-clear set or KidGuard) | `"failed"`.
+  Result `"ok"` | `"no adb"` (no owner and the self-adb shell could not open; kid < 0.9.97 said `"not owner"`) | `"unsupported"` (owner, Android < 9) | `"protected"` (never-clear set or KidGuard) | `"failed"`.
 - **Command** `clearCache {}` (short-lived, not PIN-gated: nothing is lost): every app's cache, `pm trim-caches 999G` via the
   self-adb shell in both modes; logins and data stay. Per app is impossible from shell (`pm clear --cache-only` is silently
   ignored for uid 2000 and hangs, API 34). Result `"ok"` | `"no adb"` | `"failed"`. Offered when **State** `clearCache: true` (self-adb usable: `SelfAdb.why` null / `wifi` / `wss`). **State** `apps[].mb` = appBytes + dataBytes
@@ -1367,21 +1444,95 @@ Only volume, brightness, screen timeout and Do Not Disturb; anything else goes t
   (SHA-256 of each). Fixed names: QR provisioning, setup scripts, install.html and both updaters use them; never rename them.
   No `.sha256` files and no versioned copies since 0.9.49 (apps <= 0.9.48 read `.sha256`: update those by hand).
 
+## History storage: no cap, export, clear (2026-12-07, owner: "cứ limit làm gì")
+- Owner rule: history is kept until the phone runs low on storage. `HistDb` (SQLite `kghist.db`) holds three tables: `h` (log lines + events), `trk`
+  (location `t, lat, lon, acc`, moved out of prefs `track`; the old 7 days / 3000 points cap is gone; one-time import of the prefs array, then the pref is removed;
+  `Track.shouldStore` unchanged) and `bat` (battery `t, pct, chg`, moved out of prefs `batLog`, 7 days cap gone). State keeps only its small tails
+  (`log` / `events` 50, `track` and `batLog` = today + yesterday): nothing in the state shape changes except the new `hist` field.
+- Storage guard (`HistGuard` in HistDb.kt, once a day and after every 500 writes): free space of the data partition below max(1 GB, 5 % of the partition) ->
+  oldest days deleted across all three tables, a day at a time, until free space is above the limit + 100 MB or only 7 days remain (a floor). Then: a kid notification
+  on the low-priority channel `histtrim` ("Bộ nhớ gần đầy: đã xoá lịch sử cũ nhất" / "Storage is almost full: oldest history deleted"), a log line and a parent event
+  `{"kind": "storeTrim", "text": "Bộ nhớ gần đầy: đã xoá lịch sử đến <yyyy-MM-dd> (<n> MB)"}` (the text is free text; the page may build its own from `hist.trim`).
+  At most one trim notice a day. `hist.warn` (below) is true while free space is under the limit, so the page can warn BEFORE anything is deleted.
+- State `hist` (every state, cached 10 min on the phone): `{"b": {"log": bytes, "ev": bytes, "trk": bytes, "bat": bytes}, "n": {same keys: rows},
+  "oldest": <ms of the oldest row, 0 = none>, "db": <file bytes>, "free": <MB free on the data partition>, "total": <MB>, "warn": bool, "trim": {"t": ms, "mb": freed, "from": "yyyy-MM-dd"}, "imp": {"t": ms, "add": {"log","ev","trk","bat"}, "bad": n}}`
+  (`trim` only after a guard trim, `imp` only after an import; each kept until the next). Sizes are estimates (row bytes), not file bytes. Missing `hist` = older phone.
+  Over the relay the field is part of the normal state (left out of the WS "something changed" hash).
+- Command `histClear {days: n (0..36500), kinds?: ["log","ev","trk","bat"]}` (code `hz`; worker `CMDS`, `ONCE` (destructive), `SHORT`; NOT PIN-gated, like `chatClear`):
+  deletes the rows OLDER than n days (n = 0 deletes everything of those kinds; default kinds = all four). Answers `ok` | `bad days` | `bad kinds`. The child's log gets
+  one line (`log_hist_clear`, "Bố mẹ đã xoá lịch sử cũ hơn n ngày"). The page sends a red confirm first.
+- Kind names (since 0.9.84 seven, see the addendum below; SMS has no store, the notification list is kid-local): `log` (log lines),
+  `ev` (events), `trk` (location points), `bat` (battery points), `chat`, `file`, `shot`. `kinds` = comma list on LAN (`kinds=log,trk`), array in commands; default = all seven for `histClear`, the six rows-only ones for export / import; unknown names -> `bad kinds`.
+- Backup file (one versioned JSON, streamed in and out): `{"v":1,"app":"kidguard-hist","kid":"<kid id>","from":ms,"to":ms,"at":ms,"kinds":["log","ev","trk","bat"],
+  "n":{"log":rows,"ev":rows,"trk":rows,"bat":rows},"tables":{"log":[{"t","k","m"}],"ev":[{"t","id","kind","text","zone?"}],"trk":[[t,lat,lon,acc]],"bat":[[t,pct,chg 0/1]]}}`.
+  The header (`v`, `app`, `kid`, `from`, `to`, `at`, `kinds`, `n`) is written BEFORE `tables` and is a few hundred bytes: the page reads the first 4 KB of a chosen
+  file locally (`File.slice(0, 4096)`, parse up to `"tables"`) to show which kinds and how many rows it holds, before uploading anything. `kinds` lists the tables that are in the file.
+- Export: LAN `GET /api/histexport?from=<ms>&to=<ms>&kinds=log,ev,trk,bat&fmt=json|gpx` streams the file (`Content-Disposition: attachment; filename=kidguard-history.json|.gpx`;
+  `from` default 0, `to` exclusive, default now). `gpx` = the `trk` rows only (view-only, GPX 1.1, one `<trk>` per local day, UTC `<time>`; no import). `kinds` empty -> 400 `bad kinds`.
+  Relay: command `histExport {fid, from, to, kinds?, fmt?}` (code `hq`; `SHORT`, not destructive): the phone writes the file to a temp file and pushes it on the file channel
+  (1 MB chunks, to = parent, name `kidguard-history.json` or, when not all kinds, `kidguard-history.<kind>+<kind>.json`; gpx: `kidguard-history.gpx`); the page polls `/file?to=parent`
+  like `tab-seen.js pullPage`, fetches `GET /file?fid&i` per chunk, then DELETE. Answers `ok` | `bad fid` | `bad kinds` | `empty` (no rows) | `too big` (estimate over 45 MB: ask a shorter range / fewer kinds).
+  A later failure (relay refuses, 50 MB) is a child log line like any file push failure; the page times out.
+- Import (restore, same phone after a reinstall or a new phone): merges, never replaces. LAN `PUT /api/histimport?kinds=trk,ev` (kinds default all; body = the file, streamed, <= 200 MB)
+  -> `{"added": {"log": n, "ev": n, "trk": n, "bat": n}, "bad": rows skipped as invalid}`; errors `{"error": "bad file"}` (not JSON / wrong `app` / `tables` before the header) or `{"error": "bad version"}`
+  (400); a file cut off half way answers 200 with `"error": "failed"` and the `added` so far (each 2000-row batch is committed). Only the requested kinds are read, other tables in the file are skipped.
+  Relay: no command. The page uploads the file on the shared-file channel (`POST /file?fid&i&n&to=kid&size&name=<name>` as for fileUp, name `kidguard-history.json` = all kinds in the file,
+  or `kidguard-history.<kind>+<kind>.json` = only those); the phone's `Files.pull` recognises that name (`HistImport.relayName`), merges and deletes it, and NEVER shows it in the shared folder.
+  The result is state `hist.imp` + the parent event `histImport` (below); the child's log gets one line. Dedupe: `log` / `ev` unique on (kind of row, `t`, `k`/`kind`, `id`), `trk` and `bat` unique on `t`;
+  the existing row wins; importing the same file twice adds 0. Rows are validated (`t` > 0 and not over a day in the future, lat -90..90, lon -180..180, pct 0..100, texts cut to 2000 chars).
+  Parent event `{"kind": "histImport", "text": "Đã khôi phục lịch sử: thêm 5230 dòng (nhật ký ..., sự kiện ..., vị trí ..., pin ...)"}` after a merge that added rows.
+- Free space and sizes are only a hint for the page; the phone never refuses a write for space (the guard deletes instead).
+- `release` / unpair: unchanged, `HistDb.wipe` deletes `kghist.db` (and with it all three tables).
+
+### 0.9.84 addendum: chat, files index, photos, notification list (2026-12-07, owner: "check xem còn giới hạn cứng nào có thể bỏ không, optimize cách lưu trữ")
+- Three more kinds, so SEVEN exist: `log, ev, trk, bat` + `chat` (family thread, table `chat`: `t, id (unique), f p|k, w who, x text, ai attachment file id, a attachment JSON or ""`; moved out of prefs `chat`, 100 cap gone),
+  `file` (shared-files index, table `file`: `id, i 0 in|1 out, n, z, t, m, s, l, c chat, u dur`; moved out of prefs `kgfiles` `idx`, 100 entries / 50 outbox cap gone) and `shot` (photo FILES: wrong-PIN `shots/` and remote `snaps/`, file-backed
+  with no table, time = the file's modified time; the 7 days / 20 cap is gone). Both prefs are imported once when `kghist.db` is opened (one transaction each, the pref goes after the rows are in).
+- Same rules as the others: no age / count cap; state `hist.b` / `hist.n` / `oldest` carry the three new keys (a kid < 0.9.84 has only four: the page lists the keys it finds); `histClear {days, kinds}` accepts all seven (default all seven);
+  the storage guard trims whole days over ALL of them: `file` rows go with the day's PRIVATE outbox files (kid -> parent copies in `filesDir/outbox`; their bytes count in `hist.b.file`), photo files of that day go, chat rows go.
+  Public copies are NEVER deleted by the guard or `histClear`: chat attachments in `Pictures/KidGuard` / `Download/KidGuard` and files a parent sent into `Download/KidGuard` are the family's archive (only the index row goes; the chat entry then shows the attachment as `gone`).
+  The kid's own notification list (`notiflog.db`, local only, never in a backup) lost its 60,000-row cap; it keeps the days the kid chose (7 / 30 / 90) and the storage guard trims it with the same day cut.
+- Backup: `EXPORT_KINDS` = `log, ev, trk, bat, chat, file`. `chat` rows are `{id, t, from, who, text, att?}`, `file` rows `{id, dir, name, size, at, st, mime, chat?, dur?}` WITHOUT `loc`; on import a `file` row comes back as `st: "gone"`, no location (the file itself is
+  not in the backup: a JPEG backup would be hundreds of MB). `shot` is never exported / imported: `kinds` containing it -> `bad kinds` (LAN 400, relay `bad kinds`). Import merge keys: `chat` unique on `id`, `file` on `id`. File name `kidguard-history.json` = every exportable kind in the file.
+  Import event text gained `chat` and `files` counts. `GET /api/files` and `GET /chat` page over SQLite (`before`, `n`, `more`); the kid screens show a window of 100 + a "show older" row.
+- Still capped on purpose (not history): transport and quota (LAN 200 MB, relay 50 MB, chunks, `MAX_TEXT` 500, `MAX_NAME`, the 1 GB intake total of a parent's files, state tails 30 / 50), dedupe / retry lists (relay drop ids 12, `cmds` 100, done ring, `RefuseHint` 6), `Support` reports 14 days (diagnostics),
+  remote-listen history 100 (`listenHist`, small, state tail 20: left for a later pass), `Events` prefs tail 50 (state tail only, the rows are in `h`), SMS (no store: read live from the system provider, pages of 50 are transport).
+- Storage: WAL (readers never wait for the writer), `auto_vacuum=incremental`, one index on every time column, fixed-shape rows as columns (a JSON blob only for the optional chat attachment). Measured with sqlite `dbstat` on 20,000 rows (table + indexes): `chat` 108 B/row
+  (33-char text), `file` 164 B/row (73 chars of name + mime + location), `trk` ~32, `bat` ~24, `log` ~32 + text. Chat / file writes run on the caller's thread (SQLite serialises them; a message must be readable at once); log / events / location / battery still use the one writer thread.
+
+### 0.9.85 addendum: screen-time days, kind `use`, `GET /api/stats` (2026-12-08, owner: "lưu thống kê mãi mãi")
+- Kind `use` (table `use`: `d` yyyy-MM-dd local day PRIMARY KEY, `j` compact JSON): one row per FINISHED local day, `{"ms": total ms of the kid's countable apps (not the protected ones, like state `history`),
+  "apps": {pkg: ms} (only > 0, biggest first), "h": [24 ints: minutes used in each local hour], "first": minutes since midnight of the first start | null, "last": minutes since midnight of the last end | null, "unl": unlocks of the day (0.9.90: KEYGUARD_HIDDEN events, SCREEN_INTERACTIVE without a lock screen; absent before 0.9.90 / API < 28)}`,
+  from `Usage.sessions` (HistDb `useTick`, Guard tick `histUse`, 15 min check, once a day after midnight; the first run backfills 30 days back, whatever UsageStats still has - Android keeps ~7-10).
+  Idempotent (replace per day); a day with no use is not stored; no usage access = nothing stored and retried. Today is never a row: computed live. Pref `useDone` = last stored day.
+- Same rules as the other kinds: in `hist.b` / `hist.n`, `histClear {days, kinds}` (`kinds` default now includes `use`; older than n days by day key), backup `EXPORT_KINDS` (rows `{"d", "ms", "apps", "h", "first", "last"}`, merge unique on `d`, existing wins).
+  The storage guard does NOT trim `use` (about 300 B a day).
+- Endpoint LAN / Tailscale `GET /api/stats?from=yyyy-MM-dd&to=yyyy-MM-dd` (to default today; <= 400 days, else `400 {"error":"bad range"}`) ->
+  `{"days": [{"d": "2026-12-07", "ms": 9000000, "apps": {"com.x": 6000000}, "h": [0,..24 ints..], "first": 450, "last": 1290, "unl": 62, "blk": 3, "req": 1, "reqOk": 1, "bat": {"chg": 95, "low": 1, "min": 12}}]}`
+  oldest first, only days with any data (use, lock lines, requests or battery points). `blk` = log lines of kind `suspended` ("Locked: ..."), `req` = kind `more` ("Asked for more time", every request kind),
+  `reqOk` = kind `answer_yes` (parent said yes; written since 0.9.85, so older days say 0). `bat` (omitted without points): `chg` minutes charging (a charging point counts until the next, at most 90 min),
+  `low` times it fell to <= 15 %, `min` lowest %. SQL by day range, today live. Missing route = kid < 0.9.85 (NEED).
+- Relay (no `/stats` route, like `/track`): the `logday` channel with the key `stats:<from>:<to>` instead of a day: parent `POST /c/<id>/logday {"day": "stats:2026-01-01:2026-12-08"}`, poll `GET /c/<id>/logday?day=stats:...`
+  until `logday.at >= asked`; the phone PUTs `{"day": key, "days": [...same as LAN...]}` (over ~150 KB the per-day `apps` are cut to the top 5). The worker's `dayOk` accepts both shapes (an old worker answers 400 `bad day`).
+
 ## Log history, the "Nhật ký" tab (after 0.9.14)
-- The phone keeps every log line and event 90 days / 30,000 rows (`HistDb.kt`, SQLite `kghist.db`, table `h`, index on `t`;
-  pure part `HistLogic.kt`); rows older than that go hourly. The 50 + 50 rows already in prefs are imported once when the
+- The phone keeps every log line and event with NO age or row cap (2026-12-07; was 90 days / 30,000 rows; `HistDb.kt`, SQLite `kghist.db`, table `h`, index on `t`;
+  pure part `HistLogic.kt`); only the storage guard below deletes old rows. The 50 + 50 rows already in prefs are imported once when the
   file is created. Writes are queued on a background thread. A successful `release` deletes the file.
 - State is unchanged: `"log"` and `"events"` still carry only the latest 50 each (older pages keep working from them).
-- One day, in the phone's time zone: LAN `GET /api/logday?day=2026-11-10` -> `{"day", "days": {"yyyy-MM-dd": rows, ...last 90 days,
+- One day, in the phone's time zone: LAN `GET /api/logday?day=2026-11-10` -> `{"day", "days": {"yyyy-MM-dd": rows, ...every stored day,
   only days with rows}, "ev": [event objects], "lg": [log objects], "cut": false}`; ev / lg are shaped like state `events` / `log`,
   oldest first, at most 500 rows and 80 KB (the newest kept, `cut: true`). A bad day -> 400 `{"error":"bad day"}`.
   Plus (2026-11-16) `"use": {"p": [package], "s": [[index into p, start s, end s], ...]}`: each time an app was in front that
   day, seconds from the day's local midnight, oldest first (pieces <= 10 s apart joined, < 3 s dropped, the home app left out,
   newest 600 kept). From Android's usage events, which the phone keeps ~7-10 days: an older day has `s: []`. No usage access = no `use`.
+  Plus (2026-12-07) `"trk": [[t, lat, lon, acc(, kmh)], ...]` = that day's location points (oldest first, at most 1500: still evenly thinned, `"trkCut": true`),
+  `"tdays": {"yyyy-MM-dd": {"n", "km", "mv"}}` (`mv` = ms on the move, kid 0.9.88: day span minus stops of >= 5 min within 100 m, like the page) (every day with location points, same as `/track?summary=1`) and `"bat": [[t, pct, charging 0/1], ...]`
+  (that day's battery points, at most 400). Missing `trk` = older phone (use state `track` / LAN `/track`). The worker keeps `MAX_LOGDAY` = 160 KB per day (was 100 KB).
 - Relay, same shape as "Device health": parent `POST /c/<id>/logday {"day"}` asks and gets `{"logday": <last stored copy of that day +
   "at"> | null, "asked": <worker ms>, "seen": ms}`; `GET /c/<id>/logday?day=` only reads. While asked (< 2 min, memory, up to 8 days)
   the sync reply has `"logday": "<day>"` (one day per sync); the phone then `PUT /c/<id>/logday` with the answer above (413 over
-  100 KB, 400 bad day), which clears that ask. The worker keeps the last 4 days stored. The page shows the stored copy at once and polls
+  160 KB, 400 bad day), which clears that ask. The worker keeps the last 4 days stored. The page shows the stored copy at once and polls
   `GET` every 3 s (max ~75 s) until `logday.at >= asked`. Not a command: nothing in the queue or the whitelist.
 - Page: day strip counts come from `days`; an old phone / worker (404) falls back to the state's rows kept in localStorage.
 
@@ -1389,8 +1540,8 @@ Only volume, brightness, screen timeout and Do Not Disturb; anything else goes t
 - **State** `health: {score, limited, at, checks[]}`. `score` 0-100 = 100 minus the weight of every failed check (`HealthLogic`, honest: no fake
   "speed up %", no virus scan). `checks[] = {id, ok, w, fix, v}`: `w` = points lost (0 when ok), `fix` = the page can fix it with one command,
   `v` = value (count / MB / % / days). A check whose value is unknown on this phone is left out. Ids: `devOpts` (fix `devOff`), `installs` (owner only:
-  DISALLOW_INSTALL_UNKNOWN_SOURCES / INSTALL_APPS not set), `admins` (device admins besides KidGuard), `sideload` (user apps not from a store;
-  installer via `getInstallSourceInfo`), `patch` (security patch older than 180 days), `storage` (free < 20 %), `cache` (>= 200 MB, fix `clearCache`),
+  DISALLOW_INSTALL_UNKNOWN_SOURCES / INSTALL_APPS not set), `admins` (device admins besides KidGuard), `doh` (unmanaged browsers bypassing web filter while `safeDns`/`webBlock`/`noIncognito` is on), `guest` (basic mode: secondary/guest user detected), `sideload` (user apps not from a store;
+  installer via `getInstallSourceInfo`), `store` (since 0.9.99: Play Store installed but disabled; no fix command, the page says how), `patch` (security patch older than 180 days), `storage` (free < 20 %), `cache` (>= 200 MB, fix `clearCache`),
   `bg` (user apps allowed to run in the background, >= 10, fix `bgLimit`; needs the self-adb shell), `battery` (< 15 % and not charging).
   `limited` = apps whose background running we switched off (`Store.bgLimited`). `sideload` / `bg` are measured on a thread at most every 10 min, so
   they are missing from the first state after start. `at` = when (ms, 0 = not yet).
@@ -1450,7 +1601,7 @@ Code: `Files.kt` (Android), `FilesLogic.kt` (pure: names, caps, listing JSON; `F
 - Names: rejected (400 `bad name`) with any `/` `\`, control char, `.` / `..` or blank; else `<>:"|?*` -> `_`, leading
   dots dropped, spaces collapsed, cut to 120 chars keeping the extension; a clash becomes `a (1).pdf`.
 - Caps: LAN 200 MB a file (413 `too big`, checked from Content-Length before reading), relay 50 MB; 507 `no space`
-  when the phone would keep < 50 MB free; index 100 entries, outbox 50 files (oldest dropped).
+  when the phone would keep < 50 MB free; the index (HistDb table `file`, 0.9.84) has no count cap: neither index rows nor private outbox files are dropped by count (old: 100 entries / 50 outbox files), only by the storage guard or `histClear` ("History storage"). The 1 GB intake total for a parent's non-chat files (`quota`) stays, and counts only files that are not `gone`.
 - parent -> kid lands in the public `Download/KidGuard/` (MediaStore.Downloads on API 29+; on 26-28 the file API
   with `WRITE_EXTERNAL_STORAGE`, `maxSdkVersion` 28, granted by the Device Owner in `Policy.apply`; basic mode without
   that grant falls back to the app's own external `Download/KidGuard`). The kid gets "Bố mẹ gửi: <name>"; the tap goes
@@ -1461,7 +1612,7 @@ Code: `Files.kt` (Android), `FilesLogic.kt` (pure: names, caps, listing JSON; `F
   `filesDir/outbox/<id>` before the activity finishes: no URI permission is kept.
 
 ### LAN (token `X-KG-Token`, `?k=`, or the on-device admin cookie; same check as every `/api` route)
-- `GET /api/files` -> `{"files": [entry…], "maxLan": 209715200, "maxRelay": 10485760}`.
+- `GET /api/files[?before=<at ms>&n=<1..200>]` (0.9.84: pages over HistDb, default newest 100; `before` = `at` of the oldest row already shown) -> `{"files": [entry…], "more": bool, "maxLan": 209715200, "maxRelay": 10485760}`.
 - `PUT /api/files/<url-encoded name>` (body = the file, Content-Length required, streamed to storage by `Http.kt`, never
   buffered) -> `{"file": entry}`; errors `{"error": "bad name|too big|length required|incomplete|no space|failed"}`.
 - `GET /api/files/<id>` -> the bytes, always `application/octet-stream` + `Content-Disposition: attachment` (a kid's
@@ -1685,6 +1836,14 @@ when pairing their own phone (`/api/pair`), so it follows the parent from previe
   `bedByDay` = `[]` or exactly 7 strings Mon..Sun = the night STARTING that day, each `"HH:mm-HH:mm"` or `""` (no bedtime; early-morning minutes
   belong to the previous day's entry; any bad entry drops the whole list); `oneMore` bool (default true: the child may take +1 minute once per lock period);
   `lostOn`, `lostMsg` (<= 200), `lostPhone` (<= 20), `lostLock` / `lostRing` bool (0.9.21, default true: lock on enter + every unlock / the 15-minute alarm; locating every 5 min is always on).
+  `watchApps` [pkg] (0.9.90, default []): apps the parent is told about the first time the child opens them each day (event `watchOpen`).
+  Alert only: nothing to undo on release. `unusualAlert` bool (0.9.90, default true): event `unusual` once per app per day for an app used
+  >= 3x its average of the previous 7 days (stored `use` rows, days without data = 0) and >= 60 min today, or an app first installed today and
+  used > 30 min (`UnusualLogic`). Both events carry `pkg`; `unusual` also `ms` (today) and `avg` (7-day average ms); `text` is the human line.
+  Not in the AI-locked list: an AI may edit them. Relay: normal events, same FCM / Telegram path as `newApp` (the Telegram worker also sends `unusual` / `watchOpen` / `speed` since 0.9.91).
+  `urgentOpen` bool (0.9.82, default true): the child may "Mở gấp app" on the KidGuard screen / the "won't open" notification:
+  the picked app is laid over `accPause` / `devPause` / `tcpPause` / `vpnPause` (effective rules only, never the base the page edits)
+  for 30 min, 2 a day, never a blocked app, a browser, a launcher, an app store, Settings or KidGuard. Off = an open window ends at once.
 - 0.9.21 rules `msgs`: the parent's saved quick messages, list of strings (<= 12, each <= 120, blanks / repeats dropped). Edited in the message sheet of the page ("Lưu làm mẫu"), listed by the watch's "Nhắn" (built-in texts when empty); sent as an ordinary `message{text}` command.
 - **Grant** (`Grant.apply`): `now.why` "" or "daily" raises today's `bonusMin`; anything else sets `passUntil = max(now, passUntil) + min`.
 - **State** `now: {why, until, name}` (why: lost > paused > schedule > bedtime > daily; "pass"/"code" while a pass / Authenticator unlock is in force; `until` ms, 0 = unknown);
@@ -1692,7 +1851,7 @@ when pairing their own phone (`/api/pair`), so it follows the parent from previe
 - **Requests** (`requests[]`, at most one open): `{id, at, t(=at), remindAt, kind: "time"|"app"|"web", min, note, chore?, tpl?, pkg?, app?}`. Kind "web" (0.9.24): the child shared a link to KidGuard (`ShareWebActivity`, SEND text/plain); `app` = the host. Yes = the parent side adds the host to `webAllow` and drops it from `webBlock` (page `reqApprove`, parent app `Logic.approveWebRules`, Telegram `TgLogic.approveWeb`), then `answer {req, ok}`. A new ask while one is open = remind (same id, `remindAt` = now,
   rate-limited to 5 min, raises an `request` event whose dedup key is `r:<id>:<remindAt>`). Dropped on the first tick of a new local day. `answer {req, ok, min?, note?, always?}`: for kind "app" the parent side edits `approved`/`blocked`.
 - **Events**: `lost` (on/off), `sim` (state/operator/carrier changed; no ICCID: a swap inside the same carrier is not seen), `released` (before teardown, one relay sync + Telegram tick), `releaseFail`,
-  `oneMore` (info), `tamper` (basic mode: uninstall/turn-off page, clock page, accessibility off, reboot; rate-limited 10 min per key, 60 min for accessibility off). `Events.important`: sos, tamper, lost, request.
+  `oneMore` (info), `tamper` (basic mode: uninstall/turn-off page, clock page, accessibility off, reboot; rate-limited 10 min per key, 60 min for accessibility off). `urgent` (important, 0.9.82: the child opened an app urgently, protection paused while it is open). `Events.important`: sos, tamper, lost, request, word, watchTg, urgent.
 - **Lost mode**: (when `lostLock`) `lockNow` on enter and on every `USER_PRESENT` (basic: message card); lock-screen info = `lostMsg · lostPhone`; fix every 5 min; alarm 5 min every 15 until `ringStop` or lost off; `release` clears it.
 - **Release**: event `released`, one final relay sync, then `POST /c/<id>/forget` with the kid token, then teardown (a failed release raises `releaseFail`).
 - **PIN counters**: PIN / Authenticator code typed on the child phone (on-device admin) use their own counter + lockout; remote attempts keep `pinFails`/`pinLock`.
@@ -1751,7 +1910,7 @@ Pairs a watch with a kid by a 6-digit code. Worker routes (relay only, no phone 
 
 ## Family chat (2026-11-17, `guard/ChatLogic.kt`, `Store.chat/addChat`, `ui/ChatActivity.kt`)
 One text thread per child phone, both directions. No new endpoint and no new command: it rides on the existing `message` command and on `state`.
-- State `"chat": [{"id": "a1b2c3d4", "t": <ms>, "from": "p"|"k", "who": "Mẹ", "text": "..."}]`, newest last, the last 30 (the phone keeps the last 100 in prefs `chat`). `from` "p" = a parent, `who` = the parent's name (relay: the `by` the worker stamps; LAN / Telegram: ""), "k" = the child (`who` ""). Text <= 500 chars, control characters dropped.
+- State `"chat": [{"id": "a1b2c3d4", "t": <ms>, "from": "p"|"k", "who": "Mẹ", "text": "..."}]`, newest last, the last 30 (the phone keeps the WHOLE thread, no cap, in HistDb table `chat` since 0.9.84; older pages: `GET /chat?before=&n=` / `chatPull`). `from` "p" = a parent, `who` = the parent's name (relay: the `by` the worker stamps; LAN / Telegram: ""), "k" = the child (`who` ""). Text <= 500 chars, control characters dropped.
 - Parent -> child: `message{text}` (`SHORT`, 10 min on the relay). The phone now also appends it to the thread; an empty text answers `failed: empty`. A re-delivered command is deduped by its id (`markCmd`), so it is not added twice. Not in `ONCE` on purpose (not destructive).
 - Child -> parent: written on the phone only (`ChatActivity`: tile "Nhắn bố mẹ" on the KidGuard screen, "Trả lời" button of a parent message). It also adds the event `{"kind": "chat", "text": <first 120 chars>}`, so the normal event paths carry it: state `events`, relay `pushNew` (FCM `{kind: "ev", ek: "chat"}` with no text), parent app "<kid>: <text>" notification. Telegram does not forward chat (the relay only sends newApp / tamper / SOS / requests).
 - Clear (2026-11-17): command `chatClear` (no fields). Phone: `Store.clearChat()` (thread + unread marks), child log line `log_chat_cleared` ("Bố mẹ đã xoá lịch sử chat"), the "message" notice (id 3) cancelled; answer `ok`. Both sides then see an empty thread (state `chat: []`). Worker: `CMDS`, `ONCE` (destructive: kept until acked, 1 h window) and `SHORT` (10 min). Not PIN-gated (`CmdGate.GATED` unchanged: it cannot take the phone away from the parents, and the page asks with a red confirm first). The child has no way to clear.
@@ -1817,3 +1976,28 @@ Owner decision: reading the child's content is allowed ONLY with clear disclosur
   - `POST /auth/logout {}` -> `{ ok: true }` (revokes current session)
 - Rule `hideApp` (boolean, default `true`): auto-hides KidGuard's launcher icon alias (`dev.kidguard.LauncherIcon`) on the child phone after setup completes; always restored on `release`.
 
+## Sticky notes (ghi chú nổi, kid 0.9.96, owner 2026-12-10)
+Small notes floating over every app on the kid's phone (accessibility overlay windows, `K/remote/Sticky.kt`; no new permission). One
+mechanism for: a parent message that should not take the whole screen, a note the parent pins for the kid, the kid's own todo/study note.
+- Note object (phone `Notes` store, prefs key `sticky`, max 6; NOT the launcher kid notes, which already use state `notes`; oldest kid note dropped first, then refuse):
+  `{"id": "8 hex", "by": "p"|"k", "who": "Mẹ" (parent name, by p), "text": "<= 500 chars, lines; a line '- [ ] x' / '- [x] x' is a todo the kid can tick",
+    "color": "yellow"|"pink"|"blue"|"green"|"purple", "x": 0..1, "y": 0..1, "w": 0..1, "h": 0..1 (fractions of the screen; w 0.3-0.9, h 0.1-0.45; clamped),
+    "min": false (collapsed to a 48 dp chip), "on": true (shown; false = kept in the list, not floating), "at": ms, "upd": ms}`
+- Command `note` (relay + LAN, not deliver-once: `set` is idempotent by id):
+  `{"type": "note", "op": "set", "note": {id?, text, color?, x?, y?, w?, h?, on?}}` (no id = new, phone picks id; position fields kept from the
+  phone's copy when left out: the kid moved it; `"media": null` = remove the media) | `{"type": "note", "op": "del", "nid"}` (`nid`, not `id`: `id` is the relay command id) | `{"type": "note", "op": "clear"}` (parent notes only).
+  Parent can edit/delete any note (kid notes too); log line `log_note` on set/del by a parent.
+- `min` = docked: no window of its own; all docked notes sit behind ONE shared round button (count badge, over every app, drag, snaps to the left/right edge, tap = list of docked notes + "Hiện tất cả" / "Ẩn tất cả", drop on the bottom trash = hide all = `on:false`). Each note's top bar has one "⋯" menu (dock, hide, edit + delete for own notes). No note on = no button.
+- Phone prefs `stickyBtn` = `{"side":"l"|"r","y":0..1}` (where the shared button sits; phone-only, not in the state).
+- State: `"sticky": [note, ...]` (whole list, every state build). Ticking a todo / moving / resizing on the phone updates `upd`.
+- Overlay rules (Poco incident 2026-11-15): width/height set as fields, FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL, size checked after layout
+  (bigger than 45% of the screen area or 0 -> that window is removed, log line), hidden while the keyguard is locked and while KidGuard's own
+  block screen / lock is up, no window when accessibility is off (notes just wait). Tap = expand/collapse, drag the top bar = move,
+  drag the corner = resize, tap a todo = tick, "✎" opens `NoteActivity` (kid edits text; parent notes: kid can only tick/move/collapse/hide).
+- Media (owner: "ko chỉ text mà support cả ảnh, video, web"): optional `"media": {"kind": "img"|"video"|"web", "fid": "<file id>" (img/video:
+  a parent -> kid file sent through "Shared files" first, the note waits for it to be delivered, then shows it from the saved file) | "url": "https://..." (web)}`.
+  Kid notes: `img` / `video` from the kid's own picker only. `web`: parent notes only, and the URL still goes through the web rules
+  (blocked site -> the note shows "Trang này đang bị chặn"); the overlay WebView never navigates off that site's host (links open nothing).
+  Video: muted, tap to play/pause, no autoplay sound. Media box keeps the note's size limits.
+- Kid home (owner): quick create/manage from the launcher (menu / control center -> `NoteActivity` list; Today notes card "Ghim lên màn hình").
+- Home flavor: kid's own notes work if the accessibility service exists there; else the list lives in the launcher only.

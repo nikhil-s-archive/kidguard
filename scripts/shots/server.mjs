@@ -59,13 +59,40 @@ function stateOf(name) {
   if (rulesOf[name]) f.rules = rulesOf[name];
   f.t = NOW - 18e3;
   if (name === "bin") f.track = trackOf().filter(p => p[0] >= midnight.getTime() - U.d);
+  if (name === "bin") f.batLog = batLogOf(f.battery, f.charging);
+  if (name === "bin" && !f.timetable) f.timetable = ttOf();
   return f;
 }
+// Kid Home timetable (TimetableLogic.forParent): Mon-Fri mornings, two afternoons, default bells
+function ttOf() {
+  const g = (t0, n) => Array.from({ length: n }, (_, i) => { const s = t0 + i * 50 + (i >= 2 ? 15 : 0); return [s, s + 45]; });
+  const A = ["Toán", "Tiếng Việt", "Anh", "Khoa học", "Đạo đức"], B = ["Tiếng Việt", "Toán", "Thể dục", "", "Âm nhạc"];
+  const days = {}; for (let d = 1; d <= 5; d++) days[d] = { am: (d % 2 ? A : B).slice(0, d === 3 ? 4 : 5), pm: d === 2 || d === 4 ? ["Mĩ thuật", "Tin học"] : [] };
+  return { days, bells: { am: g(420, 5), pm: g(810, 3) } };
+}
+// battery since yesterday 0:00 (BatLog.kt points [t, pct, charging]): charged overnight, drained by day, a top-up in the
+// evening, off 1:00-3:00 (a gap in the line), unplugged at 7:00 and draining to the fixture's level now
+function batLogOf(now, chg) {
+  const y = midnight.getTime() - U.d, out = [], at = (h, p, c) => out.push([Math.round(y + h * 36e5), p, c]);
+  for (let h = 0; h < 7; h += 0.5) at(h, 100, 1);
+  for (let p = 99; p >= 22; p--) at(7 + (99 - p) * 13.5 / 77, p, 0);
+  for (let p = 23; p <= 100; p++) at(20.5 + (p - 23) * 3.5 / 77, p, 1);
+  at(25, 100, 1); at(27, 100, 1); for (let h = 27.5; h < 31; h += 0.5) at(h, 100, 1);
+  const end = (NOW - y) / 36e5;
+  for (let p = 99; p >= now; p--) at(31 + (99 - p) * (end - 31.2) / Math.max(1, 99 - now), p, chg ? 1 : 0);
+  return out;
+}
+
 // today's walk: waypoints (minutes since midnight) + a few metres of jitter, deterministic
 function trackOf() {
   const pts = readFix("track").points;
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5;
-  return pts.map(([min, lat, lng]) => [midnight.getTime() + min * U.m, +(lat + rnd() * 0.00006).toFixed(5), +(lng + rnd() * 0.00006).toFixed(5), 12 + Math.round(Math.abs(rnd()) * 20)]);
+  const out = pts.map(([min, lat, lng]) => [midnight.getTime() + min * U.m, +(lat + rnd() * 0.00006).toFixed(5), +(lng + rnd() * 0.00006).toFixed(5), 12 + Math.round(Math.abs(rnd()) * 20)]);
+  // one GPS spike (2 km off for 30 s, kid 0.9.95 page draws it as an odd point) and GPS speed on a few moving points
+  const i = Math.floor(out.length / 3), a = out[i];
+  if (a && out[i + 1]) out.splice(i + 1, 0, [a[0] + 30000, +(a[1] + 0.018).toFixed(5), a[2], 56]);
+  out.forEach((p, j) => { if (j % 4 === 1 && p[3] < 30) p.push(18 + j % 9); });
+  return out;
 }
 
 // ---- generated pictures --------------------------------------------------------------
@@ -137,7 +164,25 @@ function serve(name) {
       if (a === "/logday") {   // one day of Nhật ký + app sessions (`use`): today 07:30 -> 16:20, the state's apps in turn
         const s = st(), day = u.searchParams.get("day") || "", apps = (s.apps || []).filter(x => x.ms > 0).slice(0, 6).map(x => x.pkg);
         const ses = []; for (let i = 0, t = 27000; t < 58800 && apps.length; i++) { const d = 60 + (i * 397) % 1500; ses.push([i % apps.length, t, t + d]); t += d + 120 + (i * 211) % 900; }
-        return json({ day, days: { [day]: (s.events || []).length + (s.log || []).length }, cut: false, ev: (s.events || []).slice().reverse(), lg: (s.log || []).slice().reverse(), use: { p: apps, s: ses } });
+        const y0 = new Date(Date.now() - 864e5).setHours(0, 0, 0, 0), d0 = new Date(day + "T00:00").getTime();   // bat: yesterday's curve moved to that day
+        const bat = batLogOf(40, false).filter(q => q[0] >= y0 && q[0] < y0 + 864e5).map(q => [q[0] - y0 + d0, q[1], q[2]]);
+        return json({ day, bat, days: { [day]: (s.events || []).length + (s.log || []).length }, cut: false, ev: (s.events || []).slice().reverse(), lg: (s.log || []).slice().reverse(), use: { p: apps, s: ses } });
+      }
+      if (a === "/stats") {   // kid >= 0.9.85: per-day stats, made up from the date (every 9th day has no data)
+        if (name !== "bin") return json({ error: "nf" }, 404);
+        const days = [], pk = (st().apps || []).map(x => x.pkg).slice(0, 6);
+        for (let d = new Date(u.searchParams.get("from") + "T12:00:00"); d <= new Date(u.searchParams.get("to") + "T12:00:00") && d.getTime() < NOW; d.setDate(d.getDate() + 1)) {
+          const i = Math.round(d.getTime() / U.d), wk = (d.getDay() + 6) % 7 >= 5; if (i % 9 === 0) continue;
+          const h = Array.from({ length: 24 }, (_, x) => x < 7 ? 0 : x === 7 ? 12 : x < 14 ? (wk ? 18 : 3) + (i * x) % 7 : x < 17 ? 8 + (i + x) % 9 : x < 20 ? 14 + (i * x) % 11 : x < 22 ? 12 + (i % 5) * 4 : x === 22 ? (i % 3 ? 6 : 0) + (i % 4) * 3 : 0);
+          const ms = h.reduce((a, b) => a + b, 0) * 6e4, apps = {}; pk.forEach((p, j) => { apps[p] = Math.round(ms / [2.2, 4, 6, 9, 14, 30][j]); });
+          days.push({ d: d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"), ms, apps, h, first: 420 + (i % 5) * 12, unl: 30 + (i * 7) % 40, last: 1230 + (i % 6) * 10, blk: i % 4 === 0 ? 0 : (i * 7) % 9, req: i % 3, reqOk: i % 3 === 2 ? 1 : 0, bat: { chg: 60 + (i % 5) * 20, low: i % 7 === 0 ? 1 : 0, min: 9 + (i % 6) * 4 } });
+        }
+        return json({ days });
+      }
+      if (a === "/track" && u.searchParams.get("from")) {   // range (kid >= 0.9.83): today's walk copied back day by day, every 6th day empty, small shifts
+        const f = +u.searchParams.get("from"), to = +u.searchParams.get("to"), out = [];
+        for (let i = 0; i < 70; i++) { if (i % 6 === 5) continue; const sh = -i * U.d, j = i % 4 * 0.0004; for (const p of trackOf()) { const t = p[0] + sh + (i % 3) * 20 * U.m; if (name === "bin" && t >= f && t < to) out.push([t, +(p[1] + (i % 5 ? 0 : j)).toFixed(5), p[2], p[3]]); } }
+        return json({ track: out.sort((x, y) => x[0] - y[0]) });
       }
       if (a === "/track") return json({ track: name === "bin" ? trackOf() : [] });
       if (a === "/device") return json(resolve(readFix("device")));

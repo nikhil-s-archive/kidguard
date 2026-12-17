@@ -3,7 +3,7 @@
 // Runs independently of the 4 s state poll (refresh() never redraws the screen tab).
 // on: the kid the parent pressed "Start viewing" for (owner 2026-11-20: opening the tab must not start it; leaving the tab ends it)
 // k: the kid frames are being asked from now (screenStop tells that phone to stop at once)
-const scr = { rec: null, gen: 0, url: null, seq: 0, frames: [], lat: 0, liveT: null, view: true, fs: false, hud: true, err: "", msg: "", off: false, blob: null, idle: false, on: null, k: null, pc: null, dc: null, p2p: null, noP2p: "" };   // off: the last frame answer was "screen off"
+const scr = { rec: null, gen: 0, url: null, seq: 0, frames: [], lat: 0, liveT: null, view: true, fs: false, hud: true, err: "", msg: "", off: false, blob: null, idle: false, on: null, k: null, pc: null, dc: null, p2p: null, noP2p: "", q: (() => { try { return localStorage.getItem("kg_scr_q") || "auto"; } catch { return "auto"; } })(), aud: "off", audErr: "", aCtx: null, aGain: null, aDest: null, aNext: 0, aSt: null, aAc: null };   // off: the last frame answer was "screen off"
 // Nobody touched the page for 5 min: stop asking for frames (the kid's phone keeps capturing and uploading as long as we ask,
 // and its "a parent is watching" notice stays up). One button brings the picture back.
 const SCR_IDLE = 300000;
@@ -22,7 +22,11 @@ function screenStat() {
 }
 function showFrame(blob, lat) {
   const old = scr.url; scr.url = URL.createObjectURL(blob);
-  const img = $("#s-img"); if (img) img.src = scr.url;
+  const img = $("#s-img"), box = $("#s-box");
+  if (img) {
+    img.onload = () => { if (box && img.naturalWidth && img.naturalHeight) box.classList.toggle("land", img.naturalWidth > img.naturalHeight); };
+    img.src = scr.url;
+  }
   if (old) URL.revokeObjectURL(old);
   if (!scr.blob) { scr.blob = blob; screenCtl(); } else scr.blob = blob;
   scr.recDraw();
@@ -48,12 +52,149 @@ scr.recToggle = async () => {
   if (!img.naturalWidth || scr.rec) return;
   const cv = document.createElement("canvas"); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
   const cx = cv.getContext("2d"); cx.drawImage(img, 0, 0);
-  const r = vrec.start(cv.captureStream(10), vrec.name(cur, "screen"), () => { if (scr.rec === o) scr.rec = null; clearInterval(o.tick); scr.recBtn(); });
+  const vs = cv.captureStream(24);
+  const audTracks = scr.aud === "app" && scr.aDest ? scr.aDest.stream.getAudioTracks() : scr.aud === "mic" && scr.aSt ? scr.aSt.getAudioTracks() : [];
+  const stream = audTracks.length ? new MediaStream([...vs.getVideoTracks(), ...audTracks]) : vs;
+  const r = vrec.start(stream, vrec.name(cur, "screen"), () => { if (scr.rec === o) scr.rec = null; clearInterval(o.tick); scr.recBtn(); });
   if (!r) return;
   const o = Object.assign(r, { cv, cx, tick: setInterval(scr.recBtn, 1000) });
   scr.rec = o; actAt = Date.now(); scr.recBtn();
 }
 scr.blobOf = d => new Blob([d], { type: d[0] === 0x52 && d[1] === 0x49 ? "image/webp" : "image/jpeg" });
+scr.tuneSdp = sdp => {
+  const pt = (sdp.match(/a=rtpmap:(\d+) opus\/48000/i) || [])[1];
+  if (!pt) return sdp;
+  return sdp.replace(new RegExp(`a=fmtp:${pt} ([^\\r\\n]*)`), (m, p) => {
+    const o = {};
+    for (const kv of p.split(";")) { const [k, v] = kv.trim().split("="); if (k) o[k] = v; }
+    Object.assign(o, { stereo: "0", "sprop-stereo": "0", useinbandfec: "1", usedtx: "1", maxaveragebitrate: "32000" });
+    return `a=fmtp:${pt} ` + Object.entries(o).map(([k, v]) => k + "=" + v).join(";");
+  });
+};
+scr.adpcm = d => {
+  if (d.length < 5) return null;
+  const IDX = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
+  const STEP = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767];
+  let pred = d[0] | (d[1] << 8); if (pred & 0x8000) pred -= 0x10000;
+  let idx = Math.max(0, Math.min(88, d[2]));
+  const n = (d.length - 4) * 2, out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const code = (i & 1) === 0 ? d[4 + (i >> 1)] & 0x0f : (d[4 + (i >> 1)] >> 4) & 0x0f;
+    const step = STEP[idx];
+    let diff = step >> 3;
+    if (code & 4) diff += step;
+    if (code & 2) diff += step >> 1;
+    if (code & 1) diff += step >> 2;
+    pred += code & 8 ? -diff : diff;
+    if (pred > 32767) pred = 32767; else if (pred < -32768) pred = -32768;
+    idx = Math.max(0, Math.min(88, idx + IDX[code]));
+    out[i] = pred / 32768;
+  }
+  return out;
+};
+scr.audUnlock = () => {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  if (!scr.aCtx) {
+    try {
+      const ctx = new AC({ sampleRate: 24000 });
+      const gain = ctx.createGain(), dest = ctx.createMediaStreamDestination();
+      gain.connect(ctx.destination); gain.connect(dest);
+      scr.aCtx = ctx; scr.aGain = gain; scr.aDest = dest; scr.aNext = 0;
+    } catch { return; }
+  }
+  if (scr.aCtx && scr.aCtx.state === "suspended") try { scr.aCtx.resume().catch(() => {}); } catch {}
+};
+scr.audPlay = (rate, d) => {
+  if (scr.aud !== "app") return;
+  scr.audUnlock();
+  const ctx = scr.aCtx, pcm = scr.adpcm(d);
+  if (!ctx || !pcm || !pcm.length) return;
+  try {
+    const ab = ctx.createBuffer(1, pcm.length, rate || 24000);
+    ab.copyToChannel(pcm, 0);
+    const src = ctx.createBufferSource();
+    src.buffer = ab; src.connect(scr.aGain);
+    const now = ctx.currentTime;
+    if (!scr.aNext || scr.aNext < now || scr.aNext - now > 0.25) scr.aNext = now + 0.045;
+    src.start(scr.aNext);
+    scr.aNext += ab.duration;
+  } catch {}
+};
+scr.audStop = () => {
+  scr.aNext = 0; scr.aSt = null;
+  if (scr.aAc) { try { scr.aAc.abort(); } catch {} scr.aAc = null; }
+  const au = $("#s-aud");
+  if (au) { try { au.pause(); } catch {} au.srcObject = null; }
+  if (scr.aCtx) { try { scr.aCtx.close(); } catch {} scr.aCtx = null; scr.aGain = null; scr.aDest = null; }
+};
+scr.lanAudStart = async (k, gen) => {
+  if (scr.aAc) { try { scr.aAc.abort(); } catch {} scr.aAc = null; }
+  if (!k || k.via !== "lan" || scr.aud === "off" || (scr.dc && scr.dc.readyState === "open")) return;
+  const ac = typeof AbortController === "function" ? new AbortController() : null;
+  scr.aAc = ac;
+  try {
+    const r = await fetch(base(k) + "/screen-audio?mode=" + encodeURIComponent(scr.aud), { headers: { "X-KG-Token": k.token }, cache: "no-store", signal: ac ? ac.signal : undefined });
+    if (!r.ok || !r.body) { const j = await r.json().catch(() => ({})); scr.audErr = j.error || "audio failed"; screenCtl(); return; }
+    scr.audErr = ""; screenCtl();
+    const rd = r.body.getReader();
+    let buf = new Uint8Array(0);
+    while (scr.aAc === ac && scr.gen === gen && scr.aud !== "off" && !(scr.dc && scr.dc.readyState === "open")) {
+      const { value, done } = await rd.read();
+      if (done) break;
+      if (!value || !value.length) continue;
+      const nb = new Uint8Array(buf.length + value.length); nb.set(buf); nb.set(value, buf.length); buf = nb;
+      while (buf.length >= 4) {
+        const len = ((buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3]) >>> 0;
+        if (!len || len > 65536) { buf = new Uint8Array(0); break; }
+        if (buf.length < 4 + len) break;
+        const pkt = buf.subarray(4, 4 + len); buf = buf.subarray(4 + len);
+        if (pkt.length >= 2) {
+          const hn = (pkt[0] << 8) | pkt[1];
+          let hd = {}; try { hd = JSON.parse(new TextDecoder().decode(pkt.subarray(2, 2 + hn))); } catch {}
+          if (hd.a && pkt.length > 2 + hn) scr.audPlay(hd.a, pkt.subarray(2 + hn));
+        }
+      }
+    }
+  } catch (e) { if (!ac || !ac.signal.aborted) { scr.audErr = "audio stalled"; screenCtl(); } }
+  finally { if (scr.aAc === ac) scr.aAc = null; }
+};
+scr.lanParms = rtt => scr.q === "hd" ? [1080, 78] : scr.q === "sd" ? [720, 62] : scr.q === "low" ? [540, 48]
+  : rtt < 110 ? [960, 75] : rtt < 250 ? [780, 65] : [600, 54];
+scr.hasAppAud = () => !(st && +st.sdk > 0 && +st.sdk < 29);
+scr.audErrText = e => e ? tc("scr.ae.", e.replace(/ /g, "_"), errText(e)) : "";
+scr.setQ = q => {
+  scr.q = q; actAt = Date.now();
+  try { localStorage.setItem("kg_scr_q", q); } catch {}
+  if (scr.dc && scr.dc.readyState === "open") try { scr.dc.send(JSON.stringify({ t: "q", v: q })); } catch {}
+  screenCtl();
+};
+scr.setAud = m => {
+  if (m !== "off") scr.audUnlock();
+  const prev = scr.aud;
+  scr.aud = m; scr.audErr = ""; actAt = Date.now();
+  if (scr.aAc) { try { scr.aAc.abort(); } catch {} scr.aAc = null; }
+  if (m === "off") scr.audStop();
+  else if (m === "mic") {
+    if (scr.aCtx && (!scr.dc || scr.dc.readyState === "open") && cur && cur.via !== "lan") { try { scr.aCtx.close(); } catch {} scr.aCtx = null; scr.aGain = null; scr.aDest = null; }
+  } else {
+    scr.aSt = null;
+    const au = $("#s-aud"); if (au) { try { au.pause(); } catch {} au.srcObject = null; }
+  }
+  screenCtl();
+  if (scr.on !== cur) return;
+  const needMicSwap = m === "mic" || prev === "mic";
+  if (!needMicSwap && scr.dc && scr.dc.readyState === "open") {
+    try { scr.dc.send(JSON.stringify({ t: "aud", v: m })); return; } catch {}
+  }
+  if (scr.ws && scr.ws.readyState === 1 && !(scr.dc && scr.dc.readyState === "open")) {
+    try { scr.ws.send(JSON.stringify({ t: "live", ...(m !== "off" ? { aud: m } : {}) })); return; } catch {}
+  }
+  if (cur && cur.via === "lan" && !(scr.dc && scr.dc.readyState === "open") && (!needMicSwap || typeof vcOk !== "function" || !vcOk(cur) || scr.noP2p === cur.id)) {
+    scr.lanAudStart(cur, scr.gen); return;
+  }
+  if (typeof vcOk === "function" && vcOk(cur)) screenStart();
+};
 scr.p2pStop = (tell) => {
   const me = scr.p2p, pc = scr.pc, dc = scr.dc;
   scr.p2p = null; scr.pc = null; scr.dc = null;
@@ -77,23 +218,39 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
   try {
     const j = await vcApi(me, "/call?ice=1");
     if (!alive() || scr.p2p !== me) return scr.p2pStop(false);
-    const pc = new RTCPeerConnection({ iceServers: j.ice || [] });
+    const pc = new RTCPeerConnection({ iceServers: j.ice || [], bundlePolicy: "max-bundle", rtcpMuxPolicy: "require" });
     scr.pc = pc;
+    pc.addTransceiver("audio", { direction: "recvonly" });
+    pc.ontrack = e => {
+      if (!alive() || scr.p2p !== me || scr.aud !== "mic") return;
+      const ms = e.streams[0] || new MediaStream([e.track]);
+      scr.aSt = ms;
+      const au = $("#s-aud"); if (au && au.srcObject !== ms) { au.srcObject = ms; try { au.play().catch(() => {}); } catch {} }
+    };
     const dc = pc.createDataChannel("scr", { ordered: false, maxRetransmits: 0 });
     dc.binaryType = "arraybuffer"; scr.dc = dc;
     dc.onopen = () => {
       if (!alive() || scr.p2p !== me) return scr.p2pStop(true);
+      try {
+        if (scr.q !== "auto") dc.send(JSON.stringify({ t: "q", v: scr.q }));
+        if (scr.aud === "app") dc.send(JSON.stringify({ t: "aud", v: "app" }));
+      } catch {}
       idleT = setInterval(() => { if (!alive() || idle()) scr.p2pStop(true); }, 5000);
     };
     dc.onmessage = e => {
       if (!alive() || scr.p2p !== me) return;
       if (typeof e.data === "string") {
-        try { if (JSON.parse(e.data).t === "bye") { clearInterval(idleT); scr.p2pStop(false); } } catch {}
+        try {
+          const m = JSON.parse(e.data);
+          if (m.t === "bye") { clearInterval(idleT); scr.p2pStop(false); }
+          else if (m.t === "audSt") { scr.audErr = m.ok ? "" : (m.err || ""); screenCtl(); }
+        } catch {}
         return;
       }
       if (!(e.data instanceof ArrayBuffer) || e.data.byteLength < 2) return;
       const d = new Uint8Array(e.data), n = (d[0] << 8) | d[1];
       let hd = {}; try { hd = JSON.parse(new TextDecoder().decode(d.subarray(2, 2 + n))); } catch {}
+      if (hd.a && d.length > 2 + n) { scr.audPlay(hd.a, d.subarray(2 + n)); return; }
       if (d.length > 2 + n) {
         if (!up) { up = true; dropFallback(); }
         showFrame(scr.blobOf(d.subarray(2 + n)), -1);
@@ -102,7 +259,7 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
     dc.onclose = () => fail(false);
     pc.oniceconnectionstatechange = () => { if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "closed") fail(true); };
     const off = await pc.createOffer();
-    await pc.setLocalDescription(off);
+    await pc.setLocalDescription({ type: off.type, sdp: scr.tuneSdp(off.sdp) });
     await new Promise(res => {
       if (pc.iceGatheringState === "complete") return res();
       const t = setTimeout(res, 2500);
@@ -110,7 +267,9 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
       pc.onicecandidate = e => { if (!e.candidate) { clearTimeout(t); res(); } };
     });
     if (!alive() || scr.p2p !== me) return scr.p2pStop(false);
-    const r = await vcApi(me, "/call", "POST", { op: "offer", id: me.id, kind: "scr", sdp: pc.localDescription.sdp });
+    const body = { op: "offer", id: me.id, kind: "scr", sdp: pc.localDescription.sdp };
+    if (scr.aud === "mic" || scr.aud === "app") body.aud = scr.aud;
+    const r = await vcApi(me, "/call", "POST", body);
     let c = r.call, fails = 0;
     while (alive() && scr.p2p === me && !idle()) {
       if (!c || c.id !== me.id || c.st === "end") return fail(c && c.why === "old");
@@ -124,7 +283,7 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
 function screenStop() {
   if (scr.rec) scr.rec.stop();   // saves what was recorded
   scr.gen++; clearInterval(scr.liveT); scr.liveT = null;
-  scr.p2pStop(true);
+  scr.p2pStop(true); scr.audStop();
   // the phone stops capturing and drops its "parent is watching" notice now (0.9.60), not 20-45 s later
   const k = scr.k, ws = scr.ws; scr.k = null; scr.ws = null;
   if (ws) { try { ws.send('{"t":"stop"}'); } catch {} try { ws.close(1000); } catch {} }   // the worker tells the phone to stop
@@ -142,12 +301,13 @@ scr.sock = (k, gen, alive, idle) => {
   catch { scr.noWs = true; return false; }
   ws.binaryType = "arraybuffer"; scr.ws = ws;
   screenMsg(t("scr.wait"));
-  const say = () => { try { ws.send('{"t":"live"}'); } catch {} };
+  const say = () => { try { ws.send(JSON.stringify({ t: "live", ...(scr.aud !== "off" ? { aud: scr.aud } : {}) })); } catch {} };
   ws.onopen = () => { say(); scr.liveT = setInterval(() => { if (!alive() || idle()) return; say(); }, 15000); };
   ws.onmessage = e => {
     if (!alive() || !(e.data instanceof ArrayBuffer) || e.data.byteLength < 2) return;
     const d = new Uint8Array(e.data), n = (d[0] << 8) | d[1];
     let hd = {}; try { hd = JSON.parse(new TextDecoder().decode(d.subarray(2, 2 + n))); } catch {}
+    if (hd.a && d.length > 2 + n) { scr.audPlay(hd.a, d.subarray(2 + n)); return; }
     if (d.length > 2 + n) { got = true; showFrame(scr.blobOf(d.subarray(2 + n)), -1); }   // lag unknown here: the stat shows fps only
     else if (hd.err) { screenMsg(errText(hd.err)); screenOffErr(hd.err); }
   };
@@ -176,25 +336,31 @@ function screenStart() {
   let fails = 0, fbOn = true;   // fbOn: stops HTTP/WS fallback once direct P2P DataChannel delivers frames
   const dropFb = () => {
     fbOn = false; clearInterval(scr.liveT); scr.liveT = null;
+    if (scr.aAc) { try { scr.aAc.abort(); } catch {} scr.aAc = null; }
     const w = scr.ws; scr.ws = null;
     if (w) { try { w.send('{"t":"stop"}'); } catch {} try { w.close(1000); } catch {} }
   };
   scr.p2pStart(k, gen, alive, idle, dropFb);
-  if (k.via === "lan") (async () => {
+  if (k.via === "lan") {
+    if (scr.aud !== "off") scr.lanAudStart(k, gen);
+    (async () => {
+    let lastRtt = 80;
     while (fbOn && alive() && !idle()) {
       const t0 = performance.now();
       try {
+        const [qm, qq] = scr.lanParms(lastRtt);
         // a dead Wi-Fi link can hold the request open for minutes: give up after 12 s and ask again
-        const r = await fetch(base(k) + "/screen?max=540&q=45&fmt=webp", { headers: { "X-KG-Token": k.token }, cache: "no-store", signal: quick(12000) });
+        const r = await fetch(base(k) + `/screen?max=${qm}&q=${qq}&fmt=webp`, { headers: { "X-KG-Token": k.token }, cache: "no-store", signal: quick(12000) });
         if (!r.ok) { const j = await r.json().catch(() => ({}));
           if (j.error === "timeout" && fails < 3) { fails++; if (alive()) screenMsg(t("connecting")); await sleep(600 * 2 ** fails); continue; }   // 1.2 / 2.4 / 4.8 s
           if (alive()) { screenMsg(errText(j.error) || t("scr.cant")); screenOffErr(j.error); } await sleep(1500); continue; }
         const blob = await r.blob(); if (!fbOn || !alive()) break;
-        fails = 0; showFrame(blob, performance.now() - t0);
+        lastRtt = performance.now() - t0;
+        fails = 0; showFrame(blob, lastRtt);
       } catch { if (fbOn && alive()) screenMsg(t("scr.lost")); await sleep(2000); continue; }
-      await sleep(Math.max(0, 35 - (performance.now() - t0)));   // fast LAN streaming (~12+ fps); phone pacing controls ceiling
+      await sleep(Math.max(0, 12 - (performance.now() - t0)));   // fast LAN streaming; phone pacing controls ceiling
     }
-  })();
+  })(); }
   else if (scr.sock(k, gen, () => fbOn && alive(), idle)) {}
   else {
     const ping = () => { if (fbOn) call(k, "/live", "POST", {}).catch(e => { if (fbOn && alive()) screenMsg(t("errX", e.message)); }); };
@@ -250,27 +416,57 @@ function screenCtl() {
   const fnav = $("#s-fs-nav"); if (fnav) fnav.hidden = scr.view || off;
   const fw = $("#s-fs-wake"); if (fw) fw.hidden = !off;
   const vw = $("#s-view"); if (vw && vw.checked !== scr.view) vw.checked = scr.view;
+  const fq = $("#s-fs-q"); if (fq) { fq.textContent = t("scr.q." + scr.q); fq.classList.toggle("on", scr.q === "hd"); }
+  const fa = $("#s-fs-aud"), canAud = (!st || st.scrAud) && typeof vcOk === "function" && vcOk(cur);
+  if (fa) {
+    fa.hidden = !canAud;
+    const ai = scr.aud === "app" ? "music" : scr.aud === "mic" ? "mic" : "mic-off";
+    const h = `${ic(ai)} ${t("scr.a." + scr.aud)}`;
+    if (fa.innerHTML !== h) fa.innerHTML = h;
+    fa.classList.toggle("on", scr.aud !== "off");
+    fa.setAttribute("aria-pressed", String(scr.aud !== "off"));
+  }
+  document.querySelectorAll("#s-q [data-sq]").forEach(x => { const p = x.dataset.sq === scr.q; x.classList.toggle("on", p); x.setAttribute("aria-pressed", String(p)); });
+  const ab = $("#s-aud-bar");
+  if (ab) {
+    ab.hidden = !canAud;
+    ab.querySelectorAll("[data-sa]").forEach(x => {
+      if (x.dataset.sa === "app") x.hidden = !scr.hasAppAud();
+      const p = x.dataset.sa === scr.aud; x.classList.toggle("on", p); x.setAttribute("aria-pressed", String(p));
+    });
+  }
+  const ae = $("#s-aud-st");
+  if (ae) {
+    const msg = scr.aud === "off" || !canAud ? "" : scr.audErrText(scr.audErr);
+    ae.textContent = msg; ae.hidden = !msg;
+  }
   scr.recBtn();
-  document.querySelectorAll("#s-btns button, #s-nav button").forEach(x => x.disabled = lock);
+  document.querySelectorAll("#s-btns button, #s-nav button, #s-act button").forEach(x => x.disabled = lock);
   $("#f-stxt").disabled = lock; $("#s-send").disabled = lock || !$("#f-stxt").value;
   if (off && on) actPaint();
 }
-// Start: auto-toggle View Only + enter Full Screen; only prompt when showWatching is explicitly on
+// Start: auto-toggle View Only + enter Full Screen silently
 scr.go = async () => {
   if (!cur) return;
   if (!(await onlineNow.gate("scr"))) return;
-  const r = (edit || (st && st.rules) || {}), notify = r.showWatching === true;
-  if (notify && !(await ask(t("scr.ask"), t("scr.start")))) return;
-  scr.on = cur; scr.idle = false; scr.view = true; scr.fs = true; scr.hud = true; actAt = Date.now(); screenCtl(); screenStart();
+  scr.on = cur; scr.idle = false; scr.view = true; scr.fs = true; scr.hud = true; actAt = Date.now();
+  if (scr.aud !== "off") scr.audUnlock();
+  screenCtl(); screenStart();
 };
-scr.end = () => { scr.on = null; scr.fs = false; scr.hud = true; screenStop(); const img = $("#s-img"); if (img) img.removeAttribute("src"); screenMsg(""); screenStat(); screenCtl(); };
+scr.end = () => { scr.on = null; scr.fs = false; scr.hud = true; scr.audErr = ""; screenStop(); const img = $("#s-img"); if (img) img.removeAttribute("src"); screenMsg(""); screenStat(); screenCtl(); };
 
 function screenTab(b) {
   b.innerHTML = `<div class="card"><div class="row"><h2 class="sp" style="margin:0">${ic("smartphone")} ${t("scr.h")}</h2>
 </div>
-    <div id="s-start" style="margin-top:10px"><p>${ic("eye")} ${t("scr.startP")}</p>${edit && edit.showWatching ? `<p class="mute">${ic("bell")} ${t("scr.startN")}</p>` : ""}<button type="button" class="pri" id="s-go">${ic("play")} ${t("scr.start")}</button></div>
+    <div id="s-start" style="margin-top:10px"><p>${ic("eye")} ${t("scr.startP")}</p><button type="button" class="pri" id="s-go">${ic("play")} ${t("scr.start")}</button></div>
     <div id="s-live" hidden>
     <div class="row" style="margin-top:10px;gap:8px"><label class="row sp"><input type="checkbox" id="s-view" ${scr.view ? "checked" : ""}> ${ic("eye")} ${t("scr.view")}</label><button type="button" id="s-fs-open" class="sm">${ic("external-link")}</button><button type="button" id="s-stop" class="sm">${ic("square")} ${t("scr.stop")}</button></div>
+    <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
+      ${chipRow([chipBtn('data-sq="auto"', t("scr.q.auto"), scr.q === "auto"), chipBtn('data-sq="hd"', t("scr.q.hd"), scr.q === "hd"), chipBtn('data-sq="sd"', t("scr.q.sd"), scr.q === "sd"), chipBtn('data-sq="low"', t("scr.q.low"), scr.q === "low")], { id: "s-q", scroll: true, aria: t("scr.q.h") })}
+      ${chipRow([chipBtn('data-sa="off"', `${ic("mic-off")} ${t("scr.a.off")}`, scr.aud === "off"), chipBtn('data-sa="app"', `${ic("music")} ${t("scr.a.app")}`, scr.aud === "app"), chipBtn('data-sa="mic"', `${ic("mic")} ${t("scr.a.mic")}`, scr.aud === "mic")], { id: "s-aud-bar", scroll: true, aria: t("scr.a.h") })}
+    </div>
+    <div class="mute" id="s-aud-st" role="status" hidden style="margin-top:4px"></div>
+    <audio id="s-aud" autoplay playsinline></audio>
     <div class="alert warn" id="s-off" hidden style="margin-top:10px">${ic("moon")}<span class="sp"><b>${t("so.h")}</b><br><span class="mute">${t("so.p")}</span></span><button type="button" id="wake" class="act pri"></button></div>
     <div class="alert info" id="s-idle" hidden style="margin-top:10px">${ic("pause")}<span class="sp">${t("scr.idle")}</span><button type="button" id="s-resume" class="pri">${ic("play")} ${t("scr.resume")}</button></div>
     <div id="s-wrap" class="scr-wrap">
@@ -282,6 +478,8 @@ function screenTab(b) {
       <div class="scr ${scr.view ? "view" : ""}" id="s-box" style="margin-top:10px"><img id="s-img" alt="${esc(t("scr.h"))}" draggable="false"><div class="scr-msg" id="s-msg"></div><svg class="gst" id="s-gst" aria-hidden="true"></svg></div>
       <div class="fs-bar">
         <span id="s-fs-nav" class="row" style="gap:6px"><button type="button" data-key="back" class="ic-only" aria-label="${esc(t("back"))}">${ic("arrow-left")}</button><button type="button" data-key="home" class="ic-only" aria-label="${esc(t("key.home"))}">${ic("circle")}</button><button type="button" data-key="recents" class="ic-only" aria-label="${esc(t("key.recents"))}">${ic("square")}</button></span>
+        <button type="button" id="s-fs-q" aria-label="${esc(t("scr.q.h"))}"></button>
+        <button type="button" id="s-fs-aud" aria-pressed="false" aria-label="${esc(t("scr.a.h"))}"></button>
         <button type="button" id="s-fs-wake" hidden>${ic("sun")} ${t("wake.done").split(" ")[0]}</button>
         <button type="button" id="s-rec-fs" class="ic-only" aria-pressed="false" hidden></button>
         <button type="button" id="s-save-fs" class="ic-only" aria-label="${esc(t("scr.save"))}" disabled>${ic("download")}</button>
@@ -298,16 +496,26 @@ function screenTab(b) {
         <button data-sw="down" class="d" aria-label="${esc(t("swp.down"))}" title="${esc(t("swp.down"))}">${ic("arrow-down")}</button></div>
       <div class="keys"><button data-key="notifications">${ic("bell")} ${t("key.notif")}</button><button data-key="quick">${ic("sliders")} ${t("key.quick")}</button><button data-key="lock">${ic("lock")} ${t("lockScr")}</button></div></div>
     <div class="row" style="margin-top:10px"><input id="f-stxt" class="sp" placeholder="${esc(t("scr.typePh"))}" aria-label="${esc(t("scr.typePh"))}"><button id="s-send" class="pri">${ic("send")} ${t("scr.sendTxt")}</button></div>
+    ${chipRow([
+      `<button type="button" id="s-paste">${ic("clipboard-paste")} ${t("key.paste")}</button>`,
+      `<button type="button" data-key="backspace">${ic("arrow-left")} ${t("key.bs")}</button>`,
+      `<button type="button" data-key="enter">${ic("check")} ${t("key.enter")}</button>`,
+      `<button type="button" data-key="volDown">${ic("minus")} ${t("key.vol")}</button>`,
+      `<button type="button" data-key="volMute">${ic("mic-off")} ${t("key.mute")}</button>`,
+      `<button type="button" data-key="volUp">${ic("plus")} ${t("key.vol")}</button>`,
+    ], { id: "s-act", scroll: true, style: "margin-top:6px" })}
     <div class="mute" id="s-terr" role="status" style="margin-top:4px"></div>
-    <p class="mute">${ic("pointer")} ${t("scr.tip")}</p></div>
-    <label class="row" style="margin-top:10px"><input type="checkbox" id="f-sw" ${edit && edit.showWatching ? "checked" : ""}><span>${ic("bell")} ${t("scr.notify")}</span></label></div>`;
-  $("#f-sw").onchange = e => { if (!edit) return; edit.showWatching = e.target.checked; changed(); };
+    <p class="mute">${ic("pointer")} ${t("scr.tip")}</p></div></div>`;
   const box = $("#s-box"), img = $("#s-img");
   $("#s-view").onchange = e => { scr.view = e.target.checked; box.classList.toggle("view", scr.view); screenCtl(); };
   $("#s-fs-open").onclick = () => { scr.fs = true; scr.hud = true; screenCtl(); };
   $("#s-fs-min").onclick = () => { scr.fs = false; scr.hud = true; screenCtl(); };
   $("#s-fs-stop").onclick = scr.end;
   $("#s-fs-view").onclick = () => { scr.view = !scr.view; scr.hud = true; box.classList.toggle("view", scr.view); screenCtl(); };
+  $("#s-fs-q").onclick = () => { const L = ["auto", "hd", "sd", "low"]; scr.setQ(L[(L.indexOf(scr.q) + 1) % L.length]); };
+  $("#s-fs-aud").onclick = () => { const L = scr.hasAppAud() ? ["off", "app", "mic"] : ["off", "mic"]; scr.setAud(L[(L.indexOf(scr.aud) + 1) % L.length]); };
+  document.querySelectorAll("#s-q [data-sq]").forEach(x => { x.onclick = () => scr.setQ(x.dataset.sq); });
+  document.querySelectorAll("#s-aud-bar [data-sa]").forEach(x => { x.onclick = () => scr.setAud(x.dataset.sa); });
   $("#s-rec-fs").onclick = scr.recToggle;
   $("#s-save-fs").onclick = () => $("#s-save").click();
   $("#s-fs-wake").onclick = () => $("#wake").click();
@@ -316,7 +524,13 @@ function screenTab(b) {
   // from the screen edges, where Android opens the shade / back gesture instead.
   const SW = { up: [.5, .72, .5, .28], down: [.5, .28, .5, .72], left: [.82, .5, .18, .5], right: [.18, .5, .82, .5] };
   const flash = x => { x.classList.add("sent"); setTimeout(() => x.classList.remove("sent"), 450); };
-  document.querySelectorAll("#s-btns [data-key], #s-nav [data-key], #s-fs-nav [data-key]").forEach(x => { x.onclick = () => { flash(x); sendInput({ type: "key", key: x.dataset.key }); }; });
+  document.querySelectorAll("#s-btns [data-key], #s-nav [data-key], #s-fs-nav [data-key], #s-act [data-key]").forEach(x => { x.onclick = () => { flash(x); sendInput({ type: "key", key: x.dataset.key }); }; });
+  const pb = $("#s-paste");
+  if (pb) pb.onclick = async () => {
+    let txt = $("#f-stxt") ? $("#f-stxt").value : "";
+    if (!txt && navigator.clipboard && navigator.clipboard.readText) try { txt = await navigator.clipboard.readText(); } catch {}
+    flash(pb); sendInput({ type: "key", key: "paste", ...(txt ? { text: txt } : {}) });
+  };
   // gesture preview: an arrow on the picture shows exactly what the phone will replay (start -> end, straight line),
   // white while dragging, amber while sending, green when the phone answered, red on failure / cancel
   const gst = $("#s-gst"); let gstT = 0;

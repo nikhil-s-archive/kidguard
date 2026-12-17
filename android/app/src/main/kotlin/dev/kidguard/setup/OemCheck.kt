@@ -33,10 +33,7 @@ object OemCheck {
     fun done(c: Context, s: OemSteps.Step): Boolean? = when (s.check) {
         OemSteps.Check.BATTERY_OPT -> runCatching { c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName) }.getOrNull()
         OemSteps.Check.AUTO_BLOCKER -> Settings.Secure.getInt(c.contentResolver, "auto_blocker_enabled", -1).let { if (it < 0) null else it == 0 }
-        OemSteps.Check.RESTRICTED -> runCatching {
-            val m = c.getSystemService(AppOpsManager::class.java).unsafeCheckOpNoThrow("android:access_restricted_settings", c.applicationInfo.uid, c.packageName)
-            m != AppOpsManager.MODE_ERRORED
-        }.getOrNull()
+        OemSteps.Check.RESTRICTED -> if (Build.VERSION.SDK_INT < 33) true else !Acc.restrictedAppOp(c)
         OemSteps.Check.NONE -> null
     }
 

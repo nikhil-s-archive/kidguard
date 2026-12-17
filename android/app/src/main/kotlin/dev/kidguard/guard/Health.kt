@@ -120,10 +120,17 @@ object Health {
             (d.activeAdmins ?: emptyList()).count { it.packageName != ctx.packageName }
         }.getOrNull()
         val free = runCatching { android.os.StatFs(android.os.Environment.getDataDirectory().path).let { (it.availableBytes * 100 / it.totalBytes.coerceAtLeast(1)).toInt() } }.getOrNull()
+        // seen 2026-12-14: Play Store disabled by hand in Settings, nothing told the parent (no updates, its icon gone)
+        val storeOff = runCatching { ctx.packageManager.getApplicationEnabledSetting("com.android.vending") }.getOrNull()
+            ?.let { it == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED || it == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER }
         val bm = ctx.getSystemService(BatteryManager::class.java)
         val bat = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        val rl = s.rules
+        val dohCnt = if (rl.safeDns.isNotEmpty() || rl.webBlock.isNotEmpty() || rl.noIncognito)
+            Policy.otherBrowsers(ctx).count { it !in rl.blocked && it !in s.hiddenByUs } else null
         val r = HealthLogic.evaluate(HealthLogic.In(dev, installs, patchDays(), free, cacheMb, sl?.sideloaded, bat, bm?.isCharging == true, sl?.bg, admins,
-            ownAdb = clearCacheOk, canDevOff = DevOpts.canOff(ctx), canCache = clearCacheOk, canBg = clearCacheOk))
+            ownAdb = clearCacheOk, storeOff = storeOff, canDevOff = DevOpts.canOff(ctx), canCache = clearCacheOk, canBg = clearCacheOk,
+            dohBrowsers = dohCnt, guestUser = if (!owner) s.guestUserRaised else null))
         val limited = s.bgLimited.size
         return JSONObject().put("score", r.score).put("limited", limited).put("at", sl?.at ?: 0L)
             .put("checks", JSONArray().apply { r.checks.forEach { put(JSONObject().put("id", it.id).put("ok", it.ok).put("w", it.weight).put("fix", it.fixable).put("v", it.value)) } })

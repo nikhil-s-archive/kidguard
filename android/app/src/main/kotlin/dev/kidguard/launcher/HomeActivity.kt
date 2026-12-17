@@ -139,6 +139,8 @@ class HomeActivity : Activity() {
     internal var drag: DragSt? = null
     internal var folderDrag: FolderDrag? = null   // a drag re-arranging the open folder (HomeFolder.kt)
     internal var tempPage = false
+    /** Grid icons not drawn (app switched off / hidden by a rule): they keep their cell but don't block a drag (HomeLayout.ghostIds). */
+    internal var ghosts: Set<String> = emptySet()
     /** Edit mode (HomeEdit.kt): pages shrink, a tap picks / unpicks a grid item, bulk actions in the bottom bar. */
     internal var editing = false
     internal val picked = LinkedHashSet<String>()   // picked grid item ids
@@ -530,6 +532,7 @@ class HomeActivity : Activity() {
         val dial = dialer()
         m = HomeLayout.appendNew(m, visible.map { it.pkg }.filter { it != dial })
         if (m != model) { HomeFile.save(this, m); model = m }
+        ghosts = HomeLayout.ghostIds(m) { p -> all[p] == null || show[p] == LauncherLogic.Show.HIDE }
         IconCache.look(m.style.rim, m.style.fill)
         lap("new")
         awSync(m); lap("aw")
@@ -552,7 +555,7 @@ class HomeActivity : Activity() {
         lap("palette")
         val banner = bannerNow(s)
         lap("banner")
-        val files = runCatching { Files.all(this) }.getOrDefault(emptyList()).joinToString(",") { it.id + it.st }
+        val files = Files.rev().toString()
         lap("files")
         // not the minute itself: what it changes (next event, today's schedule states, the date); the clock text is set in place below
         val timeKey = listOf(dv.today, LauncherLogic.nextEvent(r, dv.minute, dv.dow), LauncherLogic.today(r, dv.minute, dv.dow).map { it.state },
@@ -1596,6 +1599,39 @@ class HomeActivity : Activity() {
                 val x = side + lp.x * cw + gap / 2 + ix - e; val y = y0 + lp.y * ch + gap / 2 + top - e
                 c.layout(x, y, x + c.measuredWidth, y + c.measuredHeight)
             }
+            for (i in 0 until childCount) centreBar(getChildAt(i))
+        }
+
+        /**
+         * A one-row widget (Google search 4x1) sits on the widget pitch, which pulls it up toward the labels above: on the
+         * owner's Poco (2026-12-15) the pill had 30 px above it and 95 px below. It is centred instead between what is drawn
+         * above (icon label bottom / widget bottom) and below (icon / widget top) in its columns; no neighbour = unchanged.
+         */
+        private fun centreBar(w: View) {
+            val lp = w.layoutParams as? CellLP ?: return
+            if (!lp.widget || lp.h != 1 || w.visibility != View.VISIBLE) return
+            var above = Int.MIN_VALUE; var below = Int.MAX_VALUE
+            for (i in 0 until childCount) {
+                val c = getChildAt(i); val o = c.layoutParams as? CellLP ?: continue
+                if (c === w || c.visibility != View.VISIBLE || o.x >= lp.x + lp.w || o.x + o.w <= lp.x) continue
+                if (o.y + o.h == lp.y) above = maxOf(above, c.top + drawnBottom(c))
+                else if (o.y == lp.y + 1) below = minOf(below, c.top + drawnTop(c))
+            }
+            if (above == Int.MIN_VALUE || below == Int.MAX_VALUE || below - above < w.measuredHeight / 2) return
+            val y = (above + below) / 2 - w.measuredHeight / 2
+            if (y != w.top) w.layout(w.left, y, w.right, y + w.measuredHeight)
+        }
+        private fun drawnBottom(c: View): Int = when {
+            c is KgHostView -> c.height - c.edge
+            c.background != null -> c.height
+            c is ViewGroup && c.childCount > 0 -> (0 until c.childCount).map { c.getChildAt(it) }.filter { it.visibility == View.VISIBLE }.maxOfOrNull { it.bottom }?.coerceAtMost(c.height) ?: c.height
+            else -> c.height
+        }
+        private fun drawnTop(c: View): Int = when {
+            c is KgHostView -> c.edge
+            c.background != null -> 0
+            c is ViewGroup && c.childCount > 0 -> (0 until c.childCount).map { c.getChildAt(it) }.filter { it.visibility == View.VISIBLE }.minOfOrNull { it.top }?.coerceAtLeast(0) ?: 0
+            else -> 0
         }
 
         // the drop cell glides to the next cell and fades in / out (it popped from cell to cell)

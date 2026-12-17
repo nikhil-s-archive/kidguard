@@ -37,7 +37,7 @@ function phoneCard(online) {
   const nBig = !n ? (online ? t("live.on") : t("live.off")) : esc(n.ssid || n.carrier || tc("dv.n.", n.type, n.type));
   return `<div class="lhead"><h2>${ic("smartphone")} ${t("pc.title")}</h2></div><div class="pcg">`
     + cell(online ? "ok" : "bad", nIcon, nBig, n ? (online ? "" : t("live.off") + " · ") + ago(lastSeen()) : ago(lastSeen()), n ? "pcNet" : "")
-    + cell(st.charging ? "ok" : bat <= 15 ? "bad" : bat <= 30 ? "warn" : "info", st.charging ? "zap" : "battery-full", bat + "%", st.charging ? t("pc.charging") : t("pc.battery"))
+    + cell(st.charging ? "ok" : bat <= 15 ? "bad" : bat <= 30 ? "warn" : "info", st.charging ? "zap" : "battery-full", bat + "%", st.charging ? t("pc.charging") : t("pc.battery"), "pcBat")
     + cell(st.screenOn ? "info" : "mute", "smartphone", st.screenOn ? t("pc.on") : t("pc.off"), cur0 ? esc(cur0) : t("pc.screen"))
     + `</div>`;
 }
@@ -58,6 +58,120 @@ function netSheet() {
     ${kv(t("net.seen"), ago(lastSeen()))}</div>`);
 }
 document.addEventListener("click", e => { if (e.target.closest && e.target.closest("#pcNet")) netSheet(); });
+// Battery history (owner 2026-11-22): state.batLog = [[t, pct, charging 0/1]] since yesterday's midnight, one point per
+// change or 30 min (BatLog.kt). Line breaks after 90 min with no point (phone off / app stopped); charging = green band.
+{   // block: no new page globals (check-assets ceiling)
+  const BAT_GAP = 90 * 60000;
+  const batStats = function (L, now) {
+    // drain: % lost per hour over unplugged stretches of the last 24 h (no gaps); last charge: the newest charging run
+    let lost = 0, ms = 0, ch = null;
+    for (let i = 1; i < L.length; i++) {
+      const [t0, p0, c0] = L[i - 1], [t1, p1, c1] = L[i];
+      if (!c0 && !c1 && t1 - t0 <= BAT_GAP && t0 >= now - 864e5) { lost += Math.max(0, p0 - p1); ms += t1 - t0; }
+    }
+    for (let i = L.length - 1; i >= 0; i--) if (L[i][2]) {
+      let j = i; while (j > 0 && L[j - 1][2]) j--;   // across gaps too: off while on the charger is still one charge
+      const end = i + 1 < L.length ? L[i + 1] : L[i];   // first unplugged point = when it came off the charger
+      ch = { from: L[j][0], p0: j > 0 ? L[j - 1][1] : L[j][1], to: end[0], p1: Math.max(L[i][1], end[1]), on: i === L.length - 1 };
+      break;
+    }
+    return { rate: ms >= 36e5 ? lost / (ms / 36e5) : null, ch };
+  }
+  const batChart = function (L, now, x0 = new Date(now - 864e5).setHours(0, 0, 0, 0), one = false) {
+    const W = 320, H = 150, l = 30, r = 8, top = 8, b = 22;
+    const X = t => l + (t - x0) / (now - x0) * (W - l - r), Y = p => top + (100 - p) / 100 * (H - top - b);
+    let g = "";
+    for (const p of [0, 50, 100]) g += `<line x1="${l}" x2="${W - r}" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--line)"/><text x="${l - 4}" y="${Y(p) + 4}" text-anchor="end" font-size="10" fill="var(--mute)">${p}%</text>`;
+    for (let d = new Date(x0); +d < now; d.setHours(d.getHours() + 6)) {
+      const x = X(+d), h = d.getHours();
+      if (h === 0) g += `<line x1="${x}" x2="${x}" y1="${top}" y2="${H - b}" stroke="var(--stroke2)" stroke-dasharray="3 3"/>`;
+      if (x < W - r - 12 && (h === 0 || x - X(x0) > (one ? 20 : 60))) g += `<text x="${x}" y="${H - 6}" text-anchor="${+d === x0 ? "start" : "middle"}" font-size="10" fill="var(--mute)">${h === 0 ? (one ? "0h" : esc(t(+d < x0 + 864e5 ? "bat.yest" : "sel.r.today"))) : h + "h"}</text>`;
+    }
+    let band = "", path = "", bs = null;   // bs = start of the charging run being drawn (one rect per run)
+    for (let i = 0; i < L.length; i++) {
+      const [t0, p0, c0] = L[i], nx = L[i + 1] || [now, p0, c0], cut = nx[0] - t0 > BAT_GAP;
+      const t1 = cut ? Math.min(now, t0 + 30 * 60000) : nx[0];   // a point counts for at most its heartbeat when nothing follows
+      if (c0 && bs == null) bs = t0;
+      if (bs != null && (cut || !nx[2] || i === L.length - 1)) { band += `<rect x="${X(bs).toFixed(1)}" y="${top}" width="${Math.max(1, X(t1) - X(bs)).toFixed(1)}" height="${H - top - b}" fill="var(--ok)" opacity=".16"/>`; bs = null; }
+      path += `${i === 0 || L[i][0] - L[i - 1][0] > BAT_GAP ? "M" : "L"}${X(t0).toFixed(1)},${Y(p0).toFixed(1)}`;
+      if (cut || i === L.length - 1) path += `L${X(t1).toFixed(1)},${Y(p0).toFixed(1)}`;
+    }
+    return `<svg id="batSvg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(t("bat.chart"))}" style="display:block;touch-action:pan-y">${g}${band}
+      <path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
+      <line id="batCur" y1="${top}" y2="${H - b}" stroke="var(--fg)" opacity="0" stroke-width="1"/><circle id="batDot" r="4" fill="var(--accent)" opacity="0"/></svg>`;
+  }
+  // owner 2026-12-08 "xem ngày cũ hơn, reuse button bên lịch sử vị trí": dayBtn picks a day; today = live 2-day chart from
+  // state.batLog, an older day = that day 0h-24h from the phone's kghist.db (logday `bat`, LAN direct or relay POST + poll)
+  const batSheet = function () {
+    if (!st) return;
+    const k = cur, today = dkey(Date.now()), live = Array.isArray(st.batLog) ? st.batLog : null, cache = {};
+    let day = today, busy = "", err = "";
+    const kv = (a, v) => `<div class="dvkv"><span>${a}</span><b>${v}</b></div>`;
+    const clean = a => a.filter(q => Array.isArray(q) && q.length >= 3).sort((a, c) => a[0] - c[0]);
+    const oldest = st.hist && st.hist.oldest > 0 ? dkey(st.hist.oldest) : dkey(Date.now() - 6 * 864e5);
+    let L = null, now = 0, x0 = 0;
+    const body = () => {
+      const past = day !== today; L = past ? cache[day] : live && clean(live);
+      const d0 = new Date(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10)).getTime();
+      now = past ? new Date(d0).setDate(new Date(d0).getDate() + 1) : Math.max(Date.now(), L && L.length ? L[L.length - 1][0] : 0);
+      x0 = past ? d0 : new Date(now - 864e5).setHours(0, 0, 0, 0);
+      const pick = st.hist ? `<div style="margin:4px 0 8px">${dayBtn("bat", { sel: day, min: oldest < today ? oldest : today, max: today, nav: true, onPick: d => { day = d; draw(); } })}</div>` : "";
+      if (past && busy === day) return pick + `<p class="mute">${t("seen.wait")}</p>`;
+      if (past && err) return pick + `<p class="mute">${ic("triangle-alert")} ${esc(err)}</p>`;
+      if (!L) return pick + `<p class="mute">${ic("triangle-alert")} ${t("bat.old")}</p>`;
+      if (L.length < 2) return pick + `<p class="mute">${t(past ? "bat.noDay" : "bat.none")}</p>`;
+      const s = batStats(L, now), c = s.ch, day0 = new Date(now).setHours(0, 0, 0, 0), at = v => (!past && v < day0 ? t("bat.yest") + " " : "") + hhmm(v);
+      return `${pick}${batChart(L, now, x0, past)}<p class="mute" id="batTip" style="margin:4px 0 8px;min-height:1.4em;font-size:13px">${t("bat.tip")}</p>
+        ${s.rate != null ? kv(t("bat.rate"), t(past ? "bat.rateD" : "bat.rateV", s.rate < 1 ? s.rate.toFixed(1) : Math.round(s.rate))) : ""}
+        ${c ? kv(t(c.on && !past ? "bat.chNow" : "bat.chLast"), c.on && !past ? t("bat.chSince", at(c.from), c.p0) : t("bat.chV", at(c.from), at(c.to), c.p0, c.p1)) : ""}
+        <p class="mute" style="font-size:12px">${ic("info")} ${t("bat.note")}</p>`;
+    };
+    const load = async d => {
+      const alive = () => cur === k && day === d;
+      if (fxRelay(k)) {
+        let j = await call(k, "/logday", "POST", { day: d }); const asked = +j.asked || 0, fresh = x => x && (!asked || +x.at >= asked);
+        for (let i = 0; !fresh(j.logday) && i < 25 && alive(); i++) { await new Promise(r => setTimeout(r, 3000)); j = await call(k, "/logday?day=" + d).catch(() => ({})); }
+        if (!fresh(j.logday)) throw errOf("timeout", t("dv.old"));
+        return j.logday.bat || [];
+      }
+      return (await call(k, "/logday?day=" + d)).bat || [];
+    };
+    let box = null;
+    const wire = () => {
+      dpBind(box);
+      const svg = box.querySelector("#batSvg"); if (!svg || !L) return;
+      const tip = box.querySelector("#batTip"), cur = box.querySelector("#batCur"), dot = box.querySelector("#batDot");
+      const vb = svg.viewBox.baseVal, l = 30, r = 8;
+      const show = e => {
+        const bx = svg.getBoundingClientRect(), x = (e.clientX - bx.left) / bx.width * vb.width;
+        const tm = x0 + (x - l) / (vb.width - l - r) * (now - x0);
+        let q = null; for (const p of L) { if (p[0] <= tm) q = p; else break; }
+        if (!q || tm - q[0] > BAT_GAP) { tip.textContent = t("bat.noData"); dot.setAttribute("opacity", 0); }
+        else {
+          const px = Math.min(vb.width - r, Math.max(l, x)), py = 8 + (100 - q[1]) / 100 * (vb.height - 30);
+          dot.setAttribute("cx", px); dot.setAttribute("cy", py); dot.setAttribute("opacity", 1);
+          tip.textContent = `${new Date(tm).toLocaleString(lang, { weekday: "short", hour: "numeric", minute: "2-digit" })} · ${q[1]}%${q[2] ? " · " + t("pc.charging") : ""}`;
+        }
+        cur.setAttribute("x1", x); cur.setAttribute("x2", x); cur.setAttribute("opacity", .3);
+      };
+      svg.addEventListener("pointermove", show); svg.addEventListener("pointerdown", show);
+    };
+    const draw = () => {
+      if (!box || !box.isConnected) return;
+      if (day !== today && !cache[day] && busy !== day) {
+        busy = day; err = ""; const d = day;
+        load(d).then(a => { cache[d] = clean(a); }).catch(e => { if (day === d) err = e.message || String(e.raw || e); })
+          .finally(() => { if (busy === d) busy = ""; if (day === d) draw(); });
+      }
+      box.innerHTML = body(); wire();
+    };
+    const bat = +st.battery;
+    sheet(`<div class="dp" role="dialog" aria-modal="true" aria-labelledby="askT">${sheetHead(st.charging ? "zap" : "battery-full", t("bat.h"))}
+      ${kv(t("bat.now"), bat + "% · " + t(st.charging ? "pc.charging" : "dv.notCharging"))}<div id="batBox"></div></div>`, pop => { box = pop.querySelector("#batBox"); draw(); });
+  }
+  document.addEventListener("click", e => { if (e.target.closest && e.target.closest("#pcBat")) batSheet(); });
+}
+
 function updateLive() {
   paintSave(); if (tab === "screen") screenCtl();
   const el = $("#live"), hs = $("#hst"); if (!el || !cur) return;
@@ -94,6 +208,13 @@ function updateLive() {
     B.push(["warn", "landmark", t("rf.live", esc(f.label || f.pkg), what, hhmm(f.at))
       + ` <button type="button" class="pill" data-rf="${esc(f.pkg)}">${ic("plus")} ${t("rf.add")}</button> <button type="button" class="pill" data-rfx="${esc(f.pkg)}">${ic("x")} ${t("rf.skip")}</button>`]);
   });
+  // the kid opened an app urgently (phone Urgent, state.urgent, 0.9.82): keep it on the list, stop allowing it, or just seen
+  { const u = st.urgent, R = st.rules || {}, k = u && u.pkg + "|" + u.at;
+    if (u && u.pkg && !updateLive.urgSeen.has(k) && !(Array.isArray(R.accPause) && R.accPause.includes(u.pkg))) B.push(["warn", "zap",
+      t(u.on ? "urg.liveOn" : "urg.live", esc(u.label || u.pkg), hhmm(u.at), hhmm(u.until))
+      + ` <button type="button" class="pill" data-urga="${esc(u.pkg)}">${ic("plus")} ${t("urg.add")}</button>`
+      + (R.urgentOpen !== false ? ` <button type="button" class="pill" id="urgOff">${ic("ban")} ${t("urg.stop")}</button>` : "")
+      + ` <button type="button" class="pill" data-urgx="${esc(k)}">${ic("check")} ${t("urg.seen")}</button>`]); }
   // bank-app pauses (audit 2026-11-13): what is off, for which app, when it comes back, and "turn back on now"
   const bkApps = [...new Set([...(st.accPaused || []), ...(st.vpnPaused || []), ...(st.devPaused || [])])];
   if (bkApps.length) {
@@ -153,6 +274,7 @@ function paintStrip() {
 }
 
 // ---- v0.9.7 check-in (child tapped "Con tới nơi rồi" / "Đón con với"): banner until "Đã xem" (per browser), 3 h max ----
+updateLive.urgSeen = (() => { try { return new Set(JSON.parse(localStorage.getItem("kg.urgSeen") || "[]")); } catch { return new Set(); } })();   // "Đã xem" on the urgent band
 let ciSeen = (() => { try { return new Set(JSON.parse(localStorage.getItem("kg.ciSeen") || "[]")); } catch { return new Set(); } })();
 function ciLast() {
   const e = ((st && st.events) || []).filter(x => x.kind === "checkin" && Date.now() - x.t < 3 * 3600e3 && !ciSeen.has(x.id));

@@ -113,7 +113,7 @@ class Api(private val g: Guard) {
                 if (ai) body = AiScope.lockRules(body, store.baseRules.toJson())   // an AI never changes the PIN or a protection switch
                 var incoming = Rules.fromJson(body)
                 if (!body.has("pin") && !body.has("pinHash")) incoming = incoming.copy(pinHash = store.baseRules.pinHash, pinSalt = store.baseRules.pinSalt)   // both: a salted hash without its salt never matches
-                val rev = maxOf(store.baseRules.rev + 1, System.currentTimeMillis())
+                val rev = store.baseRules.rev + 1
                 g.setRules(incoming.copy(rev = rev))
                 Res.json(store.baseRules.toJson().also { it.put("pinSet", store.baseRules.pinHash.isNotEmpty()); it.remove("pinHash") }.toString())
             }
@@ -148,10 +148,27 @@ class Api(private val g: Guard) {
                 if (f == null) Res.json(JSONObject().put("error", Acc.lastError).toString(), 503)
                 else Res(200, if (webp) "image/webp" else "image/jpeg", f.jpeg, mapOf("X-KG-W" to f.w.toString(), "X-KG-H" to f.h.toString()))
             }
+            p == "/screen-audio" && r.method == "GET" -> {
+                val mode = if (r.query["mode"] == "mic") "mic" else "app"
+                if (mode == "app" && android.os.Build.VERSION.SDK_INT < 29) Res.json("""{"error":"unsupported"}""", 400)
+                else if (Ring.active) Res.json("""{"error":"ringing"}""", 409)
+                else if (MediaBusy.busy("scr")) Res.json("""{"error":"busy"}""", 409)
+                else Res(200, "application/octet-stream", ByteArray(0), mapOf("Cache-Control" to "no-store"), stream = { out -> ScrAudio.pumpStream(g, mode, out) })
+            }
             p == "/input" && r.method == "POST" -> Res.json(JSONObject().put("result",
                 runCatching { Acc.input(JSONObject(r.text)) }.getOrDefault("bad input")).toString())
             p == "/device" -> Res.json(DeviceInfo.get(g, if (r.query["fresh"] == "1") DeviceLogic.FRESH_MS else DeviceLogic.TTL_MS).toString())   // "Máy" view, cached 60 s
-            p == "/track" -> Res.json(JSONObject().put("track", track(((r.query["days"]?.toIntOrNull()) ?: 7).coerceIn(1, 7))).toString())
+            p == "/track" -> trackRes(r.query)
+            p == "/stats" -> {   // screen time per day (kind `use`) + blocks / requests / battery, docs/protocol.md "Stats days"
+                val today = HistLogic.dayKey(System.currentTimeMillis(), java.util.TimeZone.getDefault())
+                HistDb.statsRange(g, r.query["from"] ?: "", r.query["to"] ?: today)?.let { Res.json(it.toString()) } ?: Res.json("""{"error":"bad range"}""", 400)
+            }
+            p == "/histexport" -> histExport(r.query)
+            p == "/histimport" && r.method == "PUT" -> {
+                val ins = r.input ?: return Res.json("""{"error":"no body"}""", 400)
+                val o = HistDb.importFrom(g, ins, HistLogic.kinds(r.query["kinds"], HistLogic.EXPORT_KINDS))
+                Res.json(o.toString(), if (o.has("error") && !o.has("added")) 400 else 200)
+            }
             // Nhật ký: one local day of log lines + events from the 90-day history (docs/protocol.md "Log history")
             p == "/logday" -> HistDb.day(g, r.query["day"] ?: "")?.let { Res.json(it.toString()) } ?: Res.json("""{"error":"bad day"}""", 400)
             p == "/icon" -> icon(r.query["pkg"] ?: "")
@@ -172,7 +189,27 @@ class Api(private val g: Guard) {
         }
     }
 
-    private fun track(days: Int): org.json.JSONArray = store.track(days)
+    /** `/track`: `?from=&to=` ms, `?day=yyyy-MM-dd`, the old `?days=1..7`, or `?summary=1` (days with points + km). */
+    private fun trackRes(q: Map<String, String>): Res {
+        if (q["summary"] == "1") return Res.json(JSONObject().put("days", HistDb.trackDays(g)).toString())
+        val now = System.currentTimeMillis()
+        val (from, to) = q["day"]?.let { HistLogic.dayRange(it, java.util.TimeZone.getDefault()) ?: return Res.json("""{"error":"bad day"}""", 400) }
+            ?: if (q["from"] != null || q["to"] != null) (q["from"]?.toLongOrNull() ?: 0L) to (q["to"]?.toLongOrNull() ?: Long.MAX_VALUE)
+            else Usage.midnightAgo(((q["days"]?.toIntOrNull()) ?: 7).coerceIn(1, 7) - 1, now) to Long.MAX_VALUE
+        val (a, cut) = HistDb.track(g, from, to, HistLogic.TRACK_ANSWER)
+        return Res.json(JSONObject().put("track", a).apply { if (cut) put("cut", true) }.toString())
+    }
+
+    /** `GET /histexport?from=&to=&kinds=log,ev,trk,bat&fmt=json|gpx`: the backup file, streamed. */
+    private fun histExport(q: Map<String, String>): Res {
+        val gpx = q["fmt"] == "gpx"
+        val kinds = if (gpx) listOf("trk") else HistLogic.kinds(q["kinds"], HistLogic.EXPORT_KINDS)
+        if (kinds.isEmpty()) return Res.json("""{"error":"bad kinds"}""", 400)
+        val from = q["from"]?.toLongOrNull()?.coerceAtLeast(0) ?: 0L; val to = q["to"]?.toLongOrNull() ?: Long.MAX_VALUE
+        return Res(200, if (gpx) "application/gpx+xml" else "application/json", ByteArray(0),
+            mapOf("Content-Disposition" to "attachment; filename=" + (if (gpx) "kidguard-history.gpx" else "kidguard-history.json")),
+            stream = { out -> HistDb.export(g, out, from, to, kinds, if (gpx) "gpx" else "json", store.id) })
+    }
 
     private val iconCache = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, ByteArray>(64, 0.75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, ByteArray>?) = size > 200 })   // access-ordered LRU of PNG bytes

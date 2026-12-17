@@ -17,7 +17,7 @@ const snapPick = selNew({
 // one photo (or its thumb) as a Blob: LAN GET /snap/<id>[?thumb=1], or relay snapUp {id, thumb?} + poll the parent channel
 async function snapBlob(k, id, thumb) {
   if (!fxRelay(k)) {
-    const r = await fetch(base(k) + "/snap/" + id + (thumb ? "?thumb=1" : ""), { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
+    const r = await fetch(fxRelay.base(k) + "/snap/" + id + (thumb ? "?thumb=1" : ""), { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
     if (r.status === 404 || r.status === 409) throw errOf("snap:gone");
     if (!r.ok) throw errOf("HTTP " + r.status);
     return r.blob();
@@ -36,11 +36,11 @@ async function snapBlob(k, id, thumb) {
   }
   const parts = [];
   for (let i = 0; i < meta.n; i++) {
-    const r = await fetch(base(k) + `/file?fid=${fid}&i=${i}`, { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
+    const r = await fetch(fxRelay.base(k) + `/file?fid=${fid}&i=${i}`, { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
     if (!r.ok) throw errOf("HTTP " + r.status);
     parts.push(await r.arrayBuffer());
   }
-  fetch(base(k) + "/file?fid=" + fid, { method: "DELETE", headers: fxHdr(k) }).catch(() => {});
+  fetch(fxRelay.base(k) + "/file?fid=" + fid, { method: "DELETE", headers: fxHdr(k) }).catch(() => {});
   return new Blob(parts, { type: "image/jpeg" });
 }
 async function snapLoad(more) {

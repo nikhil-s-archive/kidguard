@@ -245,7 +245,7 @@ class CallActivity : Activity() {
         @JavascriptInterface fun offer(): String {
             val c = Call.cur ?: return ""
             return JSONObject().put("id", c.optString("id")).put("by", Call.who(this@CallActivity)).put("sdp", c.optString("sdp"))
-                .put("ice", c.optJSONArray("ice") ?: org.json.JSONArray()).toString()
+                .put("ice", c.optJSONArray("ice") ?: org.json.JSONArray()).put("q", c.optString("q")).toString()
         }
         /** The child tapped Answer: ringing off, camera + mic allowed for the page. False = no permission (the page says so). */
         @JavascriptInterface fun answerTap(): Boolean {

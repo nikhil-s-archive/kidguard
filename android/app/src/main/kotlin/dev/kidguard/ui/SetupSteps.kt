@@ -25,10 +25,13 @@ import android.widget.TextView
  */
 class SetupSteps(private val act: Activity, private val ui: Ui) {
     /** [confirm]: a step the phone can't read back; the "Đã bật" button calls it. */
-    private class Step(val title: String, val why: String?, val done: Boolean, val confirm: (() -> Unit)? = null, val pair: Boolean = false, val go: () -> Unit)
+    private class Step(val title: String, val why: String?, val done: Boolean, val confirm: (() -> Unit)? = null, val pair: Boolean = false, val id: String = "", val go: () -> Unit)
 
     val box: LinearLayout = ui.cardBox(16)
     private var lastKey = ""
+    private var pushMode = false
+    private var pushedStepId: String? = null
+    private var autoPrompted = false
 
     companion object {
         /** OEM auto-start managers (the stock app list for "start in background"). Samsung: its battery page. */
@@ -97,64 +100,79 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
         private fun stepsFor(c: Context, host: SetupSteps? = null): List<Step> {
             val owner = Policy.isOwner(c)
             val out = ArrayList<Step>()
-            if (Build.VERSION.SDK_INT >= 33) out += Step(s(c, R.string.acc_restricted), s(c, R.string.acc_restricted_d), !Acc.restricted(c)) {
-                host?.let { SelfGate.run(it.act, it.ui) { runCatching { it.act.startActivity(Acc.appInfo(c)) } } }
+            if (Build.VERSION.SDK_INT >= 33) out += Step(s(c, R.string.acc_restricted), s(c, R.string.acc_restricted_d), !Acc.restricted(c), id = "restricted") {
+                host?.openRestricted()
             }
             if (!owner && !Flavor.HOME && Build.VERSION.SDK_INT >= 30 && colorOs) {
                 val pm = SelfSetup.permMonOk || prefs(c).getBoolean("permMon", false) || (Usage.granted(c) && Acc.isOn(c))
-                out += Step(c.getString(R.string.oem_op_perm), c.getString(R.string.oem_op_perm_d), pm, { prefs(c).edit().putBoolean("permMon", true).apply() }) {
+                out += Step(c.getString(R.string.oem_op_perm), c.getString(R.string.oem_op_perm_d), pm, { prefs(c).edit().putBoolean("permMon", true).apply() }, id = "op_perm") {
                     host?.let { SelfGate.run(it.act, it.ui) { PermMon.open(it.act) } }
                 }
             }
-            if (!owner) out += Step(s(c, R.string.basic_admin), s(c, R.string.basic_admin_d), Basic.adminActive(c)) {
-                host?.let { Intents.startFirst(it.act, *Intents.forCap(c, "admin").toTypedArray()) }
+            if (!owner) out += Step(s(c, R.string.basic_admin), s(c, R.string.basic_admin_d), Basic.adminActive(c), id = "admin") {
+                host?.restrictedCheck(c) { SelfGate.run(host.act, host.ui) { Intents.startFirst(host.act, *Intents.forCap(c, "admin").toTypedArray()) } }
             }
-            out += Step(s(c, R.string.basic_acc), s(c, R.string.basic_acc_d), Acc.isOn(c) || AccPause.active(c)) { host?.cap("acc") }
-            out += Step(s(c, R.string.basic_usage), s(c, R.string.basic_usage_d), Usage.granted(c)) { host?.cap("usage") }
+            out += Step(s(c, R.string.basic_acc), s(c, R.string.basic_acc_d), Acc.isOn(c) || AccPause.active(c), id = "acc") {
+                host?.restrictedCheck(c) { host.cap("acc") }
+            }
+            out += Step(s(c, R.string.basic_usage), s(c, R.string.basic_usage_d), Usage.granted(c), id = "usage") { host?.cap("usage") }
+            if (!Flavor.HOME) out += Step(s(c, R.string.basic_listener), s(c, R.string.basic_listener_d), NotifDots.granted(c, fresh = true), id = "listener") {
+                host?.restrictedCheck(c) { host.cap("listener") }
+            }
             if (!owner) {
                 val fine = c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 val locOk = Basic.locationOk(c)
-                if (!fine || locOk) out += Step(s(c, R.string.basic_loc), s(c, R.string.basic_loc_d), locOk) {
+                if (!fine || locOk) out += Step(s(c, R.string.basic_loc), s(c, R.string.basic_loc_d), locOk, id = "loc") {
                     host?.request(41, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-                } else out += Step(s(c, R.string.basic_loc_bg), s(c, R.string.basic_loc_bg_d), false) {
+                } else out += Step(s(c, R.string.basic_loc_bg), s(c, R.string.basic_loc_bg_d), false, id = "loc_bg") {
                     host?.let {
-                        if (Build.VERSION.SDK_INT >= 30) it.open(Intents.appDetails(c))
+                        if (Build.VERSION.SDK_INT >= 30) it.openOwn(Intents.appDetails(c))
                         it.act.requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 42)
                     }
                 }
-                if (Build.VERSION.SDK_INT >= 33) out += Step(s(c, R.string.basic_notif), s(c, R.string.basic_notif_d), Basic.notifyOk(c)) {
+                if (Build.VERSION.SDK_INT >= 33) out += Step(s(c, R.string.basic_notif), s(c, R.string.basic_notif_d), Basic.notifyOk(c), id = "notif") {
                     host?.request(43, Manifest.permission.POST_NOTIFICATIONS)
                 }
-                if (!Flavor.HOME) out += Step(s(c, R.string.basic_mic), s(c, R.string.basic_mic_d), c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                if (!Flavor.HOME) out += Step(s(c, R.string.basic_mic), s(c, R.string.basic_mic_d), c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED, id = "mic") {
                     host?.request(44, Manifest.permission.RECORD_AUDIO)
                 }
-                if (!Flavor.HOME) out += Step(s(c, R.string.basic_calls), s(c, R.string.basic_calls_d), Calls.canReadLog(c) && Calls.canReadContacts(c)) {
+                if (!Flavor.HOME) out += Step(s(c, R.string.basic_calls), s(c, R.string.basic_calls_d), Calls.canReadLog(c) && Calls.canReadContacts(c), id = "calls") {
                     host?.request(45, Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS)
                 }
+                if (!Flavor.HOME && c.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED && stCamNeeded(c)) {
+                    out += Step(s(c, R.string.basic_cam), s(c, R.string.basic_cam_d), false, id = "cam") {
+                        host?.request(47, Manifest.permission.CAMERA)
+                    }
+                }
+                if (!Flavor.HOME) out += Step(s(c, R.string.basic_overlay), s(c, R.string.basic_overlay_d), Settings.canDrawOverlays(c), id = "overlay") {
+                    host?.cap("overlay")
+                }
             }
-            out += Step(s(c, R.string.basic_battery), s(c, R.string.basic_battery_d), Basic.batteryOk(c)) { host?.cap("battery") }
-            if (!owner && Build.VERSION.SDK_INT >= 31) out += Step(s(c, R.string.basic_update), s(c, R.string.basic_update_d), c.packageManager.canRequestPackageInstalls()) {
+            out += Step(s(c, R.string.basic_battery), s(c, R.string.basic_battery_d), Basic.batteryOk(c), id = "battery") { host?.cap("battery") }
+            if (!owner && Build.VERSION.SDK_INT >= 31) out += Step(s(c, R.string.basic_update), s(c, R.string.basic_update_d), c.packageManager.canRequestPackageInstalls(), id = "update") {
                 host?.cap("install")
             }
             val st = Store.of(c)
             val info = Intents.appDetails(c)
             val auto = autostartIntent(c)
-            if (auto != null) out += Step(c.getString(R.string.step_autostart), c.getString(R.string.step_autostart_d), st.autostartOk, { st.autostartOk = true }) { host?.open(auto) }
-            else if (colorOs) out += Step(c.getString(R.string.step_autostart), c.getString(R.string.step_autostart_info_d), st.autostartOk, { st.autostartOk = true }) { host?.openOwn(info) }
+            if (auto != null) out += Step(c.getString(R.string.step_autostart), c.getString(R.string.step_autostart_d), st.autostartOk, { st.autostartOk = true }, id = "autostart") { host?.open(auto) }
+            else if (colorOs) out += Step(c.getString(R.string.step_autostart), c.getString(R.string.step_autostart_info_d), st.autostartOk, { st.autostartOk = true }, id = "autostart") { host?.openOwn(info) }
             if (oemKiller && (!st.everPaired || st.killSeen > 0)) {
                 val miui = miuiBg(c)
-                out += Step(c.getString(R.string.step_bg), c.getString(R.string.step_bg_d), st.oemBgOk, { st.oemBgOk = true }) {
+                out += Step(c.getString(R.string.step_bg), c.getString(R.string.step_bg_d), st.oemBgOk, { st.oemBgOk = true }, id = "bg") {
                     host?.let {
                         if (miui == null || !runCatching { it.act.startActivity(miui.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }.getOrDefault(false)) it.openOwn(info)
                     }
                 }
-                out += Step(c.getString(R.string.step_recents), c.getString(R.string.step_recents_d), st.recentsOk, { st.recentsOk = true }) {
+                out += Step(c.getString(R.string.step_recents), c.getString(R.string.step_recents_d), st.recentsOk, { st.recentsOk = true }, id = "recents") {
                     Acc.running?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS)
                 }
             }
-            if (!Flavor.HOME) out += Step(c.getString(R.string.step_pair_parent), c.getString(R.string.step_pair_parent_d), st.everPaired, pair = true) { host?.revealPairing() }
+            if (!Flavor.HOME) out += Step(c.getString(R.string.step_pair_parent), c.getString(R.string.step_pair_parent_d), st.everPaired, pair = true, id = "pair") { host?.revealPairing() }
             return out
         }
+
+        private fun stCamNeeded(c: Context) = Store.of(c).baseRules.let { it.pinShot || it.watch.cam }
     }
 
     private fun usable(i: Intent) = runCatching { act.packageManager.resolveActivity(i, 0)?.activityInfo?.exported == true }.getOrDefault(false)
@@ -203,9 +221,65 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
         fun self(basic: Boolean) = SelfGate.run(act, ui) { act.startActivity(Intent(act, SelfSetupActivity::class.java).putExtra(SelfSetupActivity.EXTRA_BASIC, basic)) }
         option(R.string.fr_basic, R.string.fr_basic_pro, R.string.fr_basic_con)
         btn(R.string.fr_basic_wifi, R.drawable.li_wifi, true) { self(true) }
-        btn(R.string.fr_basic_hand, R.drawable.li_list_checks, false) { prefs().edit().putBoolean("firstChoice", true).apply(); lastKey = ""; update() }
+        btn(R.string.fr_basic_hand, R.drawable.li_list_checks, false) { prefs().edit().putBoolean("firstChoice", true).apply(); lastKey = ""; update(); pushNext() }
         option(R.string.fr_full, R.string.fr_full_pro, R.string.fr_full_con)
         btn(R.string.fr_full_go, R.drawable.li_shield, false) { self(false) }
+    }
+
+    private fun openRestricted() = SelfGate.run(act, ui) {
+        val s = Store.of(act)
+        if (!Policy.isOwner(act) && !s.everPaired) s.selfOpenUntil = System.currentTimeMillis() + CmdGate.SELF_OPEN_MS
+        runCatching { act.startActivity(Acc.appInfo(act)) }
+    }
+
+    private fun restrictedCheck(c: Context, go: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= 33 && Acc.restricted(c)) {
+            Modal(act, ui).show(
+                R.drawable.li_shield, Modal.Tone.WARN,
+                act.getString(R.string.acc_restricted_push_t),
+                act.getString(R.string.acc_restricted_push_b),
+                ok = act.getString(R.string.acc_restricted_open),
+                cancel = act.getString(R.string.acc_restricted_try),
+                onCancel = { go() },
+            ) { openRestricted(); true }
+        } else go()
+    }
+
+    /** Launches the next un-done permission step and keeps advancing on resume while granted. */
+    fun pushNext() {
+        val next = steps().firstOrNull { !it.done && !it.pair && it.confirm == null } ?: run {
+            pushMode = false; pushedStepId = null; return
+        }
+        pushMode = true
+        pushedStepId = next.id
+        runCatching { next.go() }
+    }
+
+    /** Called from MainActivity.onResume: advances guided permission push if the previous step is now done, or prompts once on initial launch. */
+    fun onResumeCheck() {
+        if (chooserPending() || isComplete(act)) { pushMode = false; pushedStepId = null; return }
+        if (pushMode && pushedStepId != null) {
+            val prev = steps().firstOrNull { it.id == pushedStepId }
+            if (prev == null || prev.done) {
+                pushNext()
+            } else {
+                pushMode = false
+                pushedStepId = null
+            }
+            return
+        }
+        if (!autoPrompted) {
+            autoPrompted = true
+            if (Build.VERSION.SDK_INT >= 33 && Acc.restricted(act)) {
+                Modal(act, ui).show(
+                    R.drawable.li_shield, Modal.Tone.WARN,
+                    act.getString(R.string.acc_restricted_push_t),
+                    act.getString(R.string.acc_restricted_push_b),
+                    ok = act.getString(R.string.acc_restricted_open),
+                    cancel = act.getString(R.string.cancel),
+                ) { pushMode = true; pushedStepId = "restricted"; openRestricted(); true }
+            }
+        }
     }
 
     /** True while a step is left (the card shows). */
@@ -238,6 +312,10 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
             box.addView(ui.button(act.getString(R.string.fr_basic_wifi), R.drawable.li_wifi, true) {
                 SelfGate.run(act, ui) { act.startActivity(Intent(act, SelfSetupActivity::class.java).putExtra(SelfSetupActivity.EXTRA_BASIC, true)) }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+        if (l.any { !it.done && !it.pair && it.confirm == null })
+            box.addView(ui.button(act.getString(R.string.steps_push), R.drawable.li_shield, Build.VERSION.SDK_INT < 30 || Policy.isOwner(act)) {
+                pushNext()
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
         val bar = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; weightSum = l.size.toFloat(); background = ui.shape(ui.stroke, 99) }
         bar.addView(View(act).apply { background = ui.shape(ui.primary, 99) }, LinearLayout.LayoutParams(0, -1, (l.size - left).toFloat()))
         box.addView(bar, LinearLayout.LayoutParams(-1, ui.dp(6)).apply { topMargin = ui.dp(12); bottomMargin = ui.dp(6) })

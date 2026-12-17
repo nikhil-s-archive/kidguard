@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Wrong-PIN photo (rule `pinShot`): one front-camera JPEG when the on-device admin PIN / code is wrong for the 3rd, 6th…
  * time in a row (ShotLogic.due). Never hidden: the PIN dialog says so beforehand and Android shows its camera dot.
- * Kept in filesDir/shots for 7 days (max 20), linked from the `tamper` event (`shot` id). The parent fetches it with
+ * Kept in filesDir/shots with no count / age cap (2026-12-07; the storage guard in HistDb deletes the oldest days when the phone runs low), linked from the `tamper` event (`shot` id). The parent fetches it with
  * LAN `GET /api/shot/<id>` or, over the relay, command `shotUp {shot}` -> the relay file channel (Files.pushBytes).
  */
 object Shot {
@@ -45,11 +45,6 @@ object Shot {
         facing(c, if (back) CameraCharacteristics.LENS_FACING_BACK else CameraCharacteristics.LENS_FACING_FRONT) != null
 
     fun file(c: Context, id: String): File? = if (FilesLogic.isId(id)) File(dir(c), "$id.jpg").takeIf { it.isFile } else null
-
-    private fun prune(c: Context, now: Long = System.currentTimeMillis()) {
-        val all = dir(c).listFiles { f -> f.name.endsWith(".jpg") }?.sortedByDescending { it.lastModified() } ?: return
-        all.forEachIndexed { i, f -> if (i >= ShotLogic.MAX || now - f.lastModified() > ShotLogic.KEEP_MS) f.delete() }
-    }
 
     /** Release: no photo stays behind. */
     fun clear(c: Context) { dir(c).listFiles()?.forEach { it.delete() }; RemoteSnap.clear(c) }
@@ -107,7 +102,6 @@ object Shot {
                     val bytes = ByteArray(buf.remaining()).also { buf.get(it) }
                     val sid = Store.randomHex(8)
                     File(saveTo ?: dir(ctx), "$sid.jpg").writeBytes(bytes)
-                    if (saveTo == null) prune(ctx)
                     report(sid, true)
                     end()
                 } catch (e: Exception) { Log.w(TAG, "shot save", e); end() } finally { img.close() }
@@ -151,8 +145,6 @@ object Shot {
 
 /** Pure parts of [Shot] (unit-tested). */
 object ShotLogic {
-    const val KEEP_MS = 7 * 24 * 3600_000L
-    const val MAX = 20
     const val SETTLE_FRAMES = 6
     const val GAP_MS = 2 * 60_000L
 

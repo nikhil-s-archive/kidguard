@@ -255,7 +255,7 @@ object Tg {
         runCatching { call(tok, "sendChatAction", JSONObject().put("chat_id", chat).put("action", action), 8_000) }
     }
     /** Commands whose answer is a panel / picker: from a button they replace that message. */
-    private val PANELS = setOf("bonus", "pause", "limit", "bed", "rec", "block", "unblock", "files", "lang", "quiet", "lost")
+    private val PANELS = setOf("bonus", "pause", "limit", "bed", "rec", "block", "unblock", "files", "lang", "quiet", "lost", "mode")
     private fun sendLoc(s: Store, chat: Long, loc: JSONObject) {
         val tok = s.tg.token.ifBlank { return }
         call(tok, "sendLocation", JSONObject().put("chat_id", chat).put("latitude", loc.optDouble("lat")).put("longitude", loc.optDouble("lng"))
@@ -265,7 +265,7 @@ object Tg {
     private fun setCommands(tok: String, lang: String) { for (l in listOf<String?>(null, "vi", "en")) setCommandsFor(tok, l ?: lang, l) }
     private fun setCommandsFor(tok: String, lang: String, code: String?) {
         fun body() = JSONObject().apply { if (code != null) put("language_code", code) }
-        val names = listOf("menu", "status", "apps", "locate", "events", "bonus", "pause", "resume", "lock", "ring", "msg", "block", "unblock", "limit", "bed", "screen", "rec", "snap", "clip", "files", "code", "requests", "quiet", "digest", "notif", "lost", "help", "lang", "unlink")
+        val names = listOf("menu", "status", "apps", "locate", "events", "report", "bonus", "pause", "resume", "mode", "lock", "ring", "msg", "block", "unblock", "limit", "bed", "screen", "rec", "snap", "clip", "files", "code", "requests", "quiet", "digest", "notif", "lost", "help", "lang", "unlink")
         val help = TgLogic.s(lang, "help", "").lines().drop(1)
         val desc = names.associateWith { n -> help.firstOrNull { Regex("(^|\\s)/$n(\\s|$)").containsMatchIn(it) && it.contains(" – ") }?.substringAfter("– ")?.substringBefore(" · ")?.take(60) ?: n }
         call(tok, "setMyCommands", body().put("commands", JSONArray().apply { names.forEach { put(JSONObject().put("command", it).put("description", desc[it])) } }))
@@ -362,7 +362,14 @@ object Tg {
                 send(s, chat, TgLogic.s(l, "langDone"), TgLogic.replyKb(l))
                 if (panel > 0) nav(s, chat, panel, TgLogic.s(l, "menu", kidName(g)), TgLogic.menu(l)) else send(s, chat, TgLogic.s(l, "menu", kidName(g)), TgLogic.menu(l))
             }
-            "status" -> send(s, chat, TgLogic.status(g.currentState(), kidName(g), lang, now, ::hm), TgLogic.statusKb(lang))
+            "status" -> send(s, chat, statusText(g, s, lang, now), TgLogic.statusKb(lang))
+            "report" -> {
+                val today = HistLogic.dayKey(now, java.util.TimeZone.getDefault())
+                val (_, pa) = TgLogic.weekStarts(today)
+                val days = runCatching { HistDb.statsRange(g, pa, today)?.optJSONArray("days") }.getOrNull() ?: return say("fail", TgLogic.err(lang, "no data"))
+                val names = runCatching { g.currentState().optJSONArray("apps") }.getOrNull()?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.associate { it.optString("pkg") to it.optString("label") } } ?: emptyMap()
+                send(s, chat, TgLogic.report(days, HistDb.trackDays(g), today, { p -> names[p]?.takeIf { it.isNotBlank() } ?: p }, kidName(g), lang))
+            }
             "apps" -> send(s, chat, TgLogic.apps(g.currentState(), lang))
             "events" -> {
                 val a = s.events(); val rows = (maxOf(0, a.length() - 10) until a.length()).reversed().mapNotNull { a.optJSONObject(it) }
@@ -373,6 +380,7 @@ object Tg {
                 try { locate(g, s, chat, lang, now) } finally { locBusy.set(false) }
             }
 
+            "mode" -> runMode(g, s, chat, c, panel)
             "bonus", "pause", "limit", "bed", "rec" ->
                 if (c.args.isEmpty()) show(subTitle(s, c.name, lang), TgLogic.sub(lang, c.name)) else runArg(g, s, chat, c, panel)
             "requests" -> {
@@ -433,6 +441,43 @@ object Tg {
                 send(s, chat, TgLogic.s(lang, "msgAsk"), JSONObject().put("force_reply", true).put("input_field_placeholder", TgLogic.s(lang, "msgPh")))
             } else res(g.command(JSONObject().put("type", "message").put("text", c.rest.take(500))), "msgSent")
             else -> runArg(g, s, chat, c, panel)
+        }
+    }
+
+    private fun dm(t: Long) = SimpleDateFormat("d/M", Locale.US).format(Date(t))
+    /** /status plus the lines that apply: mode, unlocks today, km + time moving today (from the same stats the page reads). */
+    private fun statusText(g: Guard, s: Store, lang: String, now: Long): String {
+        val today = HistLogic.dayKey(now, java.util.TimeZone.getDefault())
+        val unl = runCatching { HistDb.statsRange(g, today, today)?.optJSONArray("days")?.optJSONObject(0)?.takeIf { !it.isNull("unl") }?.optInt("unl") }.getOrNull() ?: 0
+        val td = runCatching { HistDb.trackDays(g).optJSONObject(today) }.getOrNull()
+        return TgLogic.status(g.currentState(), kidName(g), lang, now, ::hm) + TgLogic.statusExtra(s.baseRules.mode, unl, td?.optDouble("km", 0.0) ?: 0.0, td?.optLong("mv") ?: 0L, lang, now, ::hm, ::dm)
+    }
+    /** /mode: no argument = what runs + the template buttons; `off` cancels; `<template> 0|1` applies until 20:00 tonight / tomorrow. Writes like /pause (editRules2 + undo). */
+    private fun runMode(g: Guard, s: Store, chat: Long, c: TgLogic.Cmd, panel: Long) {
+        val lang = s.tg.chatLang(chat); val now = System.currentTimeMillis()
+        fun show(text: String, kb: JSONObject?) { if (panel > 0) nav(s, chat, panel, text, kb) else send(s, chat, text, kb) }
+        fun saved(before: Rules, after: Rules, text: String) {
+            if (panel <= 0) return show(text, null)
+            val k = Store.randomHex(4); undos.entries.removeIf { now - it.value.at > 3600_000L }; undos[k] = Undo(before, after, now)
+            nav(s, chat, panel, text, TgLogic.undoKb(lang, k))
+        }
+        val a0 = c.args.firstOrNull()?.lowercase()
+        when {
+            a0 == null -> {
+                val cur = TgLogic.modeLine(s.baseRules.mode, lang, now, ::hm, ::dm)
+                show(if (cur != null) cur + "\n" + TgLogic.s(lang, "modeSwap") else TgLogic.s(lang, "modeNone"), TgLogic.modeKb(lang, now, cur != null))
+            }
+            a0 == "off" -> {
+                if (TgLogic.modeLine(s.baseRules.mode, lang, now, ::hm, ::dm) == null) return show(TgLogic.s(lang, "modeNoneToCancel"), TgLogic.modeKb(lang, now, false))
+                val (b, a) = editRules2(g, s) { TgLogic.modeOff(it, now) }; saved(b, a, TgLogic.s(lang, "modeOffDone"))
+            }
+            else -> {
+                val until = TgLogic.modeUntil(now, c.args.getOrNull(1) == "1")
+                var ok = false
+                val (b, a) = editRules2(g, s) { r -> TgLogic.modeSet(r, lang, a0, until, now)?.also { ok = true } ?: r }
+                if (!ok) return show(TgLogic.s(lang, "usage", "/mode"), TgLogic.modeKb(lang, now, false))
+                saved(b, a, TgLogic.s(lang, "modeDone", TgLogic.s(lang, "mp.$a0"), if (dm(until) == dm(now)) hm(until) else dm(until) + " " + hm(until)))
+            }
         }
     }
 
@@ -512,7 +557,7 @@ object Tg {
             "snap", "clip" -> if (!s.baseRules.watch.cam) askWatch(s, chat, lang, c, "camAsk", if (c.name == "snap") "b.camSnap" else "b.camClip")
                 else if (c.name == "snap") snap(g, s, chat, c, lang, now) else clip(g, s, chat, c, lang, now)
             "files" -> {
-                val l = Files.all(g).filter { it.size <= TgLogic.TG_SEND_MAX }.sortedByDescending { it.at }.take(20)
+                val l = Files.recent(g, 200).filter { it.size <= TgLogic.TG_SEND_MAX }.take(20)
                 if (l.isEmpty()) return show(TgLogic.s(lang, "noFiles"), TgLogic.keyboard(listOf(back)))
                 show(TgLogic.s(lang, "files"), TgLogic.keyboard(l.map { listOf(it.name.take(40) to "f:" + it.id) } + listOf(back)))
             }
@@ -657,6 +702,7 @@ object Tg {
                 editRules(g, s) { TgLogic.approve(it, p, yes, now) }
                 edit(s, chat, msgId, baseText + "\n" + TgLogic.answered(lang, chatName(s, chat), yes, "app", 0, label(p), now, ::hm), null)
             }
+            d == "ig" -> edit(s, chat, msgId, baseText + "\n" + TgLogic.s(lang, "ignored"), null)   // unusual / watchOpen alert: leave it
             d.startsWith("k:") -> {   // SOS: "got it" (clears it on the phone and tells the child)
                 val id = d.removePrefix("k:")
                 val list = (copies.remove("s:$id")?.toMutableList() ?: mutableListOf()).also { l -> if (l.none { it.chat == chat && it.msg == msgId }) l += Copy(chat, msgId, baseText) }
@@ -866,6 +912,7 @@ object Tg {
         ok(send(s, chat, TgLogic.digest(lang, name, mine.map { it.first.optLong("t") to it.first.optString("text") }, ::hm), null, mine.all { it.second == "info" }))
     }
 
+    private fun label(g: Guard, p: String): String = runCatching { g.currentState().optJSONArray("apps") }.getOrNull()?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.firstOrNull { it.optString("pkg") == p }?.optString("label") }?.takeIf { it.isNotBlank() } ?: p
     /** One alert to every linked chat; how many got it (a chat whose alert level skips it counts as served). */
     private fun alert(g: Guard, s: Store, name: String, k: String, o: JSONObject): Int {
         val kind = o.optString("kind")
@@ -886,12 +933,14 @@ object Tg {
                 }
                 'r' -> sendReq(s, chat, lang, name, o)
                 else -> {
-                    val text = TgLogic.s(lang, when (kind) { "newApp" -> "aNewApp"; "tamper" -> "aTamper"; else -> "aEvent" }, o.optString("text"), name)
+                    val appKb = kind == "unusual" || kind == "watchOpen"
+                    val text = (if (kind == "unusual" || kind == "watchOpen" || kind == "speed") TgLogic.alertText(lang, o, name, o.optString("pkg").let { p -> if (p.isBlank()) "?" else label(g, p) }) else null)
+                        ?: TgLogic.s(lang, when (kind) { "newApp" -> "aNewApp"; "tamper" -> "aTamper"; else -> "aEvent" }, o.optString("text"), name)
                     val silent = imp == "info"   // info alerts arrive without a ring
                     val shot = o.optString("shot").takeIf { it.isNotBlank() }?.let { Shot.file(g, it) }?.takeIf { it.exists() }
                     val pkg = if (kind == "newApp") runCatching { TgLogic.newAppPkg(g.currentState(), o.optString("text")) }.getOrNull() else null
                     (shot != null && sendStream(s, chat, "sendPhoto", "photo", "kidguard-${shot.nameWithoutExtension}.jpg", "image/jpeg", shot.inputStream(), shot.length(), text, if (silent) mapOf("disable_notification" to "true") else emptyMap()))
-                        || ok(send(s, chat, text, pkg?.let { TgLogic.newAppKb(lang, it) }, silent))
+                        || ok(send(s, chat, text, pkg?.let { TgLogic.newAppKb(lang, it) } ?: (if (appKb) TgLogic.appAlertPkg(o)?.let { TgLogic.appAlertKb(lang, it) } else null), silent))
                 }
             }
         }

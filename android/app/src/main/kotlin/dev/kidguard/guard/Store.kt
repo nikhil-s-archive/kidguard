@@ -20,6 +20,12 @@ class Store private constructor(private val app: Context) {
     private var rulesRaw: String? = null; private var rulesObj: Rules? = null
     /** A stored JSON string as is: a cheap "did it change" key (no parse). */
     @Synchronized fun raw(k: String): String = p.getString(k, "") ?: ""
+    /** Sticky notes (StickyNotes.kt): the JSON array as stored. */
+    @Synchronized fun stickyRaw(): String = p.getString("sticky", "[]") ?: "[]"
+    /** The shared sticky-notes button: {"side":"l"|"r","y":0..1}. */
+    @Synchronized fun stickyBtnRaw(): String = p.getString("stickyBtn", "{}") ?: "{}"
+    @Synchronized fun setStickyBtnRaw(v: String) { if (v.isEmpty()) p.edit().remove("stickyBtn").apply() else p.edit().putString("stickyBtn", v).apply() }
+    @Synchronized fun setStickyRaw(v: String) { if (v == "[]") p.edit().remove("sticky").apply() else p.edit().putString("sticky", v).apply() }
 
     /**
      * What is ENFORCED now: the stored rules with an active timed mode laid over them (Rules.effective). Read-only on purpose:
@@ -27,12 +33,29 @@ class Store private constructor(private val app: Context) {
      */
     val rules: Rules
         @Synchronized get() {
+            val e = modeRules()
+            // "Mở gấp" (Urgent): while the child's urgent app is allowed, it is on every pause list (all pause paths read these)
+            val u = UrgentLogic.active(p.getString("urgentPkg", null), p.getLong("urgentUntil", 0L), System.currentTimeMillis())?.takeIf { e.urgentOpen } ?: return e
+            if (e === urgBase && u == urgPkg) urgObj?.let { return it }
+            return UrgentLogic.overlay(e, u).also { urgBase = e; urgPkg = u; urgObj = it }
+        }
+    private var urgBase: Rules? = null; private var urgPkg: String? = null; private var urgObj: Rules? = null
+    private fun modeRules(): Rules {
             val b = baseRules; val m = b.mode ?: return b
             val now = System.currentTimeMillis()
             if (b === effBase && now < effUntil) effObj?.let { return it }
-            return b.effective(now).also { effBase = b; effObj = it; effUntil = m.until }
+            return b.effective(now).also { effBase = b; effObj = it; effUntil = if (now < m.from) m.from else m.until }
         }
     private var effBase: Rules? = null; private var effObj: Rules? = null; private var effUntil = 0L
+
+    /** "Mở gấp": the app allowed now (pkg) until [urgentUntil]; uses today as "yyyy-MM-dd:n" ([UrgentLogic.left]). */
+    @get:Synchronized val urgentPkg: String? get() = p.getString("urgentPkg", null)
+    @get:Synchronized val urgentUntil: Long get() = p.getLong("urgentUntil", 0L)
+    @get:Synchronized val urgentUses: String get() = p.getString("urgentUses", "") ?: ""
+    @Synchronized fun setUrgent(pkg: String?, until: Long, uses: String? = null) {
+        p.edit().apply { if (pkg == null) remove("urgentPkg") else putString("urgentPkg", pkg) }.putLong("urgentUntil", until)
+            .apply { if (uses != null) putString("urgentUses", uses) }.apply()
+    }
 
     /** The stored rules as the parent sees and edits them (incl. `mode`). */
     @get:Synchronized @set:Synchronized var baseRules: Rules
@@ -585,14 +608,37 @@ class Store private constructor(private val app: Context) {
         p.edit().putString("cmds", l.joinToString(",")).commit()
     }
 
-    /** Location history, points [t, lat, lon, acc]. */
-    @Synchronized private fun trackAll(): JSONArray = runCatching { JSONArray(p.getString("track", "[]")) }.getOrDefault(JSONArray())
+    /** Location history lives in [HistDb] (table trk, no cap). Here: the newest stored point (for [Track.shouldStore]) and the pre-2026-12-07 prefs copy until it is moved. */
+    @Volatile private var trackLastC: JSONArray? = null
+    @Synchronized private fun trackLast(): JSONArray? {
+        trackLastC?.let { return it }
+        val l = runCatching { JSONArray(p.getString("trackLast", null)) }.getOrNull()
+            ?: runCatching { JSONArray(p.getString("track", "[]")).let { if (it.length() > 0) it.optJSONArray(it.length() - 1) else null } }.getOrNull()
+        trackLastC = l; return l
+    }
+    /** Pre-2026-12-07 prefs arrays ("track", "batLog"): [HistDb] moves them into its tables once, then calls [dropLegacyHist]. */
+    @Synchronized fun legacyArray(key: String): JSONArray? = p.getString(key, null)?.let { runCatching { JSONArray(it) }.getOrNull() }
+    @Synchronized fun dropLegacyHist(key: String) { p.edit().remove(key).apply() }
+    @Synchronized fun seedTrackLast(q: JSONArray?) { if (q != null && p.getString("trackLast", null) == null) { trackLastC = q; p.edit().putString("trackLast", q.toString()).apply() } }
+    /** Last storage-guard trim `{t, mb, from}` and the last import `{t, add:{...}, bad}` (state `hist.trim` / `hist.imp`). */
+    @get:Synchronized @set:Synchronized var histTrim: String
+        get() = p.getString("histTrim", "") ?: ""
+        set(v) { p.edit().putString("histTrim", v).apply() }
+    @get:Synchronized @set:Synchronized var histImp: String
+        get() = p.getString("histImp", "") ?: ""
+        set(v) { p.edit().putString("histImp", v).apply() }
+    /** Last finished local day [HistDb.useTick] stored in kind `use` ("" = never: the first run backfills what UsageStats still has). */
+    @get:Synchronized @set:Synchronized var useDone: String
+        get() = p.getString("useDone", "") ?: ""
+        set(v) { p.edit().putString("useDone", v).apply() }
+    @get:Synchronized @set:Synchronized var histTrimNoteAt: Long
+        get() = p.getLong("histTrimNoteAt", 0L)
+        set(v) { p.edit().putLong("histTrimNoteAt", v).apply() }
 
-    /** Adds a point if [Track.shouldStore]; keeps 7 days and at most 2000 points. Returns true if stored. */
     @Volatile private var stillFix: JSONArray? = null   // newest same-spot fix not stored (memory only)
-    @Synchronized fun addTrack(t: Long, lat: Double, lon: Double, acc: Int, gapMs: Long = Track.MAX_GAP_MS): Boolean {
-        val a = trackAll()
-        val last = if (a.length() > 0) a.optJSONArray(a.length() - 1) else null
+    /** Adds a point if [Track.shouldStore] (to [HistDb], no age or count cap). Returns true if stored. */
+    @Synchronized fun addTrack(t: Long, lat: Double, lon: Double, acc: Int, gapMs: Long = Track.MAX_GAP_MS, spd: Int = -1): Boolean {
+        val last = trackLast()
         if (!Track.shouldStore(last?.optLong(0), last?.optDouble(1) ?: 0.0, last?.optDouble(2) ?: 0.0, t, lat, lon, gapMs, last?.optInt(3) ?: 0, acc)) {
             if (acc > Track.BAD_ACC_M) return false   // a vague fix is no "still here" either
             stillFix = JSONArray().put(t).put(Math.round(lat * 1e5) / 1e5).put(Math.round(lon * 1e5) / 1e5).put(acc); return false
@@ -600,23 +646,32 @@ class Store private constructor(private val app: Context) {
         // moved away: first the last fix still at the old spot, so the page's "left at" is that time, not up to 10 min early
         val still = stillFix?.takeIf { last != null && it.optLong(0) > last.optLong(0) && Track.moved(last.optDouble(1), last.optDouble(2), last.optInt(3), lat, lon, acc) }
         stillFix = null
-        val keep = JSONArray()
-        val from = maxOf(0, a.length() - (Track.MAX_POINTS - 2))
-        for (i in from until a.length()) { val q = a.optJSONArray(i) ?: continue; if (t - q.optLong(0) <= Track.KEEP_MS) keep.put(q) }
-        if (still != null) keep.put(still)
-        keep.put(JSONArray().put(t).put(Math.round(lat * 1e5) / 1e5).put(Math.round(lon * 1e5) / 1e5).put(acc))
-        p.edit().putString("track", keep.toString()).apply()
+        if (still != null) HistDb.addTrack(app, still.optLong(0), still.optDouble(1), still.optDouble(2), still.optInt(3))
+        val q = JSONArray().put(t).put(Math.round(lat * 1e5) / 1e5).put(Math.round(lon * 1e5) / 1e5).put(acc)
+        HistDb.addTrack(app, t, q.optDouble(1), q.optDouble(2), acc, spd)
+        trackLastC = q; p.edit().putString("trackLast", q.toString()).apply()
         return true
     }
-    @get:Synchronized val lastTrackAt: Long get() = trackAll().let { if (it.length() > 0) it.optJSONArray(it.length() - 1)?.optLong(0) ?: 0 else 0 }
+    @get:Synchronized val lastTrackAt: Long get() = trackLast()?.optLong(0) ?: 0
+    /** The newest stored point: lat, lon (null = none yet). */
+    val lastTrackPos: Pair<Double, Double>? get() = trackLast()?.let { it.optDouble(1) to it.optDouble(2) }
 
-    /** Points since local midnight [days]-1 days ago: track(1) = today, track(2) = since yesterday's midnight, track(7) = a week. */
-    @Synchronized fun track(days: Int): JSONArray {
-        val from = Usage.midnightAgo((days.coerceIn(1, 7)) - 1)
-        val out = JSONArray(); val a = trackAll()
-        for (i in 0 until a.length()) { val q = a.optJSONArray(i) ?: continue; if (q.optLong(0) >= from) out.put(q) }
-        return out
+    /** Points since local midnight [days]-1 days ago: track(1) = today, track(2) = since yesterday's midnight (state tail), track(7) = a week. */
+    fun track(days: Int): JSONArray = HistDb.track(app, Usage.midnightAgo((days.coerceIn(1, 7)) - 1), Long.MAX_VALUE, 5000).first
+
+    /** Battery history for the page chart ([BatLog], rows in [HistDb] table bat); the newest point is kept in memory so a tick with no change reads nothing. */
+    @Volatile private var batLast: IntArray? = null   // [pct, charging] of the newest stored point
+    @Volatile private var batLastT = 0L
+    @Synchronized fun addBat(now: Long, pct: Int, charging: Boolean) {
+        if (pct !in 0..100) return
+        if (batLast == null) HistDb.lastBat(app)?.let { batLast = intArrayOf(it.optInt(1), it.optInt(2)); batLastT = it.optLong(0) }
+        val l = batLast
+        if (l != null && l[0] == pct && l[1] == (if (charging) 1 else 0) && now - batLastT in 0 until BatLog.HEART_MS) return
+        HistDb.addBat(app, now, pct, if (charging) 1 else 0)
+        batLast = intArrayOf(pct, if (charging) 1 else 0); batLastT = now
     }
+    /** Points since local midnight [days]-1 days ago (state: 2 = today + yesterday). */
+    fun batLog(days: Int): JSONArray = HistDb.bat(app, Usage.midnightAgo(days.coerceIn(1, 7) - 1), Long.MAX_VALUE, 5000)
 
     @get:Synchronized @set:Synchronized var suspendedByUs: Set<String>
         get() = p.getStringSet("susp", emptySet())!!.toSet()
@@ -641,6 +696,11 @@ class Store private constructor(private val app: Context) {
     @get:Synchronized @set:Synchronized var bgLimited: Set<String>
         get() = p.getStringSet("bgLim", emptySet())!!.toSet()
         set(v) { p.edit().putStringSet("bgLim", v).commit() }
+
+    /** adb_allowed_connection_time before SelfAdb.keepKey set it to 0 ("" = was unset); null = untouched. Release puts it back. */
+    @get:Synchronized @set:Synchronized var adbConnPrev: String?
+        get() = p.getString("adbConnPrev", null)
+        set(v) { p.edit().putString("adbConnPrev", v).commit() }
 
     @get:Synchronized @set:Synchronized var location: JSONObject?
         get() = p.getString("loc", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -672,6 +732,30 @@ class Store private constructor(private val app: Context) {
     @get:Synchronized @set:Synchronized var foreignHomeSeen: String
         get() = p.getString("foreignHomeSeen", "") ?: ""
         set(v) { p.edit().putString("foreignHomeSeen", v).apply() }
+
+    /** Monotonic worker-issued rules sequence (`rSeq`) so phone clock skew never drops relay edits. */
+    @get:Synchronized @set:Synchronized var relayRSeq: Long
+        get() = p.getLong("relayRSeq", 0L)
+        set(v) { p.edit().putLong("relayRSeq", v).commit() }
+
+    /** Known secondary/guest user count (-1 = unseen) + whether a tamper event is active. */
+    @get:Synchronized @set:Synchronized var guestUserRaised: Boolean
+        get() = p.getBoolean("guestUserRaised", false)
+        set(v) { p.edit().putBoolean("guestUserRaised", v).commit() }
+
+    /** Multi-window / PiP visible usage accumulated per day when apps play behind another window. */
+    @Synchronized fun addPipUsage(day: String, pkgs: Collection<String>, ms: Long) {
+        if (pkgs.isEmpty() || ms <= 0L) return
+        val o = if (p.getString("pipDay", "") == day) runCatching { JSONObject(p.getString("pipMs", "{}") ?: "{}") }.getOrDefault(JSONObject()) else JSONObject()
+        for (pkg in pkgs) o.put(pkg, o.optLong(pkg, 0L) + ms)
+        p.edit().putString("pipDay", day).putString("pipMs", o.toString()).apply()
+    }
+
+    @Synchronized fun pipUsage(day: String): Map<String, Long> {
+        if (p.getString("pipDay", "") != day) return emptyMap()
+        val o = runCatching { JSONObject(p.getString("pipMs", "{}") ?: "{}") }.getOrNull() ?: return emptyMap()
+        return buildMap { o.keys().forEach { k -> val v = o.optLong(k, 0L); if (v > 0) put(k, v) } }
+    }
 
     @get:Synchronized @set:Synchronized var knownApps: Set<String>?
         get() = p.getStringSet("known", null)?.toSet()
@@ -768,6 +852,10 @@ class Store private constructor(private val app: Context) {
     @get:Synchronized @set:Synchronized var vpnStuck: Boolean
         get() = p.getBoolean("vpnStuck", false)
         set(v) { p.edit().putBoolean("vpnStuck", v).apply() }
+    /** Apps already alerted today (`unusual`, `watchOpen`): pkg set per local day, see [UnusualLogic.doneFor]. Plain alert state, nothing to undo on release. */
+    @Synchronized fun alertDone(kind: String, day: String): Set<String> = UnusualLogic.doneFor(p.getString("al_${kind}_d", "") ?: "", p.getStringSet("al_${kind}_s", emptySet())!!.toSet(), day)
+    @Synchronized fun alertMark(kind: String, day: String, pkgs: Set<String>) { p.edit().putString("al_${kind}_d", day).putStringSet("al_${kind}_s", alertDone(kind, day) + pkgs).apply() }
+
     @get:Synchronized @set:Synchronized var loggedNew: Set<String>
         get() = p.getStringSet("loggedNew", emptySet())!!.toSet()
         set(v) { p.edit().putStringSet("loggedNew", v).apply() }
@@ -926,19 +1014,22 @@ class Store private constructor(private val app: Context) {
     /** Kind = the string's resource name without "log_" (log_pin_wrong -> "pin_wrong"), so the page can pick an icon. */
     fun log(id: Int, vararg a: Any) = log(app.getString(id, *a), runCatching { app.resources.getResourceEntryName(id).removePrefix("log_") }.getOrDefault(""))
     fun event(kind: String, id: Int, vararg a: Any) = addEvent(Ev(kind, app.getString(id, *a)))
+    fun appEvent(kind: String, pkg: String, ms: Long, avg: Long, id: Int, vararg a: Any) = addEvent(Ev(kind, app.getString(id, *a), pkg = pkg, ms = ms, avg = avg))
+    /** Speed alert (SpeedLogic): where and how fast (at least [kmh]). */
+    fun speedEvent(kmh: Int, limit: Int, lat: Double, lng: Double) = addEvent(Ev("speed", app.getString(R.string.ev_speed, kmh, limit), kmh = kmh, lat = lat, lng = lng))
     fun eventKey(kind: String, key: String, id: Int, vararg a: Any) = addEvent(Ev(kind, app.getString(id, *a), key = key))
 
-    /** Recent events for the parent: commands done, apps paused. Last 50 here (state); all of them 90 days in [HistDb]. */
+    /** Recent events for the parent: commands done, apps paused. Last 50 here (state); all of them, no cap, in [HistDb]. */
     @Synchronized fun log(msg: String, kind: String = "") {
         val a = runCatching { JSONArray(p.getString("log", "[]")) }.getOrDefault(JSONArray())
         a.put(JSONObject().put("t", System.currentTimeMillis()).put("m", msg).apply { if (kind.isNotEmpty()) put("k", kind) })
         val keep = JSONArray(); for (i in maxOf(0, a.length() - 50) until a.length()) keep.put(a.get(i))
         p.edit().putString("log", keep.toString()).apply()
         if (kind == "suspended") dgBump("blocked")
-        HistDb.addLog(app, System.currentTimeMillis(), kind, msg)   // the long history (90 days), written off this thread
+        HistDb.addLog(app, System.currentTimeMillis(), kind, msg)   // the long history (no cap), written off this thread
     }
     /** Release: the prefs copy of the log + events goes too (else a new kghist.db imports them again, see [HistDb]). */
-    @Synchronized fun clearHistory() { p.edit().remove("log").remove("events").apply() }
+    @Synchronized fun clearHistory() { p.edit().remove("log").remove("events").remove("track").remove("batLog").remove("trackLast").remove("histTrim").remove("histImp").remove("useDone").apply(); trackLastC = null; batLast = null }
     @Synchronized fun logs(): JSONArray = runCatching { JSONArray(p.getString("log", "[]")) }.getOrDefault(JSONArray())
 
     // Events for the parent (Events.kt): newest last, 50, 7 days.
@@ -948,46 +1039,43 @@ class Store private constructor(private val app: Context) {
         val o = JSONObject().put("id", randomHex(3)).put("t", now).put("kind", e.kind).put("text", e.text)
         if (e.zone != null) o.put("zone", e.zone)
         if (e.key != null) o.put("key", e.key)
+        if (e.pkg != null) o.put("pkg", e.pkg)
+        if (e.ms >= 0) o.put("ms", e.ms)
+        if (e.avg >= 0) o.put("avg", e.avg)
+        if (e.kmh >= 0) o.put("kmh", e.kmh)
+        if (!e.lat.isNaN() && !e.lng.isNaN()) o.put("lat", Math.round(e.lat * 1e5) / 1e5).put("lng", Math.round(e.lng * 1e5) / 1e5)
         if (e.kind == "tamper") dgBump("tamper", now)
         p.edit().putString("events", Events.prune(events().put(o), now).toString()).apply()
         HistDb.addEvent(app, now, o.optString("id"), e.kind, e.text, e.zone)
     }
 
-    // Family chat (ChatLogic): the last 100 messages of the thread parents <-> child, prefs "chat".
+    // Family chat (ChatLogic): the thread parents <-> child lives in HistDb table `chat` (no cap, 2026-12-07); prefs only keep the unread cursors.
     /** release: the thread goes with the other history. */
-    @Synchronized fun clearChat() { p.edit().remove("chat").remove("chatLastP").remove("chatReadAt").apply() }
+    @Synchronized fun clearChat() { if (HistDb.exists(app)) runCatching { HistRows.chatClear(HistDb.raw(app)) }; p.edit().remove("chat").remove("chatLastP").remove("chatReadAt").apply() }
     /** Unread dot of the kid launcher: time of the newest parent message vs the last time ChatActivity was open (two cached prefs, no thread parse). */
     @get:Synchronized val chatUnread: Boolean get() = ChatLogic.unread(p.getLong("chatLastP", 0L), p.getLong("chatReadAt", 0L))
     @Synchronized fun chatMarkRead() { if (chatUnread) p.edit().putLong("chatReadAt", System.currentTimeMillis()).apply() }
     /** Cheap change key for the launcher's render key. */
     @get:Synchronized val chatKey: String get() = "${p.getLong("chatLastP", 0L)}/${p.getLong("chatReadAt", 0L)}"
-    @Synchronized fun chat(): JSONArray = runCatching { JSONArray(p.getString("chat", "[]")) }.getOrDefault(JSONArray())
+    /** The newest [n] messages, oldest first (state `chat` = 30, the kid screen's window). */
+    fun chatTail(n: Int): JSONArray = runCatching { HistRows.chatTail(HistDb.raw(app), n) }.getOrDefault(JSONArray())
+    /** `{chat, more}`: the "older messages" page (see [ChatLogic.page]). */
+    fun chatPage(before: Long, n: Int): JSONObject = runCatching { HistRows.chatPage(HistDb.raw(app), before, n) }.getOrDefault(JSONObject().put("chat", JSONArray()).put("more", false))
+    /** The newest message from [from] ("p" / "k"), null = none. */
+    fun chatLastFrom(from: String): JSONObject? = runCatching { HistRows.chatLastFrom(HistDb.raw(app), from) }.getOrNull()
     /** [from] "p" = a parent (by [who]), "k" = the child. A child message also becomes the event "chat" (parent app push). Returns false for empty text. */
     @Synchronized fun addChat(from: String, who: String, text: String, id: String = randomHex(4), att: JSONObject? = null): Boolean {
-        val t = ChatLogic.clean(text); if (t.isEmpty() && ChatLogic.cleanAtt(att) == null) return false
-        val old = chat()
-        val a = ChatLogic.add(old, from, who, t, System.currentTimeMillis(), id, att)
-        if (a === old) return false
-        val ed = p.edit().putString("chat", a.toString())
-        if (from == "p") ed.putLong("chatLastP", System.currentTimeMillis())
-        ed.apply()
-        if (from == "k") addEvent(Ev("chat", ChatLogic.preview(t, att).replace('\n', ' ').take(ChatLogic.EVENT_TEXT)))
+        val now = System.currentTimeMillis()
+        val e = ChatLogic.entry(from, who, text, now, id, att) ?: return false
+        if (!runCatching { HistRows.chatAdd(HistDb.raw(app), e) }.getOrDefault(false)) return false
+        if (from == "p") p.edit().putLong("chatLastP", now).apply()
+        if (from == "k") addEvent(Ev("chat", ChatLogic.preview(e.optString("text"), att).replace('\n', ' ').take(ChatLogic.EVENT_TEXT)))
         return true
     }
-    /** The file of a chat attachment was deleted: its entry keeps the text, att.st = "gone". */
-    @Synchronized fun chatFileGone(fileId: String) = chatFilesGone(setOf(fileId))
-
     /** Bulk "delete messages" (`chatDel`): these entries go. Returns how many. */
-    @Synchronized fun chatRemove(ids: Set<String>): Int {
-        val old = chat(); val a = ChatLogic.remove(old, ids)
-        if (a !== old) p.edit().putString("chat", a.toString()).apply()
-        return old.length() - a.length()
-    }
-    /** The files of several chat attachments were deleted: one write for all. */
-    @Synchronized fun chatFilesGone(fileIds: Set<String>) {
-        val old = chat(); val a = ChatLogic.markGoneAll(old, fileIds)
-        if (a !== old) p.edit().putString("chat", a.toString()).apply()
-    }
+    fun chatRemove(ids: Set<String>): Int = runCatching { HistRows.chatRemove(HistDb.raw(app), ids) }.getOrDefault(0)
+    /** File ids of the attachments of messages [ids] (what "also delete the files" removes). */
+    fun chatAttIds(ids: Set<String>): List<String> = runCatching { HistRows.chatAttIds(HistDb.raw(app), ids) }.getOrDefault(emptyList())
 
     // Listen history (the parent's "Lịch sử nghe"): one row per finished session {at, dur (s), via "lan" | "relay"}, last [LISTEN_HIST]; state carries the newest 20.
     @Synchronized fun listenHist(): JSONArray = runCatching { JSONArray(p.getString("listenHist", "[]")) }.getOrDefault(JSONArray())
@@ -1001,10 +1089,18 @@ class Store private constructor(private val app: Context) {
         get() = p.getBoolean("zoneBase", false)
         set(v) { p.edit().putBoolean("zoneBase", v).apply() }
 
+    /** Zone ids the child is inside now (as of the last fix / Wi-Fi check). */
+    @Synchronized fun zoneInside(): Set<String> = p.getStringSet("zin", emptySet())!!.toSet()
+
+    /** Time of the last speed alert (SpeedLogic cooldown); survives a restart. */
+    @get:Synchronized @set:Synchronized var speedAlertAt: Long
+        get() = p.getLong("speedAt", 0L)
+        set(v) { p.edit().putLong("speedAt", v).apply() }
+
     /** One new location fix against the zones: stores the events, returns them. */
-    @Synchronized fun zoneFix(zones: List<Zone>, lat: Double, lng: Double): List<Ev> {
+    @Synchronized fun zoneFix(zones: List<Zone>, lat: Double?, lng: Double?, wifi: Set<String> = emptySet()): List<Ev> {
         val inside = p.getStringSet("zin", emptySet())!!.toSet()
-        val (now, evs) = Events.zoneStep(zones, inside, lat, lng, record = zoneBaseline || p.getStringSet("zin", null) == null, tr = tr)
+        val (now, evs) = Events.zoneStep(zones, inside, lat, lng, record = zoneBaseline || p.getStringSet("zin", null) == null, tr = tr, wifi = wifi)
         p.edit().putStringSet("zin", now).putBoolean("zoneBase", false).apply()
         evs.forEach { addEvent(it) }
         return evs

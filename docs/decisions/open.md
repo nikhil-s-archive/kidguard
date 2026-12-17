@@ -3,11 +3,11 @@
 Index and the rule for adding lines: `README.md`.
 
 ## Open backlog (older reviews; most "unverified" against current code)
-- Usage-access off = limits dead (event + banner only; DO can't lock the appop); Usage.kt misses an app already in front at midnight (unverified)
+- Usage-access auto-recovery now runs over SelfAdb every 60 s (`AutoGrant.usageNow`); Usage-access off without ADB = limits paused (`event` to parent only); Usage.kt tracks `ACTIVITY_STOPPED` + `Store.pipUsage` across visible split-screen/PiP windows.
 - Owner mode Android 8.x timezone bypass (no DISALLOW_CONFIG_DATE_TIME <28); basic mode wall-clock tricks (event only); no trusted time (unverified)
 - `noDebug` default false: Wireless debugging + Termux/shell can switch off private DNS / usage appop; retryDns doesn't check drift (unverified)
-- Firefox/Opera/Brave DoH still bypasses safe DNS (Chrome/Edge handled, see above)
-- Basic bounce leaves audio/PiP running; guest user in basic mode; PiP/split usage undercount
+- Chromium browsers (`Brave`, `Vivaldi`, `Chrome`, `Edge`) push `DnsOverHttpsMode=off`; unmanaged DoH browsers (`Firefox`, `Opera`, etc.) flagged via `webOther` + `doh` Health check when `safeDns` / web rules are on
+- Basic bounce stops playback via MediaSession + transient AudioFocus + `killBackgroundProcesses` + SelfAdb `force-stop`; guest/secondary user switches flagged via `Policy.extraUsers` -> `guest` tamper event & Health check; split-screen/PiP visibility enforced & timed
 - getKids bridge exposes tokens; shared phone/parent token (S4); deliver-once loss on destructive cmds (S8, fixed 11-09)
 - Http pool 4+16 idle-socket lockout (fixed 11-09); SelfSetup set-device-owner retry after partial setup; save-fail bar lost on kid switch
 - Zone circles only drawn when a track exists; weekly compare needs 14 days but phone keeps 7

@@ -23,11 +23,24 @@ class HealthLogicTest {
         val r = HealthLogic.evaluate(HealthLogic.In(devOpts = true, installsBlocked = false, patchDays = 400, freePct = 2, cacheMb = 900, sideloaded = 9, bgApps = 40, otherAdmins = 3, battery = 5))
         assertTrue(r.score in 0..10)
     }
+    @Test fun playStoreOff() {
+        val c = HealthLogic.evaluate(HealthLogic.In(storeOff = true)).checks.first { it.id == "store" }
+        assertFalse(c.ok); assertEquals(10, c.weight); assertFalse(c.fixable)
+        assertTrue(HealthLogic.evaluate(HealthLogic.In(storeOff = false)).checks.first { it.id == "store" }.ok)
+        assertTrue(HealthLogic.evaluate(HealthLogic.In()).checks.none { it.id == "store" })
+    }
     @Test fun lowBatteryOkWhileCharging() = assertTrue(HealthLogic.evaluate(HealthLogic.In(battery = 5, charging = true)).checks.first { it.id == "battery" }.ok)
     @Test fun stores() { assertTrue(HealthLogic.isStore("com.android.vending")); assertFalse(HealthLogic.isStore(null)); assertFalse(HealthLogic.isStore("com.android.shell")) }
     @Test fun devOptsUsedByOwnAdbIsInfo() {
         val r = HealthLogic.evaluate(HealthLogic.In(devOpts = true, ownAdb = true, canDevOff = true))
         val c = r.checks.first { it.id == "devOpts" }
         assertTrue(c.ok); assertEquals(2, c.value); assertEquals(100, r.score)
+    }
+    @Test fun dohBrowsersAndGuestUserChecks() {
+        val r = HealthLogic.evaluate(HealthLogic.In(dohBrowsers = 2, guestUser = true))
+        assertEquals(80, r.score)
+        assertFalse(r.checks.first { it.id == "doh" }.ok)
+        assertEquals(2, r.checks.first { it.id == "doh" }.value)
+        assertFalse(r.checks.first { it.id == "guest" }.ok)
     }
 }

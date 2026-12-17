@@ -14,17 +14,18 @@ const QS = [
   ["rules", "r-block", "safe", "lock-keyhole", ["anti.h", "sd.anti", "anti.debug", "anti.shot", "anti.hideApp"]],
   ["rules", "r-bank", "safe", "landmark", ["bank.t", "sd.bank", "bank.h", "bank.colAcc", "bank.exp", "bank.imp"]],
   ["rules", "r-kid", "safe", "house", ["hm.h", "sd.home", "hm.on", "hm.settings", "hm.shade", "hm.lock", "hm.notes"]],
+  ["rules", "r-kid", "safe", "sticky-note", ["nt.h", "nt.d", "nt.add", "nt.clr", "nt.asNote"]],
   ["rules", "r-kid", "safe", "notebook-pen", ["kn.h", "sd.kind"]], ["rules", "#monCard", "", "eye", ["mon.h", "mon.p"]],
-  ["where", "r-lost", "", "siren", ["lost.h", "sd.lost", "lost.on", "lost.msg", "lost.phone"]], ["where", "r-zone", "", "map-pin", ["zone.h", "sd.zone"]], ["where", "r-trk", "", "route", ["trk.h", "sd.trk"]],
+  ["where", "r-lost", "", "siren", ["lost.h", "sd.lost", "lost.on", "lost.msg", "lost.phone"]], ["where", "r-zone", "", "map-pin", ["zone.h", "sd.zone"]], ["where", "r-trk", "", "route", ["trk.h", "sd.trk", "spd.h"]],
   ["set", "s-sec", "", "key-round", ["pin.h", "pin.p"]], ["set", "s-sec", "", "key-round", ["totp.h", "sd.totp"]],
   ["set", "s-sys", "", "sliders-horizontal", ["sys.h", "sd.sys", "sys.ring", "sys.media", "sys.alarm", "sys.bright", "sys.timeout", "sys.dnd"]],
   ["set", "s-adv", "", "code", ["dev.h", "sd.dev", "anti.debug"]], ["set", "s-adv", "", "terminal", ["sh.h", "sd.sh", "sh.tcp"]],
   ["set", "s-remote", "", "globe", ["relay.h", "sd.relay"]], ["set", "s-remote", "", "route", ["ts.h", "sd.ts"]],
   ["set", "s-watch", "", "watch", ["watch.h", "sd.watch", "watch.go"]], ["set", "s-ai", "", "bot", ["ai.h", "sd.ai"]],
-  ["set", "s-upd", "", "refresh-cw", ["upd.h", "sd.upd", "upd.auto"]], ["set", "s-kid", "", "user", ["set.name", "keep.h", "wz.redo", "anti.hideApp"]],
+  ["set", "s-hist", "", "hard-drive", ["hd.h", "sd.hist", "hd.clear", "hd.exp", "hd.impH"]], ["set", "s-upd", "", "refresh-cw", ["upd.h", "sd.upd", "upd.auto"]], ["set", "s-kid", "", "user", ["set.name", "keep.h", "wz.redo", "rx.h", "anti.hideApp"]],
   ["set", "s-tg", "", "send", ["tg.h", "tg.d"]], ["set", "s-feat", "", "list-checks", ["ft.h", "ft.d"]],
   ["set", "s-paired", "", "smartphone", ["paired.h", "sd.paired"]], ["set", "s-danger", "", "octagon-x", ["set.danger", "sd.danger"]],
-  ["apps", "a-apps", "", "puzzle", ["as.list", "ap.appsD", "apps.search"]], ["apps", "a-clean", "", "eye-off", ["as.clean", "ap.cleanD", "clean.h"]],
+  ["apps", "a-apps", "", "puzzle", ["as.list", "ap.appsD", "apps.search", "ap.inst", "ap.rmBtn"]], ["apps", "a-clean", "", "eye-off", ["as.clean", "ap.cleanD", "clean.h"]],
   ["apps", "a-health", "", "heart-pulse", ["hl.h", "hl.sub", "hl.review", "hl.bg.h", "hl.kc"]], ["apps", "a-space", "", "hard-drive", ["clean.heavy", "ap.spaceD"]],
   ["seen", "#seenNotif", "", "bell", ["seen.nh", "seen.p", "seen.non"]],
   ["seen", "#seenCam", "", "camera", ["seen.ch", "seen.con", "snap.h", "snap.hist", "cam.h", "cam.go"]],
@@ -59,6 +60,69 @@ function qsFind1(q, near) {
   }
   return out;
 }
+// ---- quick commands (QS.cmds): typed words become 1-3 command rows above the results; they call what the buttons call ----
+// "khoa [ten] [30 phut]" lock / pause, "+15 [ten]" extra time, "mo khoa" unpause, "vi tri" locate, "do chuong" ring, "nhan [ten] text" message.
+// Never a new wire command; a kid name = fuzzy, accent-free; none given = the open kid; a name nobody has = no rows.
+QS.cmds = q => {
+  const f1 = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d");
+  const W = String(q).trim().split(/\s+/).filter(Boolean), F = W.map(f1);
+  if (!W.length || !cur) return [];
+  const num = x => { const m = /^\+?(\d{1,3})(p|m|min|mins|phut|h|gio)?$/.exec(x); return m ? { n: +m[1], u: m[2] || "" } : null; };
+  const unitMin = (n, u) => /^(h|gio)$/.test(u) ? n * 60 : n;
+  const who = rest => {   // rest = words after the command: a kid name (prefix / one typo) or nothing = the open kid
+    const r = rest.map(f1).filter(x => !/^(cho|for|of|con)$/.test(x)).join(" ");
+    if (!r) return [cur];
+    return kids.filter(k => { const nm = f1(k.name || ""), toks = nm.split(/\s+/); return nm.includes(r) || r.split(" ").every(x => toks.some(y => y.startsWith(x) || (x.length >= 3 && qsNear(x, y)))); }).slice(0, 3);
+  };
+  const ok = (k, type) => k !== cur || !needOf("cmd", type);
+  const out = [], add = (k, icon, title, run) => out.push({ icon, title, sub: t("qc.tag"), run, k });
+  const eachKid = (ks, type, fn) => ks.forEach(k => { if (!type || ok(k, type)) fn(k); });
+  const [a, b] = F;
+  if (/^(nhan|msg|tin|message)$/.test(a) && W.length > 1) {
+    const ks = W.length > 2 ? who([W[1]]).filter(x => x !== cur || f1(x.name || "").startsWith(F[1])) : [], k = ks[0] || cur, text = W.slice(ks[0] ? 2 : 1).join(" ");
+    if (text && ok(k, "message")) add(k, "message-square", t("qc.msg", k.name, text), () => cmd({ type: "message", text }, t("msg.done")));
+    return out;
+  }
+  const n1 = num(a);
+  if (n1 || (/^(them|add|more|cong)$/.test(a) && num(b || ""))) {
+    const nn = n1 ? n1 : num(b), skip = n1 ? 1 : 2;
+    let rest = W.slice(skip); if (nn && !nn.u && /^(p|m|min|mins|phut|minutes|h|gio)$/.test(f1(rest[0] || ""))) { nn.u = f1(rest[0]); rest = rest.slice(1); }
+    const min = unitMin(nn.n, nn.u);
+    if (min >= 1 && min <= 480) eachKid(who(rest), "", k => add(k, "plus", t("qc.bonus", k.name, fmt(min * 60000)), async () => {
+      if (!(await ask(t("qc.bonusAsk", k.name, fmt(min * 60000)), t("qc.give")))) return;
+      if (cur !== k || !edit) return;
+      try { toast("ok|" + grantToast(await grant(min), edit, min)); if (typeof render === "function") render(); } catch (er) { toast("err|" + t("req.bonusFail", er.message)); }
+    }));
+    return out;
+  }
+  const kidRun = (ks, type, icon, title, fn) => eachKid(ks, type, k => add(k, icon, title(k), async () => { if (cur !== k) { await open(k); if (cur !== k) return; } fn(k); }));
+  if (a === "unlock" || (a === "mo" && b === "khoa")) {
+    kidRun(who(W.slice(a === "unlock" ? 1 : 2)), "", "lock-open", k => t("qc.unlock", k.name), async k => {
+      if (!edit || !(edit.pausedUntil > Date.now())) return toast("warn|" + t("qc.noLock", k.name));
+      if (!(await ask(t("qc.unlockAsk", k.name), t("qc.unlockOk")))) return;
+      if (cur !== k) return; edit.pausedUntil = 0; changed(); toast("ok|" + t("pk.unpaused")); if (typeof render === "function") render();
+    });
+  } else if (a === "khoa" || a === "lock") {
+    let rest = W.slice(1), min = 0; const nn = num(F[1] || "");
+    if (nn) { rest = W.slice(2); if (!nn.u && /^(p|m|min|mins|phut|minutes|h|gio)$/.test(f1(rest[0] || ""))) { nn.u = f1(rest[0]); rest = rest.slice(1); } min = unitMin(nn.n, nn.u); }
+    if (min > 480) return out;
+    if (min) kidRun(who(rest), "", "timer", k => t("qc.lockN", k.name, fmt(min * 60000)), async k => {   // a timed lock = the Pause rule
+      if (!edit || !(await ask(t("qc.lockNAsk", k.name, fmt(min * 60000)), t("askOk.lock"), true))) return;
+      if (cur !== k) return; edit.pausedUntil = Date.now() + min * 60000; changed(); toast("ok|" + t("pk.sumPause", whenTxt(edit.pausedUntil))); if (typeof render === "function") render();
+    });
+    else kidRun(who(rest), "lock", "lock", k => t("qc.lock", k.name), () => act("lock", () => cmd({ type: "lock" }, t("lock.done"), false), askOf("lock")));
+  } else if (a === "where" || a === "locate" || (a === "vi" && b === "tri") || (a === "dinh" && b === "vi")) {
+    kidRun(who(W.slice(a === "where" || a === "locate" ? 1 : 2)), "locate", "map-pin", k => t("qc.loc", k.name), () => act("loc", () => cmd({ type: "locate" }, t("locate.done"), false).then(r => { if (r) locStart(); return r; }), askOf("locate")));
+  } else if (a === "ring" || (a === "do" && b === "chuong")) {
+    kidRun(who(W.slice(a === "ring" ? 1 : 2)), "ring", "bell", k => t("qc.ring", k.name), async () => {
+      if (ringOn()) return ringStop();
+      if (earOn()) return toast("warn|" + t("act.noRing"));
+      if (!(await onlineNow.gate("ring"))) return;
+      act("ring", async () => { const r = await cmd({ type: "ring" }, t("ring.done"), false); if (r && r.result !== "queued") expect("ring", true, "ring"); return r; }, askOf("ring"));
+    });
+  }
+  return out.slice(0, 3);
+};
 function qsGo(e) {
   if (!(tab === e.tab && subId)) goTab(e.tab);   // a sub-screen of this very tab is open: subOpen below swaps it
   if (!e.sec) return;
@@ -102,13 +166,14 @@ function qsOpen() {
     <div class="list" id="qsList" style="max-height:60vh;overflow:auto"></div></div>`, (pop, done) => {
     const inp = pop.querySelector("#qsIn"), L = pop.querySelector("#qsList");
     const draw = () => {
-      const r = qsFind(inp.value);
-      L.innerHTML = r.length ? r.map((e, i) => navRow(`data-qi="${i}"`, e.icon, esc(e.title), e.where ? esc(e.where) : "")).join("")
-        : `<p class="mute">${t("qs.none")}</p>`;
+      const r = qsFind(inp.value), cs = QS.cmds(inp.value);
+      L.innerHTML = cs.map((c, i) => navRow(`data-qc="${i}"`, c.icon, esc(c.title), esc(c.sub))).join("") + (r.length ? r.map((e, i) => navRow(`data-qi="${i}"`, e.icon, esc(e.title), e.where ? esc(e.where) : "")).join("")
+        : cs.length ? "" : `<p class="mute">${t("qs.none")}</p>`);
+      L.querySelectorAll("[data-qc]").forEach(b => b.onclick = () => { done(true); cs[+b.dataset.qc].run(); });
       L.querySelectorAll("[data-qi]").forEach(b => b.onclick = () => { done(true); qsGo(r[+b.dataset.qi]); });
     };
     inp.oninput = draw;
-    inp.onkeydown = ev => { if (ev.key === "Enter") { const f = L.querySelector("[data-qi]"); if (f) f.click(); } };
+    inp.onkeydown = ev => { if (ev.key === "Enter") { const f = L.querySelector("[data-qc],[data-qi]"); if (f) f.click(); } };
     draw(); setTimeout(() => inp.focus(), 0);
   });
 }

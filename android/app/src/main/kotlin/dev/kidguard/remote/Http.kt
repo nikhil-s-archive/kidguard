@@ -39,7 +39,7 @@ class Http(private val tag: Any, private val handler: (Req) -> Res) {
     // LONG_SLOTS of them, so /state and the other short calls always find a free thread; an over-limit long call gets 503 busy.
     private val pool = ThreadPoolExecutor(16, 16, 20L, TimeUnit.SECONDS, ArrayBlockingQueue(32)).apply { allowCoreThreadTimeOut(true) }
     private val longSlots = java.util.concurrent.Semaphore(LONG_SLOTS)
-    private fun isLong(r: Req) = r.input != null || r.path == "/api/listen" || r.path == "/api/screen" ||
+    private fun isLong(r: Req) = r.input != null || r.path == "/api/listen" || r.path == "/api/screen" || r.path == "/api/screen-audio" ||
         (r.method == "GET" && r.path.startsWith("/api/files/")) || (r.method == "GET" && r.path == "/api/call" && r.query["id"] != null)
 
     constructor(g: Guard, api: Api) : this(g, api::handle)
@@ -151,7 +151,7 @@ class Http(private val tag: Any, private val handler: (Req) -> Res) {
         }
         val method = parts[0].uppercase()
         // shared-file upload: streamed to storage by Files.kt (<= 200 MB), never held in memory
-        if (method == "PUT" && path.startsWith("/api/files/")) {
+        if (method == "PUT" && (path.startsWith("/api/files/") || path == "/api/histimport")) {
             val n = headers["content-length"]?.toLongOrNull() ?: -1L
             if (n > FilesLogic.MAX_LAN) throw TooBig()
             return Req(method, path, query, headers, ByteArray(0), i, n)

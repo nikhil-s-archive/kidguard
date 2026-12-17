@@ -74,9 +74,9 @@ $("yes").onclick = async () => {
   $("ask").style.display = "none"; $("ring").style.display = "none"; $("top").style.display = "block"; $("local").style.display = "block";
   $("bar").style.display = "flex"; status(); tick = setInterval(status, 1000);
   try {
-    c = await RTC.open({ ice: O.ice, offer: O.sdp, video: true, local: $("local"), remote: $("remote"),
+    c = await RTC.open({ ice: O.ice, offer: O.sdp, video: true, q: (O && O.q) || "auto", local: $("local"), remote: $("remote"),
       onState: (s) => { if (s === "connected") { if (!t0) t0 = Date.now(); say(""); } else if (s === "disconnected") say(W.weak); else if (s === "failed") end("failed", true, W.fail); },
-      onMsg: (m) => { if (m.t === "bye") end("hangup", false, W.parentEnd); else if (m.t === "more") { max += MAX; say(W.more); setTimeout(() => say(""), 2500); } else if (m.t === "cam") { $("off").style.display = m.on ? "none" : "flex"; } } });
+      onMsg: (m) => { if (m.t === "bye") end("hangup", false, W.parentEnd); else if (m.t === "more") { max += MAX; say(W.more); setTimeout(() => say(""), 2500); } else if (m.t === "cam") { $("off").style.display = m.on ? "none" : "flex"; } else if (m.t === "q" && c && m.v) { c.setQuality && c.setQuality(m.v); } } });
     if (over) return c.close();
     const r = JSON.parse(KG.signal("answer", c.sdp, "") || "{}");
     if (r.error) end("failed", false, W.fail);

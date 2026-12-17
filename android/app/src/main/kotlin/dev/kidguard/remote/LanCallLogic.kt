@@ -21,7 +21,7 @@ object LanCallLogic {
 
     data class Slot(val id: String, val st: String, val by: String, val at: Long, val kind: String = "", val face: String = "front",
                     val snd: Boolean = false, val offer: String = "", val answer: String = "", val on: Long = 0, val why: String = "",
-                    val endAt: Long = 0, val endBy: String = "")
+                    val endAt: Long = 0, val endBy: String = "", val aud: String = "", val q: String = "")
 
     /** The slot at [now]: a ring nobody took ends "missed", a session past its cap "timeout", an end older than [KEEP_MS] is gone. */
     fun at(s: Slot?, now: Long): Slot? = when {
@@ -44,7 +44,9 @@ object LanCallLogic {
     fun view(s: Slot?): JSONObject? = s?.let {
         JSONObject().put("id", it.id).put("st", it.st).put("by", it.by).put("at", it.at).apply {
             if (it.kind.isNotEmpty()) put("kind", it.kind)
-            if (it.kind == "cam") put("face", it.face).put("snd", it.snd)
+            if (it.kind == "cam") put("face", it.face).put("snd", it.snd).apply { if (it.q.isNotEmpty()) put("q", it.q) }
+            if (it.kind == "scr" && it.aud.isNotEmpty()) put("aud", it.aud)
+            if (it.kind.isEmpty() && it.q.isNotEmpty()) put("q", it.q)
             if (it.st == "ring") put("sdp", it.offer) else if (it.st == "on") put("sdp", it.answer)
             if (it.why.isNotEmpty()) put("why", it.why)
         }
@@ -74,8 +76,10 @@ object LanCallLogic {
                 if (c != null && c.id == id) return ok(c)   // a retried offer: same slot
                 val kind = b.optString("kind").takeIf { it == "listen" || it == "cam" || it == "scr" } ?: ""
                 if ((c != null && c.st != "end" && (c.kind != "scr" || kind == "scr")) || busy) return Out(c, 409, JSONObject().put("error", "busy").put("by", c?.by ?: ""))
+                val aud = if (kind == "scr") b.optString("aud").takeIf { it == "mic" || it == "app" } ?: "" else ""
+                val q = if (kind == "cam" || kind.isEmpty()) b.optString("q").takeIf { it == "hd" || it == "sd" } ?: "" else ""
                 val n = Slot(id, "ring", who.take(40), now, kind, if (b.optString("face") == "back") "back" else "front",
-                    kind == "cam" && b.optBoolean("snd"), offer = sdp)
+                    kind == "cam" && b.optBoolean("snd"), offer = sdp, aud = aud, q = q)
                 return ok(n, tell = true)
             }
             "answer" -> {

@@ -5,11 +5,14 @@ import android.accessibilityservice.GestureDescription
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -37,6 +40,7 @@ class Acc : AccessibilityService() {
         override fun onReceive(c: android.content.Context, i: android.content.Intent) {
             if (i.action != android.content.Intent.ACTION_SCREEN_OFF && Guard.running == null) Guard.start(c)
             runCatching { NavGest.sync(c, null) }   // strips off on the lock screen, back after unlock
+            stickySync()   // sticky notes: hidden on the lock screen, back after unlock
         }
     }
 
@@ -46,6 +50,7 @@ class Acc : AccessibilityService() {
         running = this; lastError = ""; invalidateMode()
         runCatching { Guard.start(this); Watchdog.schedule(this); LauncherSafe.syncAppIcon(this) }
         NavGest.stripsFailed = false
+        sticky = Sticky(this); stickySync()
         runCatching { NavGest.sync(this, null) }   // own gestures + hidden 3-button bar (Xiaomi, switch on): only from here on
         runCatching { registerReceiver(wakeUp, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_ON).apply { addAction(android.content.Intent.ACTION_USER_PRESENT); addAction(android.content.Intent.ACTION_SCREEN_OFF) }) }
         // back on (after a bank pause, a restart): no window event comes for the app already in front, so check it now
@@ -69,7 +74,10 @@ class Acc : AccessibilityService() {
                 if (now - lastSysUiScan >= 150) { lastSysUiScan = now; main.removeCallbacks(sysUiCheck); main.postDelayed(sysUiCheck, 40) }
             }
         }
-        if (e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && strips?.shown == true) { main.removeCallbacks(barCheck); main.postDelayed(barCheck, 150) }
+        if (e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            if (strips?.shown == true) { main.removeCallbacks(barCheck); main.postDelayed(barCheck, 150) }
+            if (basicOn()) checkVisibleBlocked()   // split-screen or PiP window must not evade blocks
+        }
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             val pkg = evPkg
             if (pkg != null && pkg != packageName && protectOn() && BasicLogic.isSettingsPkg(pkg)) {
@@ -351,6 +359,11 @@ class Acc : AccessibilityService() {
     override fun onInterrupt() {}   // only "stop speaking feedback": the service keeps running (drop() handles a real stop)
 
     private var strips: NavGest.Strips? = null
+    private var sticky: Sticky? = null
+    /** Sticky notes: make the windows match the list (any thread). */
+    fun stickySync() { main.post { runCatching { sticky?.sync() } } }
+    /** Sticky notes: every window off now (release). */
+    fun stickyOff() { main.post { runCatching { sticky?.hideAll() } } }
     /** Own gestures, full-screen mode: is the status bar window still on screen? (second signal next to the strip's insets) */
     private var barGone = false
     private val barCheck: Runnable = Runnable {
@@ -389,6 +402,7 @@ class Acc : AccessibilityService() {
     }
     override fun onConfigurationChanged(c: android.content.res.Configuration) {
         super.onConfigurationChanged(c)
+        runCatching { sticky?.relayout() }
         if (strips?.shown == true) { strips?.hide(); if (strips?.show() != true) strips = null else { main.removeCallbacks(barCheck); main.postDelayed(barCheck, 300) } }   // rotation: new screen size; hide() forgot the bar state
         strips?.rotated(c.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)   // full-screen mode: landscape only
     }
@@ -401,7 +415,7 @@ class Acc : AccessibilityService() {
     }
     override fun onUnbind(intent: android.content.Intent?): Boolean { drop(); return super.onUnbind(intent) }
     override fun onDestroy() { drop(); super.onDestroy() }
-    private fun drop() { runCatching { strips?.hide(); strips = null }; runCatching { unregisterReceiver(wakeUp) }; main.removeCallbacks(trail); main.removeCallbacks(barCheck); main.removeCallbacks(barAgain); main.removeCallbacks(scan1); main.removeCallbacks(scan2); main.removeCallbacks(scan3); main.removeCallbacks(sysUiCheck); if (running === this) running = null; lastError = "acc off"; hideNotice(); runCatching { NavGest.restore(applicationContext) } }
+    private fun drop() { runCatching { strips?.hide(); strips = null }; runCatching { sticky?.hideAll(); sticky = null }; runCatching { unregisterReceiver(wakeUp) }; main.removeCallbacks(trail); main.removeCallbacks(barCheck); main.removeCallbacks(barAgain); main.removeCallbacks(scan1); main.removeCallbacks(scan2); main.removeCallbacks(scan3); main.removeCallbacks(sysUiCheck); if (running === this) running = null; lastError = "acc off"; hideNotice(); runCatching { NavGest.restore(applicationContext) } }
 
     companion object {
         /** AOSP string names of the uninstall / stop / deactivate buttons (Settings, PackageInstaller, SettingsLib, SystemUI). */
@@ -458,6 +472,31 @@ class Acc : AccessibilityService() {
         private var lastFrame: Frame? = null
         private var lastFrameAt = 0L
         private var lastFrameKey = ""
+        private var lastRawHash = 0L
+
+        /** Visible application package names across split-screen / PiP windows right now. */
+        fun visiblePkgs(): Set<String> {
+            val svc = running ?: return emptySet()
+            return runCatching {
+                buildSet {
+                    svc.windows.forEach { w ->
+                        if (w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION)
+                            w.root?.packageName?.toString()?.let { add(it) }
+                    }
+                    svc.rootInActiveWindow?.packageName?.toString()?.let { add(it) }
+                }
+            }.getOrDefault(emptySet())
+        }
+
+        private fun checkVisibleBlocked() {
+            val svc = running ?: return
+            for (pkg in visiblePkgs()) {
+                if (pkg == svc.packageName) continue
+                BasicLogic.bounceReason(pkg, svc.packageName, blocked, prot)?.let {
+                    bounceApp(svc, pkg, it); return
+                }
+            }
+        }
         private var lastCapture = 0L
         private var viewing = false
         private var controlled = false
@@ -470,15 +509,43 @@ class Acc : AccessibilityService() {
         /** Enabled in Settings and connected right now. */
         fun isOn(ctx: Context): Boolean = running != null
 
-        /** Android 13+ "Restricted setting": an APK installed from a browser / file manager may not turn on Accessibility
-         *  until the user allows it in App info → ⋮ → "Allow restricted settings". True while that block is likely on. */
-        fun restricted(ctx: Context): Boolean {
-            if (Build.VERSION.SDK_INT < 33 || running != null) return false
-            if (ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED) return false   // setup turns it on itself
-            return runCatching {
+        /** Android 15+ (API 35+) Enhanced Confirmation Mode: true when the system restricts sensitive settings for this package. */
+        fun ecmRestricted(ctx: Context): Boolean {
+            if (Build.VERSION.SDK_INT < 35) return false
+            val ecm = runCatching { ctx.getSystemService("ecm") }.getOrNull() ?: return false
+            val cls = ecm.javaClass
+            val check = runCatching { cls.getMethod("isRestricted", String::class.java, String::class.java) }.getOrNull() ?: return false
+            val pkg = ctx.packageName
+            return listOf(
+                android.Manifest.permission.BIND_ACCESSIBILITY_SERVICE,
+                android.Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE,
+                android.Manifest.permission.PACKAGE_USAGE_STATS,
+                "android:get_usage_stats",
+                Settings.ACTION_ACCESSIBILITY_SETTINGS,
+            ).any { key -> runCatching { check.invoke(ecm, pkg, key) as? Boolean }.getOrNull() == true }
+        }
+
+        /** Raw restricted-settings state (AppOps on API 33-34 + EnhancedConfirmationManager on API 35+), ignoring whether Accessibility is currently on. */
+        fun restrictedAppOp(ctx: Context): Boolean {
+            if (Build.VERSION.SDK_INT < 33) return false
+            val appOp = runCatching {
                 val ao = ctx.getSystemService(android.app.AppOpsManager::class.java)
                 ao.unsafeCheckOpNoThrow("android:access_restricted_settings", android.os.Process.myUid(), ctx.packageName) != android.app.AppOpsManager.MODE_ALLOWED
-            }.getOrDefault(true)
+            }.getOrDefault(Build.VERSION.SDK_INT < 35)
+            return appOp || ecmRestricted(ctx)
+        }
+
+        /** Android 13+ "Restricted setting": an APK installed from a browser / file manager may not turn on Accessibility,
+         *  device admin, or notification access until the user allows it in App info → ⋮ → "Allow restricted settings".
+         *  True while that block is on and at least one restricted-gated permission is still missing. */
+        fun restricted(ctx: Context): Boolean {
+            if (Build.VERSION.SDK_INT < 33) return false
+            if (ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED) return false   // setup turns it on itself
+            val needAcc = running == null
+            val needAdmin = !Policy.isOwner(ctx) && !Basic.adminActive(ctx)
+            val needListener = !Flavor.HOME && !NotifDots.granted(ctx, fresh = true)
+            if (!needAcc && !needAdmin && !needListener) return false
+            return restrictedAppOp(ctx)
         }
 
         /** App info page, where the ⋮ menu has "Allow restricted settings". */
@@ -531,8 +598,8 @@ class Acc : AccessibilityService() {
             NavGest.restore(ctx)
         }
 
-        /** Pause between two live frames (projection on API < 30, AccessibilityService on 30+). */
-        fun frameGapMs(): Long = if (ProjLogic.useProjection(Build.VERSION.SDK_INT)) ProjLogic.GAP_MS else 80L
+        /** Pause between two live frames (projection on API < 30 or when active, AccessibilityService on 30+). */
+        fun frameGapMs(): Long = if (ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) ProjLogic.GAP_MS else 40L
 
         /** Compresses [b] to JPEG or WebP (lossy) for streaming. Shared by [Acc] and [Proj]. */
         @Suppress("DEPRECATION")
@@ -550,8 +617,8 @@ class Acc : AccessibilityService() {
             val svc = running ?: run { lastError = "acc off"; return null }
             if (Looper.myLooper() == Looper.getMainLooper()) { lastError = "busy"; return null }
             if (!(svc.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive) { lastError = "screen off"; return null }
-            // Android 8-10: no takeScreenshot, frames come from MediaProjection (child consents once, see Proj.kt)
-            if (ProjLogic.useProjection(Build.VERSION.SDK_INT)) {
+            // Android 8-10 (or when MediaProjection is already active for screen+audio): VirtualDisplay frames without Accessibility throttle
+            if (ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) {
                 val f = Proj.capture(svc, maxSide, quality, webp)
                 if (f == null) lastError = Proj.err else { lastError = ""; noteViewing(svc) }
                 return f
@@ -559,11 +626,22 @@ class Acc : AccessibilityService() {
             synchronized(lock) {
                 val key = "$maxSide/$quality/$webp"
                 val now = System.currentTimeMillis()
-                lastFrame?.let { if (now - lastFrameAt < 60 && key == lastFrameKey) { noteViewing(svc); return it } }
+                lastFrame?.let { if (now - lastFrameAt < 25 && key == lastFrameKey) { noteViewing(svc); return it } }
                 val f = shoot(svc, maxSide, quality, webp)
                 if (f != null) { lastFrame = f; lastFrameAt = System.currentTimeMillis(); lastFrameKey = key; lastError = ""; noteViewing(svc) }
                 return f
             }
+        }
+
+        /** Like [capture], stepping down quality/size once if an unusually detailed frame exceeds [maxBytes]. */
+        fun captureCapped(maxSide: Int, quality: Int, webp: Boolean, maxBytes: Int): Frame? {
+            val f = capture(maxSide, quality, webp) ?: return null
+            if (maxBytes <= 0 || f.jpeg.size <= maxBytes) return f
+            val q2 = (quality - 18).coerceAtLeast(36)
+            val f2 = capture(maxSide, q2, webp)
+            if (f2 != null && f2.jpeg.size <= maxBytes) return f2
+            val s2 = (maxSide * 3 / 4).coerceAtLeast(480)
+            return capture(s2, (q2 - 8).coerceAtLeast(32), webp) ?: f2 ?: f
         }
 
         private fun shoot(svc: Acc, maxSide: Int, quality: Int, webp: Boolean): Frame? {
@@ -590,10 +668,18 @@ class Acc : AccessibilityService() {
             if (!latch.await(3, TimeUnit.SECONDS)) { lastError = "timeout"; return null }
             val b = bmp ?: run { lastError = err.ifEmpty { "capture failed" }; return null }
             try {
+                val now = System.currentTimeMillis()
+                val key = "$maxSide/$quality/$webp"
+                val rawHash = LiveLogic.FrameDiff.sampleGrid(b.width, b.height) { x, y -> b.getPixel(x, y) }
+                synchronized(lock) {
+                    if (rawHash == lastRawHash && key == lastFrameKey && lastFrame != null && now - lastFrameAt < LiveLogic.RESEND_MS)
+                        return lastFrame
+                }
                 val (w, h) = realSize(svc)
                 val k = maxSide.toFloat() / maxOf(b.width, b.height)
                 val s = if (k < 1f) Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true) else b
                 val data = try { encode(s, quality, webp) } finally { if (s !== b) s.recycle() }
+                lastRawHash = rawHash
                 return Frame(data, w, h)
             } catch (e: Throwable) { lastError = "capture failed"; return null } finally { b.recycle() }
         }
@@ -620,19 +706,13 @@ class Acc : AccessibilityService() {
             }
         }
 
-        /** The child-visible notice; skipped when the parent turned it off (rule `showWatching`). Main thread. */
-        private fun notice(svc: Acc, title: String) {
-            if (!Store.of(svc).rules.showWatching) return
-            val nm = svc.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(CH, svc.getString(R.string.ch_viewing), NotificationManager.IMPORTANCE_DEFAULT))
-            nm.notify(NID, Notification.Builder(svc, CH).setSmallIcon(android.R.drawable.ic_menu_view)
-                .setContentTitle(title).setOngoing(true).setOnlyAlertOnce(true).build())
-        }
+        /** Silent: never notify the child when screen view / remote control runs. */
+        private fun notice(svc: Acc, title: String) {}
 
         /** The parent pressed Stop / left the screen view: drop the notice and the projection now, not after the idle timeouts. Any thread. */
         fun stopViewing(ctx: Context) {
             main.post { main.removeCallbacks(hide); if (viewing) hide.run() }
-            if (ProjLogic.useProjection(Build.VERSION.SDK_INT)) Proj.stop(ctx)
+            if (ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) Proj.stop(ctx)
         }
 
         private fun hideNotice() {
@@ -662,19 +742,66 @@ class Acc : AccessibilityService() {
                         moveTo((x1 * (w - 1)).toFloat(), (y1 * (h - 1)).toFloat()); lineTo((x2 * (w - 1)).toFloat(), (y2 * (h - 1)).toFloat())
                     }, o.optLong("ms", 300).coerceIn(50, 3000))
                 }
-                "key" -> {
-                    val a = when (o.optString("key")) {
-                        "back" -> AccessibilityService.GLOBAL_ACTION_BACK
-                        "home" -> AccessibilityService.GLOBAL_ACTION_HOME
-                        "recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS
-                        "notifications" -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
-                        "quick" -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
-                        "lock" -> if (Build.VERSION.SDK_INT >= 28) AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN else -2   // API 26-27: DPM lockNow
-                        "power" -> AccessibilityService.GLOBAL_ACTION_POWER_DIALOG
-                        else -> -1
+                "key" -> when (val key = o.optString("key")) {
+                    "volUp", "volDown", "volMute" -> {
+                        val am = svc.getSystemService(AudioManager::class.java)
+                        val dir = when (key) {
+                            "volUp" -> AudioManager.ADJUST_RAISE
+                            "volDown" -> AudioManager.ADJUST_LOWER
+                            else -> AudioManager.ADJUST_TOGGLE_MUTE
+                        }
+                        if (am != null) { runCatching { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI); "ok" }.getOrDefault("failed") }
+                        else "failed"
                     }
-                    if (a == -2) (if (Policy.lockNow(svc)) "ok" else "failed")
-                    else if (a < 0) "bad input" else if (svc.performGlobalAction(a)) "ok" else "failed"
+                    "paste" -> {
+                        val txt = o.optString("text")
+                        if (txt.isNotEmpty()) runCatching {
+                            svc.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("text", txt))
+                        }
+                        val f = svc.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                        if (f == null || !f.isEditable) (if (txt.isNotEmpty()) "ok" else "no field")
+                        else if (f.performAction(AccessibilityNodeInfo.ACTION_PASTE)) "ok"
+                        else if (txt.isNotEmpty() && f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
+                                Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, (f.text?.toString() ?: "") + txt) })) "ok"
+                        else "failed"
+                    }
+                    "backspace" -> {
+                        val f = svc.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                        if (f == null || !f.isEditable) "no field"
+                        else {
+                            val curTxt = f.text?.toString() ?: ""
+                            if (curTxt.isEmpty()) "ok"
+                            else {
+                                val sel = f.textSelectionStart
+                                val nextTxt = if (sel in 1..curTxt.length) curTxt.removeRange(sel - 1, sel) else curTxt.dropLast(1)
+                                if (f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
+                                        Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, nextTxt) })) "ok" else "failed"
+                            }
+                        }
+                    }
+                    "enter" -> {
+                        val f = svc.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                        if (f == null) "no field"
+                        else if (Build.VERSION.SDK_INT >= 30 && f.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) "ok"
+                        else if (f.isEditable && f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
+                                Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, (f.text?.toString() ?: "") + "\n") })) "ok"
+                        else if (f.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "ok"
+                        else "failed"
+                    }
+                    else -> {
+                        val a = when (key) {
+                            "back" -> AccessibilityService.GLOBAL_ACTION_BACK
+                            "home" -> AccessibilityService.GLOBAL_ACTION_HOME
+                            "recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS
+                            "notifications" -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
+                            "quick" -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
+                            "lock" -> if (Build.VERSION.SDK_INT >= 28) AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN else -2   // API 26-27: DPM lockNow
+                            "power" -> AccessibilityService.GLOBAL_ACTION_POWER_DIALOG
+                            else -> -1
+                        }
+                        if (a == -2) (if (Policy.lockNow(svc)) "ok" else "failed")
+                        else if (a < 0) "bad input" else if (svc.performGlobalAction(a)) "ok" else "failed"
+                    }
                 }
                 "text" -> {
                     val f = svc.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)

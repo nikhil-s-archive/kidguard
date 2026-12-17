@@ -101,7 +101,7 @@ const ruleRows = S => ({
   night: secMix("r-night", "moon", t("bed.h"), t("mx.nightD"), [S.bed, S.wind]),
   net: secMix("r-net", "shield", t("mx.net"), t("mx.netD"), [S.dns, S.web]),
   block: secMix("r-block", "construction", t("mx.block"), t("mx.blockD"), [S.more, S.anti]), bank: S.bank, calls: S.calls,
-  kid: secMix("r-kid", "house", t("hm.h"), t("mx.homeD"), [S.home, S.kind]),
+  kid: secMix("r-kid", "house", t("hm.h"), t("mx.homeD"), [S.home, S.kind, S.notes]),
 });
 // v0.9.9 kid launcher: the phone answers with state.launcher {on, home, err, style, locked, pages}
 function homeStatus(r) {
@@ -114,7 +114,7 @@ function homeStatus(r) {
 }
 // the kid's own notes marked "Bố mẹ xem được" on their phone (state.notes, newest first); read-only here
 function kidNotes() {
-  const n = Array.isArray(st.notes) ? st.notes.filter(x => x && typeof x.text === "string") : [];
+  const n = Array.isArray(st.notes) ? st.notes.filter(x => x && typeof x.text === "string" && !x.by) : [];
   if (!n.length) return "";
   return `<div style="margin-top:10px"><b>${ic("notebook-pen")} ${t("hm.kidNotes")}</b>${n.slice(0, 20).map(x =>
     `<p style="margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.text)}<br><span class="mute">${esc(dtFull(+x.t || 0))}</span></p>`).join("")}</div>`;
@@ -193,18 +193,22 @@ function ruleSecs(r) {
     bed: secP("r-bed", "moon", t("bed.h"), t("sd.bed"), C.bed, bedBody(r)),
     lost: secP("r-lost", "siren", t("lost.h"), t("sd.lost"), C.lost, lostBody(r)),
     wind: secP("r-wind", "moon", t("wd.h"), t("sd.wind"), C.wind, windBody(r)),
+    notes: secP("r-notes", "sticky-note", t("nt.h"), t("nt.d"), ruleSecs.nt.chip(), ruleSecs.nt.body()),
     kind: secP("r-kind", "notebook-pen", t("kn.h"), t("sd.kind"), C.kind, kindBody(r)),
     home: secP("r-home", "house", t("hm.h"), t("sd.home"), C.home, homeBody(r)),
-    sch: secP("r-sch", "book-open", t("sch.h"), t("sd.sch"), C.sch, `    ${r.schedules.map((x, i) => `<div class="sch" data-s="${i}">
+    sch: secP("r-sch", "book-open", t("sch.h"), t("sd.sch"), C.sch, `    ${tt.html(r)}${r.schedules.map((x, i) => x.tt ? "" : `<div class="sch" data-s="${i}">
       <div class="row"><input id="f-sn${i}" class="sp" data-f="name" placeholder="${esc(t("sch.namePh"))}" aria-label="${esc(t("sch.name"))}" value="${esc(x.name)}"><label class="row"><input type="checkbox" data-f="on" ${x.on ? "checked" : ""}> ${t("on")}</label></div>
       ${chipRow(t("wd").map((n, d) => chipBtn(`data-day="${d + 1}"`, n, (x.days || []).includes(d + 1))), { style: "margin:8px 0" })}
-      <div class="row"><span class="row tm">${t("from")} <input type="time" id="f-ss${i}" data-f="start" aria-label="${esc(t("start"))}" value="${esc(x.start)}"> ${t("to")} <input type="time" id="f-se${i}" data-f="end" aria-label="${esc(t("end"))}" value="${esc(x.end)}"></span><span class="sp"></span><button class="bad" data-del="${i}">${ic("trash-2")} ${t("delete")}</button></div><div data-sw>${timeWarn(x, x.on, true)}</div></div>`).join("") || `<p class="mute">${ic("inbox")} ${t("sch.none")}</p>`}
+      <div class="row"><span class="row tm">${t("from")} <input type="time" id="f-ss${i}" data-f="start" aria-label="${esc(t("start"))}" value="${esc(x.start)}"> ${t("to")} <input type="time" id="f-se${i}" data-f="end" aria-label="${esc(t("end"))}" value="${esc(x.end)}"></span><span class="sp"></span><button class="bad" data-del="${i}">${ic("trash-2")} ${t("delete")}</button></div><div data-sw>${timeWarn(x, x.on, true)}</div></div>`).join("") || (st && st.timetable ? "" : `<p class="mute">${ic("inbox")} ${t("sch.none")}</p>`)}
     <button id="addSch">${ic("plus")} ${t("sch.add")}</button>`),
-    zone: secP("r-zone", "map-pin", t("zone.h"), t("sd.zone"), C.zone, `    ${r.zones.map((z, i) => `<div class="sch zrow" data-z="${i}"><span class="ib">${ic("map-pin")}</span><span class="x"><b>${esc(z.name || t("zone.newName"))}</b><span class="mute">${t("zone.r")} ${+z.r || 150} m${zoneOk(z) ? "" : " · " + t("zone.badCoord")}</span></span><button data-zedit="${i}">${ic("map")} ${t("zone.editB")}</button><button class="bad" data-zdel="${i}" aria-label="${esc(t("delete"))}">${ic("trash-2")}</button></div>`).join("") || `<p class="mute">${ic("inbox")} ${t("zone.none")}</p>`}
+    zone: secP("r-zone", "map-pin", t("zone.h"), t("sd.zone"), C.zone, `    ${r.zones.map((z, i) => `<div class="sch zrow" data-z="${i}"><span class="ib">${ic("map-pin")}</span><span class="x"><b>${esc(z.name || t("zone.newName"))}</b><span class="mute">${t("zone.r")} ${+z.r || 150} m${(z.wifi || []).length ? " · " + ic("wifi") + " " + z.wifi.length : ""}${zoneOk(z) ? "" : " · " + t("zone.badCoord")}</span></span><button data-zedit="${i}">${ic("map")} ${t("zone.editB")}</button><button class="bad" data-zdel="${i}" aria-label="${esc(t("delete"))}">${ic("trash-2")}</button></div>`).join("") || `<p class="mute">${ic("inbox")} ${t("zone.none")}</p>`}
     <button id="addZone" ${r.zones.length >= 10 ? "disabled" : ""}>${ic("plus")} ${t("zone.add")}</button>
     <p class="mute">${ic("lightbulb")} ${t("zone.tip")}</p>`),
     trk: secP("r-trk", "route", t("trk.h"), t("sd.trk"), C.trk, `    <select id="f-tm" aria-label="${esc(t("trk.h"))}">${[0, 1, 5, 10, 15, 30, 60].map(v => `<option value="${v}" ${r.trackMin === v ? "selected" : ""}>${v ? fmt(v * 60000) : t("off")}</option>`).join("")}${[0, 1, 5, 10, 15, 30, 60].includes(r.trackMin) ? "" : `<option selected value="${r.trackMin}">${fmt(r.trackMin * 60000)}</option>`}</select>
-    <p class="mute">${ic("map")} ${t("trk.tip")}</p>`),
+    <p class="mute">${ic("map")} ${t("trk.tip")}</p>
+    <label for="f-spd" style="display:block;margin-top:12px">${ic("gauge")} ${t("spd.h")}</label>
+    <select id="f-spd" style="width:100%;margin:6px 0 0">${[0, 40, 60, 80].map(v => `<option value="${v}" ${(r.speedAlert | 0) === v ? "selected" : ""}>${v ? t("spd.kmh", v) : t("off")}</option>`).join("")}${[0, 40, 60, 80].includes(r.speedAlert | 0) ? "" : `<option selected value="${r.speedAlert | 0}">${t("spd.kmh", r.speedAlert | 0)}</option>`}</select>
+    <p class="mute">${ic("lightbulb")} ${t("spd.tip")}${r.trackMin ? "" : " " + t("spd.needTrk")}</p>`),
     more: secP("r-more", "construction", t("more.h"), t("sd.more"), C.more, `    ${gateNote("block")}<label for="f-bn" style="display:block">${ic("package")} ${t("ni.h")}</label><select id="f-bn" style="width:100%;margin:6px 0 0">${[["off", "ni.off", 0], ["ask", "ni.ask", !feat("block").ok], ["none", "ni.none", isBasic()]].map(([v, k, dis]) => `<option value="${v}" ${(r.noInstall ? "none" : r.blockNew ? "ask" : "off") === v ? "selected" : ""} ${dis && !(v === "none" ? r.noInstall : v === "ask" && r.blockNew && !r.noInstall) ? "disabled" : ""}>${t(k)}</option>`).join("")}</select>
     ${canFeat("lockLocation") ? "" : gateNote("lockLocation")}<div class="${canFeat("lockLocation") ? "" : "gated"}"><label class="row" style="margin-top:8px"><input type="checkbox" id="f-ll" ${r.lockLocation ? "checked" : ""}><span class="sp">${ic("map-pin")} ${t("more.loc")}</span></label></div>
     <div class="${isBasic() ? "gated" : ""}"><label class="row" style="margin-top:8px"><input type="checkbox" id="f-na" ${r.noAirplane ? "checked" : ""}><span class="sp">${ic("plane")} ${t("more.air")}</span></label></div>${moreOwnerNote(r)}
@@ -243,7 +247,7 @@ function ruleSecs(r) {
 }
 // website rules (Chrome/Edge managed config): "only" = webBlock ["*"] + webAllow. Other browsers ignore them: offer to block those apps.
 const webOnly = r => (r.webBlock || []).includes("*");
-const webLeaks = r => (r.noIncognito || (r.webBlock || []).length) ? (st.webOther || []).filter(p => !r.blocked.includes(p)) : [];
+const webLeaks = r => (r.safeDns || r.noIncognito || (r.webBlock || []).length) ? (st.webOther || []).filter(p => !r.blocked.includes(p)) : [];
 const webHosts = v => [...new Set(v.split(/[\s,]+/).map(x => x.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[\/?#:].*$/, "").replace(/^(\*\.|www\.)/, "")).filter(x => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(x)))].slice(0, 300);
 function webLeakHtml(r) {
   const l = webLeaks(r); if (!l.length) return "";
@@ -257,7 +261,7 @@ function monWould() {   // monitor only: what strict mode would block right now 
 function rulesTab(b) {
   const r = edit, S = ruleRows(ruleSecs(r)), segs = [["time", "timer", t("rules.segTime")], ["safe", "shield", t("rules.segSafe")]];
   b.innerHTML = `<div class="rtop"><span class="sp"></span><button type="button" class="pill" id="tplOpen" aria-haspopup="dialog">${ic("layers")} ${t("tpl.apply")}</button></div>
-    ${modeAlive(r.mode) ? `<div class="alert warn" id="modeBar" style="font-weight:400;margin-bottom:10px">${ic("timer")} <b>${esc(t("md.on", r.mode.name, modeEnd(r.mode.until)))}</b><p class="mute" style="margin:4px 0 8px">${t("md.back")}</p><button type="button" class="bad" id="modeEnd">${ic("x")} ${t("md.end")}</button></div>` : ""}
+    ${modeAlive.planned(r.mode) ? `<div class="alert warn" id="modeBar" style="font-weight:400;margin-bottom:10px">${ic("calendar")} <b>${esc(t("md.plan", r.mode.name, dm(dkey(r.mode.from)), dm(dkey(r.mode.until - 36e5))))}</b><p class="mute" style="margin:4px 0 8px">${t("md.pback")}</p><button type="button" class="bad" id="modeEnd">${ic("x")} ${t("cancel")}</button></div>` : modeAlive(r.mode) ? `<div class="alert warn" id="modeBar" style="font-weight:400;margin-bottom:10px">${ic("timer")} <b>${esc(t("md.on", r.mode.name, modeEnd(r.mode.until)))}</b><p class="mute" style="margin:4px 0 8px">${t("md.back")}</p><button type="button" class="bad" id="modeEnd">${ic("x")} ${t("md.end")}</button></div>` : ""}
     <div class="card" id="monCard"><label class="row"><input type="checkbox" id="f-mon" ${r.monitor ? "checked" : ""}><span class="sp">${ic("eye")} <b>${t("mon.h")}</b></span></label>
     <p class="mute">${t("mon.p")}</p>${r.monitor ? `<p class="mute" id="monWould">${monWould()}</p>` : ""}</div>
     <div id="rsx">${segs.map(([id, i, n]) => secGrp(n, RSEG[id].map(k => S[k]))).join("")}</div>`;
@@ -292,10 +296,86 @@ function tplSheet() {
   };
   sheet(body().html, wire);
 }
+// Sticky notes (docs/protocol.md "Sticky notes", kid 0.9.96): state.sticky = the phone's whole list; the `note` command = set / del / clear.
+// Not part of the rules JSON. Kept on ruleSecs (no new page global): body/chip = the "Ghi chú nổi" part of the kid-home row, wire = its buttons,
+// sheet = the editor (text, colour, photo / video through the Files upload, https link), send = one `note set`.
+ruleSecs.nt = {
+  col: { yellow: "#fff3a3", pink: "#ffd0e0", blue: "#cfe6ff", green: "#d3f2c9", purple: "#e3d4ff" },
+  list() { return (Array.isArray(st && st.sticky) ? st.sticky : []).filter(x => x && x.id && (x.by === "p" || x.by === "k")); },
+  chip() { const n = this.list().length; return n ? [t("nt.chip", n), "ok"] : [t("off")]; },
+  body() {
+    const L = this.list(), mi = { img: "image", video: "video", web: "globe" }, ib = (a, id, icn, k) => `<button type="button" class="ib2" data-nt="${a}" data-id="${id}" aria-label="${esc(t(k))}" title="${esc(t(k))}">${ic(icn)}</button>`;
+    const rows = L.map(n => {
+      const who = n.by === "p" ? n.who || t("nt.byP") : t("nt.byK"), pv = String(n.text || "").replace(/\s+/g, " ").slice(0, 90), on = n.on !== false;
+      return `<div class="row" style="align-items:flex-start;flex-wrap:nowrap;margin-top:10px"><span aria-hidden="true" style="flex:none;width:16px;height:16px;margin-top:3px;border-radius:5px;border:1px solid rgba(0,0,0,.25);background:${this.col[n.color] || this.col.yellow}"></span>
+        <span class="sp" style="min-width:0"><b>${esc(who)}</b>${on ? "" : ` <span class="mute">· ${t("nt.hidden")}</span>`}<br><span class="mute" style="overflow-wrap:anywhere">${n.media && mi[n.media.kind] ? ic(mi[n.media.kind]) + " " : ""}${esc(pv)}</span></span>
+        ${ib("edit", n.id, "pencil", "nt.edit")}${ib("tog", n.id, on ? "eye-off" : "eye", on ? "nt.hide" : "nt.show")}${ib("del", n.id, "trash-2", "nt.del")}</div>`;
+    }).join("");
+    return `    ${rows || `<p class="mute">${t("nt.empty")}</p>`}
+    <div class="row" style="margin-top:12px"><button type="button" class="pri" id="nt-add" data-nt="add">${ic("plus")} ${t("nt.add")}</button>${L.some(n => n.by === "p") ? `<button type="button" id="nt-clr" class="bad" data-nt="clr">${ic("trash-2")} ${t("nt.clr")}</button>` : ""}</div>`;
+  },
+  wire(b) {
+    if (b._kgNt) return; b._kgNt = 1;   // b outlives renders: one delegated listener
+    b.addEventListener("click", async e => {
+      const x = e.target.closest("[data-nt]"); if (!x || !b.contains(x)) return;
+      const a = x.dataset.nt, n = this.list().find(q => q.id === x.dataset.id);
+      if (a === "add") this.sheet();
+      else if (a === "edit" && n) this.sheet(n);
+      else if (a === "tog" && n) this.send({ id: n.id, text: n.text, color: n.color, on: n.on === false, ...(n.media ? { media: n.media } : {}) });
+      else if (a === "del" && n) { if (await ask(t("nt.askDel"), t("nt.del"), true)) this.run({ op: "del", nid: n.id }, "nt.gone"); }
+      else if (a === "clr") { if (await ask(t("nt.askClr"), t("nt.clr"), true)) this.run({ op: "clear" }, "nt.gone"); }
+    });
+  },
+  run(c, msg) { return cmd({ type: "note", ...c }, t(msg), false).then(r => { if (r) [800, 4000].forEach(ms => setTimeout(refresh, ms)); return r; }); },
+  send(note, msg) { return this.run({ op: "set", note }, msg || "nt.sent"); },
+  sheet(n) {
+    const me = this, keep = n && n.media || null;
+    let color = n && this.col[n.color] ? n.color : "yellow", kind = keep ? keep.kind : "", file = null;
+    const hi = "border:3px solid currentColor", lo = "border:2px solid rgba(0,0,0,.25)";
+    return sheet(`<div class="dp" role="dialog" aria-modal="true" aria-labelledby="askT">${sheetHead("sticky-note", t(n ? "nt.sheetEdit" : "nt.sheetNew"))}
+      <textarea id="ntTx" rows="5" maxlength="500" placeholder="${esc(t("nt.ph"))}" aria-label="${esc(t("nt.h"))}" style="width:100%"></textarea>
+      <p class="mute">${ic("lightbulb")} ${t("nt.hint")}</p>
+      <div class="mute" style="margin-top:10px">${t("nt.color")}</div><div class="row" id="ntCol" role="radiogroup" aria-label="${esc(t("nt.color"))}"></div>
+      <div class="mute" style="margin-top:10px">${t("nt.media")}</div><div class="row" id="ntMk"></div><div id="ntMb" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:14px"><button type="button" class="sp pri" id="ntOk">${ic("check")} ${t("nt.save")}</button></div></div>`, (pop, done) => {
+      const $$ = s => pop.querySelector(s), ta = $$("#ntTx"); ta.value = n ? n.text || "" : "";
+      const draw = () => {
+        $$("#ntCol").innerHTML = Object.keys(me.col).map(c => `<button type="button" role="radio" aria-checked="${c === color}" data-c="${c}" aria-label="${esc(t("nt.c." + c))}" style="flex:none;width:36px;height:36px;padding:0;border-radius:50%;background:${me.col[c]};${c === color ? hi : lo}"></button>`).join("");
+        $$("#ntMk").innerHTML = [["", "nt.none", "x"], ["img", "nt.img", "image"], ["video", "nt.vid", "video"], ["web", "nt.web", "globe"]]
+          .filter(m => !(FXNO && (m[0] === "img" || m[0] === "video"))).map(m => `<button type="button" data-k="${m[0]}" class="${m[0] === kind ? "pri" : ""}" aria-pressed="${m[0] === kind}">${ic(m[2])} ${t(m[1])}</button>`).join("");
+        $$("#ntMb").innerHTML = kind === "web" ? `<input id="ntUrl" type="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="${esc(t("nt.urlPh"))}" aria-label="${esc(t("nt.web"))}" value="${esc(keep && keep.kind === "web" ? keep.url || "" : "")}" style="width:100%">`
+          : kind ? `<input type="file" id="ntF" accept="${kind === "img" ? "image/*" : "video/*"}" hidden><button type="button" id="ntPick">${ic("upload")} ${t("nt.pick")}</button> <span class="mute">${file ? esc(file.name) : keep && keep.kind === kind ? ic("check") : ""}</span>` : "";
+        const f = $$("#ntF"); if (f) { $$("#ntPick").onclick = () => f.click(); f.onchange = () => { file = f.files[0] || null; draw(); }; }
+      };
+      pop.addEventListener("click", e => {
+        const c = e.target.closest("[data-c]"), k = e.target.closest("[data-k]");
+        if (c) { color = c.dataset.c; draw(); } else if (k && k.dataset.k !== kind) { kind = k.dataset.k; file = null; draw(); }
+      });
+      $$("#ntOk").onclick = async () => {
+        const tx = ta.value.trim().slice(0, 500), ok = $$("#ntOk"); let media;   // undefined = no media key, null = remove it
+        if (kind === "web") { const u = ($$("#ntUrl").value || "").trim(); if (!/^https:\/\/[^\s/]+\S*$/i.test(u)) return toast("warn|" + t("nt.badUrl")); media = { kind, url: u }; }
+        else if (kind && file) {
+          ok.disabled = true; ok.textContent = t("nt.upl");
+          fxSend([file]); const job = fx.jobs[0];
+          while (/^(queue|run)$/.test(job.state)) await new Promise(r => setTimeout(r, 300));
+          if (job.state === "err" || job.state === "stop" || !job.fid) { ok.disabled = false; ok.innerHTML = `${ic("check")} ${t("nt.save")}`; return toast("err|" + (job.err || t("nt.upErr"))); }
+          media = { kind, fid: job.fid };
+        } else if (kind && keep && keep.kind === kind) media = keep;
+        else if (kind) return toast("warn|" + t("nt.empty2"));
+        else if (keep) media = null;
+        if (!tx && !media) return toast("warn|" + t("nt.empty2"));
+        done(true);
+        me.send({ ...(n ? { id: n.id } : {}), text: tx, color, on: n ? n.on !== false : true, ...(media !== undefined ? { media } : {}) });
+      };
+      draw(); ta.focus();
+    });
+  },
+};
 function rulesWire(b, r) {
   // only some sections are on screen: a missing control gets a throwaway element instead of a null
   const $ = s => b.querySelector(s) || document.createElement("i");
   // chips follow edits that don't redraw the tab (selects, checkboxes, typing)
+  ruleSecs.nt.wire(b);
   const chips = () => setTimeout(() => { if (!b.isConnected || !edit) return; const c = ruleChips(edit); Object.keys(c).forEach(k => setChip(b, "r-" + k, c[k])); });
   if (!b._kgChips) { b._kgChips = 1; b.addEventListener("change", chips); b.addEventListener("input", chips); }   // b outlives renders: once only
   b.querySelectorAll("[data-g]").forEach(box => {
@@ -369,8 +449,10 @@ function rulesWire(b, r) {
     box.querySelectorAll("[data-day]").forEach(d => d.onclick = () => { const n = +d.dataset.day; x.days = (x.days || []).includes(n) ? x.days.filter(v => v !== n) : (x.days || []).concat(n).sort(); changed(); render(); });
     box.querySelector("[data-del]").onclick = async () => { if (!(await ask(t("sch.askDel"), t("delete"), true))) return; r.schedules.splice(+box.dataset.s, 1); changed(); render(); };
   });
+  tt.wire(r);
   $("#addSch").onclick = () => { r.schedules.push({ name: t("sch.class"), on: true, days: [1, 2, 3, 4, 5], start: "07:00", end: "11:30" }); changed(); render(); };
   $("#f-tm").onchange = e => { r.trackMin = +e.target.value; changed(); };
+  if ($("#f-spd")) $("#f-spd").onchange = e => { r.speedAlert = +e.target.value; changed(); };
   $("#f-bn").onchange = e => { const v = e.target.value; r.blockNew = v !== "off"; r.noInstall = v === "none"; changed(); };
   $("#f-ll").onchange = e => { r.lockLocation = e.target.checked; changed(); };
   $("#f-na").onchange = e => { r.noAirplane = e.target.checked; changed(); };
@@ -414,6 +496,8 @@ function rulesWire(b, r) {
   b.querySelectorAll("[data-bns]").forEach(x => x.onchange = () => { const i = +x.dataset.bns, y = b.querySelector(`[data-bne="${i}"]`); bedSet(i, x.value, y && y.value); });
   b.querySelectorAll("[data-bne]").forEach(x => x.onchange = () => { const i = +x.dataset.bne, y = b.querySelector(`[data-bns="${i}"]`); bedSet(i, y && y.value, x.value); });
   $("#f-om").onchange = e => { r.oneMore = e.target.checked; changed(); };
+  if ($("#f-urg")) $("#f-urg").onchange = e => { r.urgentOpen = e.target.checked; changed(); };
+  if ($("#f-unu")) $("#f-unu").onchange = e => { r.unusualAlert = e.target.checked; changed(); };
   $("#f-lost").onchange = e => { r.lostOn = e.target.checked; changed(); render(); };
   $("#f-lostL").onchange = e => { r.lostLock = e.target.checked; changed(); };
   $("#f-lostR").onchange = e => { r.lostRing = e.target.checked; changed(); };
@@ -445,7 +529,10 @@ function bankCols(r) {
       Array.isArray(r.vpnPause) ? [{ k: "vpnPause", h: "VPN" }] : []);
 }
 // "list updated <ago>" / why the daily fetch of the bank-app list failed (state.bankList {at, err}, newer phones)
-const bankListHtml = () => { const b = st && st.bankList; if (!b) return ""; return b.err ? `<span class="err">${ic("triangle-alert")} ${t("bank.listErr", esc(b.err))}</span>${b.at > 0 ? " · " + t("bank.listAt", ago(b.at)) : ""}` : b.at > 0 ? `${ic("check")} ${t("bank.listAt", ago(b.at))}` : `${ic("hourglass")} ${t("bank.listNone")}`; };
+// A failed daily fetch is only worth a red line once the list is 2 days old: the phone retries (Linh 2026-11-25: one
+// UnknownHostException right after the 24 h mark looked like a fault). No-network errors in plain words.
+const bankListHtml = () => { const b = st && st.bankList; if (!b) return ""; const err = b.err && !(b.at > 0 && Date.now() - b.at < 2 * 864e5)
+  ? (/UnknownHost|Connect|Timeout|NoRouteToHost|SSL|Socket/.test(b.err) ? t("bank.listNet") : b.err) : ""; return err ? `<span class="err">${ic("triangle-alert")} ${t("bank.listErr", esc(err))}</span>${b.at > 0 ? " · " + t("bank.listAt", ago(b.at)) : ""}` : b.at > 0 ? `${ic("check")} ${t("bank.listAt", ago(b.at))}` : `${ic("hourglass")} ${t("bank.listNone")}`; };
 // "N apps" / "N reporting an error" (state.refused: an app said it won't run, not on the list yet)
 function bankChip(r) {
   const rf = (Array.isArray(st.refused) ? st.refused : []).length, n = new Set(bankCols(r).flatMap(c => r[c.k])).size;
@@ -465,6 +552,8 @@ function bankBox(r) {
     <div class="row" style="margin-top:8px;flex-wrap:nowrap"><input id="bk-pkg" class="sp" placeholder="${esc(t("bank.pkg"))}" aria-label="${esc(t("bank.pkg"))}" autocapitalize="off" spellcheck="false" style="min-width:0">
     <button class="btn" id="bk-add" type="button">${t("bank.add")}</button></div><p class="mute" id="bk-err" hidden>${t("bank.bad")}</p>
     <div class="row" style="margin-top:8px"><button class="sp" id="bk-exp" type="button">${ic("clipboard-copy")} ${t("bank.exp")}</button><button class="sp" id="bk-imp" type="button">${ic("clipboard-paste")} ${t("bank.imp")}</button></div>
+    ${typeof r.urgentOpen === "boolean" ? `<label class="row" style="margin-top:12px"><input type="checkbox" id="f-urg" ${r.urgentOpen ? "checked" : ""}><span class="sp">${ic("zap")} ${t("urg.on")}<br><span class="mute">${t("urg.hint")}</span></span></label>` : ""}
+    ${typeof r.unusualAlert === "boolean" ? `<label class="row" style="margin-top:12px"><input type="checkbox" id="f-unu" ${r.unusualAlert ? "checked" : ""}><span class="sp">${ic("flame")} ${t("unu.on")}<br><span class="mute">${t("unu.hint")}</span></span></label>` : ""}
     <details style="margin-top:10px"><summary>${t("bank.how")}</summary><ul class="bkhow">${how.map(x => `<li>${x}</li>`).join("")}</ul></details>
     ${st.bankList ? `<p class="mute keep">${pendHtml("bklist", bankListHtml)}</p>` : ""}`;
 }
@@ -608,3 +697,60 @@ function callsWire(r, $) {
   $("#f-cnum").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); add(); } };
   document.querySelectorAll("[data-cdel]").forEach(x => x.onclick = () => { r.calls.allow.splice(+x.dataset.cdel, 1); changed(); render(); });
 }
+
+// ---- Timetable = the one school schedule (owner 2026-11-23): the kid makes it on Kid Home (state `timetable`, bells
+// resolved); by default it is only shown. The parent taps a period, a session (Sáng / Chiều) or a day to lock it: rules
+// `ttLock.cells` ("1:am:0") are turned into ordinary schedules with `tt: true` (back-to-back periods = one window, the
+// same window on several days = one schedule) at the bells of that moment (`ttLock.sig`): the kid changing the bells
+// later never moves a lock; the page offers "update" instead.
+const tt = (() => {
+  const SS = ["am", "pm"], hm = m => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+  const sigOf = x => JSON.stringify(x.bells || {});
+  const n = (x, d, ss) => Math.min(((x.days[d] || {})[ss] || []).length, ((x.bells || {})[ss] || []).length);
+  const cellsOf = (x, f) => { const o = []; for (const d of Object.keys(x.days)) for (const ss of SS) for (let i = 0; i < n(x, d, ss); i++) if (f(d, ss, i)) o.push(`${d}:${ss}:${i}`); return o; };
+  function rebuild(r, x) {
+    const on = new Set(r.ttLock.cells), wins = new Map();
+    for (const d of Object.keys(x.days)) for (const ss of SS) {
+      const b = x.bells[ss], m = n(x, d, ss);
+      for (let i = 0; i < m; i++) {
+        if (!on.has(`${d}:${ss}:${i}`)) continue;
+        let j = i; while (j + 1 < m && on.has(`${d}:${ss}:${j + 1}`)) j++;
+        const k = hm(b[i][0]) + "-" + hm(b[j][1]); if (!wins.has(k)) wins.set(k, []); wins.get(k).push(+d); i = j;
+      }
+    }
+    r.schedules = r.schedules.filter(s => !s.tt).concat([...wins].map(([k, days]) => ({ name: t("sch.class"), on: true, days: [...new Set(days)].sort(), start: k.slice(0, 5), end: k.slice(6), tt: true })));
+    r.ttLock = { cells: [...on], sig: sigOf(x) };
+  }
+  function html(r) {
+    const x = st && st.timetable;
+    if (!x || !x.days) return `<p class="mute">${ic("book-open")} ${t("tt.none")}</p>`;
+    const on = new Set(r.ttLock.cells), ds = Object.keys(x.days).sort();
+    const dn = d => t("wd")[+d - 1];
+    let rows = `<tr><th></th>${ds.map(d => `<th><button type="button" data-ttd="${d}" aria-label="${esc(t("tt.day", dn(d)))}">${dn(d)}</button></th>`).join("")}</tr>`;
+    for (const ss of SS) {
+      const m = Math.max(0, ...ds.map(d => n(x, d, ss))); if (!m) continue;
+      rows += `<tr><th colspan="${ds.length + 1}"><button type="button" class="tts" data-tts="${ss}">${ic("lock")} ${t("tt." + ss)}</button></th></tr>`;
+      for (let i = 0; i < m; i++) rows += `<tr><th class="ttn">${i + 1}<small>${hm(x.bells[ss][i][0])}</small></th>${ds.map(d => {
+        if (i >= n(x, d, ss)) return "<td></td>";
+        const sub = x.days[d][ss][i] || "", k = `${d}:${ss}:${i}`, lk = on.has(k);
+        return `<td><button type="button" data-ttc="${k}" class="${lk ? "lk" : ""} ${sub ? "" : "fr"}" aria-pressed="${lk}" title="${esc(sub || t("tt.freeP"))}">${esc(sub || "–")}</button></td>`;
+      }).join("")}</tr>`;
+    }
+    const lks = r.schedules.filter(s => s.tt && s.on);
+    const moved = r.ttLock.cells.length && r.ttLock.sig && r.ttLock.sig !== sigOf(x);
+    return `<p class="mute">${t("tt.p")}</p><div class="tblw"><table class="ttg"><tbody>${rows}</tbody></table></div>
+      <p class="mute">${lks.length ? ic("lock") + " " + t("tt.locked", lks.map(s => s.days.map(dn).join(", ") + " " + s.start + "–" + s.end).join("; ")) : t("tt.free")}</p>
+      ${moved ? alertBox("warn", "triangle-alert", t("tt.moved") + ` <button type="button" id="ttUpd">${ic("refresh-cw")} ${t("tt.upd")}</button>`) : ""}
+      ${r.schedules.some(s => !s.tt) ? `<h3 class="pth" style="margin-top:14px">${ic("clock")} <b>${t("tt.other")}</b></h3>` : ""}`;
+  }
+  function wire(r) {
+    const x = st && st.timetable; if (!x || !x.days) return;
+    const set = (keys, lock) => { const on = new Set(r.ttLock.cells); keys.forEach(k => lock ? on.add(k) : on.delete(k)); r.ttLock.cells = [...on]; rebuild(r, x); changed(); render(); };
+    const flip = keys => set(keys, !keys.every(k => r.ttLock.cells.includes(k)));
+    document.querySelectorAll("[data-ttc]").forEach(b => b.onclick = () => flip([b.dataset.ttc]));
+    document.querySelectorAll("[data-ttd]").forEach(b => b.onclick = () => flip(cellsOf(x, d => d === b.dataset.ttd)));
+    document.querySelectorAll("[data-tts]").forEach(b => b.onclick = () => flip(cellsOf(x, (d, ss) => ss === b.dataset.tts)));
+    if ($("#ttUpd")) $("#ttUpd").onclick = () => { rebuild(r, x); changed(); render(); };
+  }
+  return { html, wire };
+})();

@@ -57,6 +57,7 @@ class ChatActivity : Activity() {
     private val h = Handler(Looper.getMainLooper())
     private val io = Executors.newFixedThreadPool(2)
     private val thumbs = object : LruCache<String, Bitmap>(80) {}
+    private var winN = 100
     private var shown = ""   // last drawn thread (as text): redraw only on change
     private val poll = object : Runnable { override fun run() { draw(false); h.postDelayed(this, 3_000) } }
 
@@ -412,12 +413,16 @@ class ChatActivity : Activity() {
     private fun draw(toEnd: Boolean) {
         val st = Store.of(this)
         st.chatMarkRead()   // the launcher's unread dot (control tile / "From mum and dad" widget) goes off while the thread is on screen
-        val a = Files.chatView(this, st.chat())
-        val sig = a.toString()
+        val pg = st.chatPage(0, winN)   // the thread has no cap: a window of the newest messages, "older" widens it
+        val a = Files.chatView(this, pg.getJSONArray("chat"))
+        val sig = a.toString() + pg.optBoolean("more")
         if (sig == shown) return
         shown = sig
         col.removeAllViews(); audioViews.clear()
         if (a.length() == 0) col.addView(u.label(getString(R.string.chat_empty), 15f).apply { gravity = Gravity.CENTER; setPadding(u.dp(20), u.dp(60), u.dp(20), 0) })
+        if (pg.optBoolean("more")) col.addView(u.label(getString(R.string.chat_older), 13f, u.accent, bold = true).apply {
+            gravity = Gravity.CENTER; setPadding(u.dp(12), u.dp(14), u.dp(12), u.dp(14)); setOnClickListener { winN += 100; shown = ""; draw(false) }
+        })
         for (i in 0 until a.length()) {
             val m = a.optJSONObject(i) ?: continue
             val kid = m.optString("from") == "k"

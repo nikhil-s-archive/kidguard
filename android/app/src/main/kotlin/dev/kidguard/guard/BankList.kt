@@ -17,6 +17,7 @@ object BankList {
     const val URL = "https://kidguard.nikhil-s-archive.workers.dev/data/bank-apps.json"
     private val URLS = listOf(URL, "https://kid-guard.pages.dev/data/bank-apps.json")   // own site, Pages as mirror
     private const val RETRY_MS = 3_600_000L
+    private const val NET_RETRY_MS = 600_000L
     @Volatile private var triedAt = 0L
     @Volatile private var bundledDone = false
     @Volatile var lastErr = ""   // state `bankList.err`: "" = last fetch fine (or none yet)
@@ -37,7 +38,11 @@ object BankList {
                 val l = body?.let { BankListLogic.parse(it) } ?: run { if (lastErr.isEmpty()) lastErr = "bad list"; return@runCatching }
                 apply(g, s, BankListLogic.Parsed(AccPauseLogic.DEFAULT + l.acc, VpnPauseLogic.DEFAULT + l.vpn, l.drop, DevPauseLogic.DEFAULT + l.dev, DevPauseLogic.TCP_DEFAULT + l.tcp))
                 s.bankListAt = System.currentTimeMillis(); lastErr = ""
-            }.onFailure { lastErr = it.javaClass.simpleName.take(40); Log.w("KidGuard", "bank list", it) }
+            }.onFailure {
+                lastErr = it.javaClass.simpleName.take(40); Log.w("KidGuard", "bank list", it)
+                // no network / DNS at that moment (owner 2026-11-25, Linh: UnknownHostException, both hosts resolve fine): try again in 10 min, not 1 h
+                if (it is java.io.IOException) triedAt = System.currentTimeMillis() - RETRY_MS + NET_RETRY_MS
+            }
         }, "bankList").start()
     }
 

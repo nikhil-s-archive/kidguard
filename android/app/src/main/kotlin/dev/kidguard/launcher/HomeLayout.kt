@@ -280,6 +280,28 @@ object HomeLayout {
         return if (keep.size == m.pages.size) m else m.copy(pages = keep)
     }
 
+    /** Ids of grid app / shortcut icons that are not drawn ([hidden] = the app is off or hidden now). */
+    fun ghostIds(m: HomeModel, hidden: (String) -> Boolean): Set<String> =
+        m.pages.flatten().filter { (it.kind == "app" || it.kind == SHORTCUT) && hidden(it.pkg) }.map { it.id }.toSet()
+
+    /** [m] without the [ghosts]: what a drag sees, so an invisible icon never makes empty-looking cells "taken". */
+    fun withoutGhosts(m: HomeModel, ghosts: Set<String>): HomeModel =
+        if (ghosts.isEmpty()) m else m.copy(pages = m.pages.map { p -> p.filter { it.id !in ghosts } })
+
+    /**
+     * After a drop on the ghost-free model: puts each ghost of [before] back in its cell when that is still free in [out],
+     * so a hidden app comes back where it was. One the drop covered leaves the grid (the app stays in the drawer).
+     */
+    fun keepGhosts(out: HomeModel, before: HomeModel, ghosts: Set<String>): HomeModel {
+        if (ghosts.isEmpty()) return out
+        val pages = out.pages.map { it.toMutableList() }.toMutableList()
+        before.pages.forEachIndexed { i, p -> p.filter { it.id in ghosts }.forEach { g ->
+            val pg = pages.getOrNull(i) ?: return@forEach
+            if (free(pg, out.cols, out.rows, g.x, g.y, g.w, g.h)) pg += g
+        } }
+        return out.copy(pages = pages)
+    }
+
     /** Apps that are gone for good (uninstalled; [gone] says so) leave the grid, folders and dock. */
     fun prune(m: HomeModel, gone: (String) -> Boolean): HomeModel {
         val pages = m.pages.map { p -> p.mapNotNull { i ->
@@ -463,6 +485,30 @@ object HomeLayout {
         }
         return best?.let { Triple(u, it.first, it.second) }
     }
+
+    /**
+     * The free anchor for [t]'s size nearest to ([x], [y]) on [page], at most [NEAR] cells away (Chebyshev), or null. A drop on
+     * taken cells next to free ones lands there instead of springing home: after a page flip the finger is still in the 48 dp
+     * edge zone, which maps to column 0, often an icon (owner, Tâm 2026-12-15: a widget would not go to page 1 with room left).
+     */
+    fun nearFree(t: Taken, page: Int, x: Int, y: Int): Pair<Int, Int>? {
+        val m = t.m
+        if (page < 0 || page > m.pages.size) return null
+        val items = m.pages.getOrNull(page) ?: emptyList()
+        val w = minOf(t.item.w, m.cols); val h = minOf(t.item.h, m.rows)
+        var best: Pair<Int, Int>? = null; var bd = Int.MAX_VALUE
+        for (cy in 0..m.rows - h) for (cx in 0..m.cols - w) {
+            if (maxOf(kotlin.math.abs(cx - x), kotlin.math.abs(cy - y)) > NEAR || !free(items, m.cols, m.rows, cx, cy, w, h)) continue
+            val d = (cx - x) * (cx - x) + (cy - y) * (cy - y)
+            if (d < bd) { bd = d; best = cx to cy }
+        }
+        return best
+    }
+    const val NEAR = 2
+
+    /** [dropMove], or else [dropCell] on the [nearFree] spot. Null = no room near. */
+    fun dropNear(t: Taken, page: Int, x: Int, y: Int): HomeModel? =
+        dropMove(t, page, x, y) ?: nearFree(t, page, x, y)?.let { (nx, ny) -> dropCell(t, page, nx, ny) }
 
     /** [dropCell], or on a taken spot the [swapSpot] move. Null = no room. */
     fun dropMove(t: Taken, page: Int, x: Int, y: Int): HomeModel? {

@@ -44,6 +44,10 @@ object Intents {
         "battery" -> listOf(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS to true, Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS to false)
         "home" -> listOf(Settings.ACTION_HOME_SETTINGS to false, Settings.ACTION_SETTINGS to false)
         "install" -> listOf(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES to true, Settings.ACTION_APPLICATION_DETAILS_SETTINGS to true)
+        "overlay" -> listOf(Settings.ACTION_MANAGE_OVERLAY_PERMISSION to true, Settings.ACTION_APPLICATION_DETAILS_SETTINGS to true)
+        "writeSettings" -> listOf(Settings.ACTION_MANAGE_WRITE_SETTINGS to true, Settings.ACTION_APPLICATION_DETAILS_SETTINGS to true)
+        "dnd" -> listOf(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS to false)
+        "restricted" -> listOf(Settings.ACTION_APPLICATION_DETAILS_SETTINGS to true)
         else -> listOf(Settings.ACTION_APPLICATION_DETAILS_SETTINGS to true)   // location, notify, mic: the app's Permissions
     }
 

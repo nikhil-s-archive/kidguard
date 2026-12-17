@@ -24,7 +24,15 @@ object Usage {
         timeInMillis = now; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }.timeInMillis
 
-    fun today(ctx: Context, now: Long = System.currentTimeMillis()): Today = range(ctx, midnight(now), now)
+    fun today(ctx: Context, now: Long = System.currentTimeMillis()): Today {
+        val base = range(ctx, midnight(now), now)
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(now))
+        val pip = runCatching { Store.of(ctx).pipUsage(day) }.getOrNull().orEmpty()
+        if (pip.isEmpty()) return base
+        val merged = HashMap(base.ms)
+        pip.forEach { (k, v) -> merged[k] = (merged[k] ?: 0L) + v }
+        return Today(merged, base.current)
+    }
 
     /** Midnight [days] days before the midnight of [now] (calendar arithmetic, so DST days keep the right edge). */
     fun midnightAgo(days: Int, now: Long = System.currentTimeMillis()): Long =
@@ -54,7 +62,7 @@ object Usage {
                     if (e.packageName !in open) open[e.packageName] = t
                     last = e.packageName
                 }
-                UsageEvents.Event.MOVE_TO_BACKGROUND -> { close(e.packageName, t); if (last == e.packageName) last = null }
+                UsageEvents.Event.MOVE_TO_BACKGROUND, ACTIVITY_STOPPED -> { close(e.packageName, t); if (last == e.packageName) last = null }
                 SCREEN_NON_INTERACTIVE, KEYGUARD_SHOWN, DEVICE_SHUTDOWN -> { closeAll(t); last = null }
             }
         }
@@ -99,8 +107,19 @@ object Usage {
         return UsageStatsLogic.sessions(list, from, minOf(to, now)) { it == home || it == "android" || it == "com.android.systemui" }
     }
 
+    /** Unlocks in [from, to) (see [HistLogic.unlockCount]); -1 before API 28 or without events. */
+    fun unlocks(ctx: Context, from: Long, to: Long): Int {
+        if (Build.VERSION.SDK_INT < 28) return -1
+        val um = ctx.getSystemService(UsageStatsManager::class.java) ?: return -1
+        val ev = um.queryEvents(from, minOf(to, System.currentTimeMillis())) ?: return -1
+        val types = ArrayList<Int>(); val e = UsageEvents.Event()
+        while (ev.hasNextEvent()) { ev.getNextEvent(e); if (e.eventType == HistLogic.EV_SCREEN_ON || e.eventType == HistLogic.EV_KEYGUARD_HIDDEN) types += e.eventType }
+        return HistLogic.unlockCount(types)
+    }
+
     private const val CARRY_MS = 6 * 3_600_000L
     private const val SCREEN_NON_INTERACTIVE = 16
     private const val KEYGUARD_SHOWN = 17
+    private const val ACTIVITY_STOPPED = 23
     private const val DEVICE_SHUTDOWN = 26
 }

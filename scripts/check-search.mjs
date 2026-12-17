@@ -15,7 +15,7 @@ const NOT_FEATURES = {
 
 // Parts of a merged row (secMix): they are not rows, so search must point at the row that holds them (id -> row id)
 const MERGED = { "r-daily": "r-day", "r-chore": "r-day", "r-bed": "r-night", "r-wind": "r-night", "r-dns": "r-net", "r-web": "r-net", "r-more": "r-block",
-  "r-anti": "r-block", "r-home": "r-kid", "r-kind": "r-kid", "s-pin": "s-sec", "r-totp": "s-sec", "s-ts": "s-remote", "s-relay": "s-remote", "s-dev": "s-adv", "s-sh": "s-adv" };
+  "r-anti": "r-block", "r-home": "r-kid", "r-kind": "r-kid", "r-notes": "r-kid", "s-pin": "s-sec", "r-totp": "s-sec", "s-ts": "s-remote", "s-relay": "s-remote", "s-dev": "s-adv", "s-sh": "s-adv" };
 
 const files = readdirSync(dir).filter(f => f.endsWith(".js"));
 const src = Object.fromEntries(files.map(f => [f, readFileSync(join(dir, f), "utf8")]));

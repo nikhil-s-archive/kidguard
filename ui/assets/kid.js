@@ -267,6 +267,15 @@ document.addEventListener("change", confirmGate, true);
 // ui = element ids (a card id disables the whole card) shown disabled with the note + "Update the kid's phone".
 // New relay command or rule key ⇒ add it here: scripts/check-need.mjs fails otherwise (CI + build.sh).
 const NEED = [
+  { v: "0.9.97", cmd: ["adbAsk"] },
+  { v: "0.9.101", cmd: ["appOn"] },   // "Bật lại" an app switched off by hand (app sheet)   // "Nhờ con bật" Wireless debugging (button on a "no adb" result)
+  { v: "0.9.96", cmd: ["note"], ui: ["nt-add", "nt-clr", "msgNote"] },   // sticky notes (Rules > kid home > Ghi chú nổi; message sheet tick)
+  { v: "0.9.90", rule: ["watchApps", "unusualAlert", "from", "speedAlert", "wifi"], ui: ["f-unu", "mdSt", "f-spd", "zpWb"] },   // unusual-use alert + watched apps (events `unusual`, `watchOpen`); stats `unl` (unlocks)
+  { v: "0.9.87", cmd: ["appRemove", "appGet", "apkInstall"], ui: ["apInst"] },   // remote install / uninstall (Apps tab)
+  { v: "0.9.85" },   // GET /api/stats + relay logday "stats:<from>:<to>" (screen-time days, kind `use`): kidOld("0.9.85") = no multi-day stats
+  { v: "0.9.83", cmd: ["histClear", "histExport"], ui: ["s-hist"] },
+  { v: "0.9.82", rule: ["urgentOpen"], ui: ["f-urg"] },
+  { v: "0.9.80", rule: ["ttLock", "cells", "sig", "tt"] },
   { v: "0.9.78", cmd: ["installApk"], rule: ["hideApp"], ui: ["f-ha", "f-ha2"] },
   { v: "0.9.71", ui: ["camGo", "camNow"] },
   { v: "0.9.54", rule: ["dailySaved", "byDay"] },
@@ -326,7 +335,7 @@ const askOf = c => hasT("ask." + c) ? [t("ask." + c), t("askOk." + c), !!ASK_BAD
 // Commands the phone runs only with the parent PIN (or an Authenticator code) inside: guard/CmdGate.kt, protocol
 // "PIN-gated commands". Phones before 0.9.13 have no gate (no state.pinResetAt): nothing asked there.
 const GATED_OFF_FREE = c => (c.type === "adbTcp" || c.type === "selfOpen") && !c.on;   // closing the adb port needs no PIN (phone: CmdGate.needs)
-const GATED = new Set(["release", "unpairAll", "unpair", "clearData", "reboot", "relay", "tailscaleOff", "openPairing", "totpSet", "tgSet", "tgCode", "tgOff", "pinSet", "pinResetCancel", "adbShell", "adbTcp", "aiToken", "selfOpen"]);
+const GATED = new Set(["release", "unpairAll", "unpair", "clearData", "reboot", "relay", "tailscaleOff", "openPairing", "totpSet", "tgSet", "tgCode", "tgOff", "pinSet", "pinResetCancel", "adbShell", "appRemove", "apkInstall", "adbTcp", "aiToken", "selfOpen"]);
 const gateOn = () => !!(st && "pinResetAt" in st && ((edit && edit.pinSet) || st.totpOn));
 let pinMem = null;   // {token, pin, at}: the PIN typed for this kid in the last 5 min, sliding (a "Dọn máy" run sends clearData per app)
 const pinField = () => `<input id="askPin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="${esc(t("pin.cmdPh"))}" aria-label="${esc(t("pin.cmdPh"))}" style="width:100%;margin-bottom:6px">
@@ -349,7 +358,7 @@ function pinRefused(r) {
 }
 // Commands the worker drops after 10 min when the phone is offline (relay/src/index.js SHORT): a "now" action must not run later by surprise
 // = relay `SHORT` (relay/src/index.js): dropped after 10 min if the phone never took them; everything else waits 24 h
-const SHORT_CMDS = new Set(["uiUpdate", "lock", "locate", "message", "chatClear", "chatFileDel", "chatDel", "snapDel", "snapUp", "snapList", "ring", "wake", "ringStop", "listenStop", "reboot", "clearData", "pinSet", "pinReset", "pinResetCancel", "openPairing", "adbShell", "unlockEnd", "fixPerms", "selfOpen", "tsInstall", "installApk"]);
+const SHORT_CMDS = new Set(["adbAsk", "uiUpdate", "lock", "locate", "message", "chatClear", "chatFileDel", "chatDel", "snapDel", "snapUp", "snapList", "ring", "wake", "ringStop", "listenStop", "reboot", "clearData", "appRemove", "appGet", "apkInstall", "installApk", "pinSet", "pinReset", "pinResetCancel", "openPairing", "adbShell", "unlockEnd", "fixPerms", "selfOpen", "tsInstall", "histClear", "histExport"]);
 async function cmd(c, okMsg, q) {
   const k = cur, a0 = q || (q === false ? null : askOf(c.type)) || (c.type === "message" ? [t("askMsg", c.text), t("send")] : null);
   // dangerous: name the kid in the text, so a dialog for A can never be mistaken for B
@@ -378,7 +387,7 @@ async function cmd(c, okMsg, q) {
 
 // ---- command receipts (0.9.16, contract C4): a queued relay command is remembered by id until the phone says it ran
 // (state.done) or the worker says it dropped it (expired). s: sent | ok | fail | expired.
-const RC_TYPES = new Set(["lock", "wake", "ring", "locate", "message", "reboot", "release", "unpairAll", "unpair", "clearData", "clearCache", "pinSet", "pinReset", "adbShell", "devOn", "devOff", "unlockEnd", "openPairing", "totpSet", "tgSet", "tgOff", "relay", "tailscaleOff", "answer", "selfOpen"]);
+const RC_TYPES = new Set(["adbAsk", "lock", "wake", "ring", "locate", "message", "reboot", "release", "unpairAll", "unpair", "clearData", "appRemove", "appGet", "apkInstall", "clearCache", "pinSet", "pinReset", "adbShell", "devOn", "devOff", "unlockEnd", "openPairing", "totpSet", "tgSet", "tgOff", "relay", "tailscaleOff", "answer", "selfOpen"]);
 let rc = [];   // [{k, id, type, c (the command without its PIN), pin (memory only, until a receipt), at, s, res, doneAt}]
 function rcAdd(k, c, plain) {
   if (!RC_TYPES.has(c.type) || !c.id) return;
@@ -408,7 +417,10 @@ function rcBans() {
   for (const x of rc) {
     if (x.k !== cur) continue;
     const name = tc("cl.", x.type, x.type), id = esc(x.id);
-    const btn = x.s === "expired" ? ` <button type="button" class="pill" data-rcr="${id}">${ic("refresh-cw")} ${t("rc.resend")}</button>` : "";
+    // "no adb" (old kids: clearData "not owner" in basic mode): the parent may ask the child to turn Wireless debugging on; only on this tap (owner 2026-12-14)
+    const noAdb = x.s === "fail" && (x.res === "no adb" || (x.type === "clearData" && x.res === "not owner" && st && st.owner === false));
+    const btn = x.s === "expired" ? ` <button type="button" class="pill" data-rcr="${id}">${ic("refresh-cw")} ${t("rc.resend")}</button>`
+      : noAdb ? ` <button type="button" class="pill" data-rca="${id}">${ic("bell")} ${t("rc.askAdb")}</button>` : "";
     const close = x.s === "sent" || x.s === "ok" ? "" : `<button type="button" class="banx" data-rcx="${id}" aria-label="${esc(t("ban.hide"))}" title="${esc(t("ban.hide"))}">${ic("x")}</button>`;
     const body = x.s === "sent" ? t(x.pin ? "rc.sentPin" : SHORT_CMDS.has(x.type) ? "rc.sentShort" : "rc.sentLong", esc(name))
       : x.s === "ok" ? t("rc.ok", esc(name), hhmm(x.doneAt || x.at))
@@ -419,8 +431,9 @@ function rcBans() {
   return out;
 }
 document.addEventListener("click", e => {
-  const b = e.target.closest && e.target.closest("[data-rcr],[data-rcx]"); if (!b) return;
-  const id = b.dataset.rcr || b.dataset.rcx, x = rc.find(o => o.id === id); if (!x) return;
+  const b = e.target.closest && e.target.closest("[data-rcr],[data-rcx],[data-rca]"); if (!b) return;
+  const id = b.dataset.rcr || b.dataset.rcx || b.dataset.rca, x = rc.find(o => o.id === id); if (!x) return;
+  if (b.dataset.rca) { rc = rc.filter(o => o !== x); updateLive(); if (x.k === cur) cmd({ type: "adbAsk" }, t("rc.askedAdb"), false); return; }
   if (b.dataset.rcx) { rc = rc.filter(o => o !== x); return updateLive(); }
   rc = rc.filter(o => o !== x); updateLive();
   if (x.k === cur) cmd({ ...x.c }, null, false);   // sends again; a PIN-gated one asks for the PIN again
@@ -515,7 +528,7 @@ const totpHtml = s => `<div class="alert warn" style="margin-top:10px">${s.phase
     : `<p><b>${t("totp.verifyH")}</b></p><div class="row"><input id="totpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" aria-label="${esc(t("totp.verifyH"))}" value="${esc(s.code || "")}" style="width:8em;letter-spacing:.15em;font-variant-numeric:tabular-nums"><button class="pri sp" id="totpCheck">${ic("check")} ${t("totp.check")}</button><button id="totpCancel">${t("totp.cancel")}</button></div>
     ${s.err ? `<p class="bad" role="alert">${ic("triangle-alert")} ${esc(s.err)}</p>` : ""}`}</div>`;
 // ---- v0.6: events, chores, zones, templates ----
-const EV_IC = { call: "phone", zoneIn: "map-pin", zoneOut: "route", battery: "battery-full", newApp: "package", clock: "clock", pairing: "link", tamper: "triangle-alert", unlock: "lock-open", checkin: "hand", launcher: "house", adminOpen: "key-round", tsDown: "wifi-off", tsUp: "wifi", chat: "message-square" };
+const EV_IC = { call: "phone", zoneIn: "map-pin", zoneOut: "route", battery: "battery-full", newApp: "package", clock: "clock", pairing: "link", tamper: "triangle-alert", unlock: "lock-open", checkin: "hand", launcher: "house", adminOpen: "key-round", tsDown: "wifi-off", tsUp: "wifi", chat: "message-square", storeTrim: "hard-drive", histImport: "upload", unusual: "flame", watchOpen: "eye", speed: "gauge" };
 // phone log line kind (log[].k, protocol) -> icon + tone; lines from older phones have no k
 const LOG_IC = { watch_read: ["eye"], pin_wrong: ["key-round", "bad"], unlock: ["lock-open"], paired: ["link"], ai_on: ["bot"], ai_off: ["bot"], tz: ["globe"], loc_fixed: ["map-pin"],
   usage_off: ["triangle-alert", "bad"], new_app: ["package"], suspended: ["pause"], unsuspended: ["play"], recover_open: ["refresh-cw"],
@@ -610,19 +623,40 @@ function modeChoices() {   // [label, ts]: tonight 20:00 (if still ahead), tomor
   if (!out.some(x => x[1] === sun)) out.push([t("md.sun", hm), sun]);
   return out;
 }
+// 0.9.90 planned mode: mode.from (epoch ms) > now = not started yet; dates are whole local days (from 00:00 of the first to the end of the last).
+modeAlive.planned = m => !!(m && +m.from > Date.now() && +m.until > Date.now());
+modeAlive.max = 120;   // days of a planned mode: a summer break (~90) fits; longer is more likely a forgotten plan
+modeAlive.ts = (k, add = 0) => new Date(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10) + add).getTime();
 async function modeApply(tp) {
-  const ch = modeChoices(); let until = 0;
+  const ch = modeChoices(); let until = 0, plan = false, f = "", u = "";
   const okT = ts => ts > Date.now() + 60000 && ts <= Date.now() + MODE_MAX;
-  const extra = `${chipRow(ch.map(([n, ts]) => chipBtn(`data-mu="${ts}"`, esc(n), false)), { id: "mdCh", style: "margin-bottom:8px", aria: t("md.btn") })}
-    <label class="row stp" style="margin-bottom:8px"><span>${t("md.or")}</span><input id="mdAt" type="datetime-local" aria-label="${esc(t("md.or"))}"></label><div class="pks" id="mdSum" role="status" style="margin-bottom:10px"></div>`;
-  const sum = () => { const e = $("#mdSum"); if (e) e.innerHTML = until ? (okT(until) ? `<b>${esc(t("md.sum", modeEnd(until)))}</b>` : `<span class="err">${t("md.bad")}</span>`) : ""; };
-  const p = ask(t("md.h", tp.name) + "\n" + t("md.ask"), t("md.go"), false, "", extra, () => okT(until));
+  const nd = () => f && u ? Math.round((modeAlive.ts(u, 1) - modeAlive.ts(f)) / 864e5) : 0;
+  const okP = () => !!(f && u && u >= f && modeAlive.ts(u, 1) > Date.now() && nd() <= modeAlive.max);
+  const can = !kidOld("0.9.90"), cur0 = modeAlive(edit.mode);
+  const extra = `${can ? `<div class="seg" id="mdSt" role="tablist" aria-label="${esc(t("md.start"))}" style="margin-bottom:10px">${[["now", t("md.now")], ["date", t("md.date")]].map(([id, n]) => `<button type="button" role="tab" data-ms="${id}" aria-selected="${id === "now"}">${esc(n)}</button>`).join("")}</div>` : ""}
+    <div id="mdNow">${chipRow(ch.map(([n, ts]) => chipBtn(`data-mu="${ts}"`, esc(n), false)), { id: "mdCh", style: "margin-bottom:8px", aria: t("md.btn") })}
+    <label class="row stp" style="margin-bottom:8px"><span>${t("md.or")}</span><input id="mdAt" type="datetime-local" aria-label="${esc(t("md.or"))}"></label></div>
+    <div id="mdPlan" style="display:none"></div><div class="pks" id="mdSum" role="status" style="margin-bottom:10px"></div>`;
+  const sum = () => { const e = $("#mdSum"); if (!e) return;
+    e.innerHTML = plan ? (okP() ? `<b>${esc(t("md.psum", dm(f), dm(u), nd()))}</b>${cur0 ? `<div class="mute">${esc(t("md.repl"))}</div>` : ""}` : f && u ? `<span class="err">${t("md.pbad", modeAlive.max)}</span>` : "")
+      : until ? (okT(until) ? `<b>${esc(t("md.sum", modeEnd(until)))}</b>` : `<span class="err">${t("md.bad")}</span>`) : ""; };
+  const drawPlan = () => { const e = $("#mdPlan"); if (!e) return; const td = dkey(Date.now());
+    e.innerHTML = `<div class="row" style="margin-bottom:8px"><span class="sp">${t("md.from")}</span>${dayBtn("mdf", { sel: f, min: td, max: dkey(Date.now() + 730 * 864e5), onPick: k => { f = k; if (u && u < k) u = ""; drawPlan(); sum(); } })}</div>
+      <div class="row" style="margin-bottom:8px"><span class="sp">${t("md.to")}</span>${dayBtn("mdu", { sel: u, min: f || td, max: dkey(Date.now() + 730 * 864e5), onPick: k => { u = k; drawPlan(); sum(); } })}</div>`;
+    dpBind(e); };
+  const p = ask(t("md.h", tp.name) + "\n" + t("md.ask"), t("md.go"), false, "", extra, () => plan ? okP() : okT(until));
   const pick = ts => { until = ts; const a = $("#mdAt"); if (a) a.value = ts ? modeLocal(ts) : ""; document.querySelectorAll("#mdCh [data-mu]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.mu === ts))); sum(); };
   document.querySelectorAll("#mdCh [data-mu]").forEach(b => b.onclick = () => pick(+b.dataset.mu));
+  document.querySelectorAll("#mdSt [data-ms]").forEach(b => b.onclick = () => { plan = b.dataset.ms === "date";
+    document.querySelectorAll("#mdSt [data-ms]").forEach(x => x.setAttribute("aria-selected", String(x === b)));
+    $("#mdNow").style.display = plan ? "none" : ""; $("#mdPlan").style.display = plan ? "" : "none"; if (plan) drawPlan(); sum(); });
   if ($("#mdAt")) $("#mdAt").onchange = $("#mdAt").oninput = e => { until = e.target.value ? new Date(e.target.value).getTime() : 0; document.querySelectorAll("#mdCh [data-mu]").forEach(b => b.setAttribute("aria-pressed", "false")); sum(); };
-  if (!(await p)) return;
-  edit.mode = { name: String(tp.name).slice(0, 24), until, rules: tplFields(tp.rules) }; changed();
-  toast("ok|" + t("md.done", tp.name, modeEnd(until))); render();
+  const yes = await p; if (typeof dpClose === "function") dpClose();
+  if (!yes) return;
+  const m = { name: String(tp.name).slice(0, 24), until, rules: tplFields(tp.rules) };
+  if (plan) { m.from = modeAlive.ts(f); m.until = modeAlive.ts(u, 1); if (m.from <= Date.now()) delete m.from; }
+  edit.mode = m; changed();
+  toast("ok|" + (plan && m.from ? t("md.pdone", tp.name, dm(f), dm(u)) : t("md.done", tp.name, modeEnd(m.until)))); render();
 }
 function modeEndNow() { if (!edit) return; delete edit.mode; changed(); toast("ok|" + t("md.ended")); render(); }
 async function tplMulti(tp) {

@@ -167,11 +167,117 @@ function supTab(b) {
     if (r) { supReply = ""; render(); }
   };
 }
-// "Báo cáo tuần": 7-day bars + this kid's weekly report + most used today
+// "Báo cáo": Screen Time-style stats (docs/protocol.md "Stats"): Week / Month switch with ‹ ›, then one card per question,
+// each = one big number + one small chart + at most one grey line. Data = GET /stats?from=&to= (kid >= 0.9.85), one fetch
+// covers the range and the one before it (for "vs last week"). An older phone / failed fetch shows the 7-day report from the state.
+// The page is at its global-name limit: all state and helpers hang off repTab (.x state, .g range, .get fetch, .old fallback, .html cards).
 function repTab(b) {
+  const X = repTab.x || (repTab.x = { m: "w", o: 0, c: {}, sel: {} });
+  if (X.k !== cur) { X.k = cur; X.c = {}; X.o = 0; X.sel = {}; }
+  if (kidOld("0.9.85")) return repTab.old(b);   // phone without /stats: the 7-day report from the state
+  const g = repTab.g(X.m, X.o), key = g.a + ">" + g.z, e = X.c[key];
+  X.key = key;
+  if (!e || (!e.busy && Date.now() - e.at > 120e3)) repTab.get(X, g, key);
+  if (e && e.err && !e.days) return repTab.old(b);
+  const nav = `<div class="row nw" style="margin-bottom:12px;gap:8px"><button type="button" data-sxo="1" aria-label="${esc(t("dp.prev"))}" style="width:44px;flex:none">${ic("chevron-left")}</button><b class="sp" style="text-align:center">${esc(dm(g.a))} – ${esc(dm(g.z))}</b><button type="button" data-sxo="-1" aria-label="${esc(t("dp.next"))}" style="width:44px;flex:none"${X.o ? "" : " disabled"}>${ic("chevron-right")}</button></div>`;
+  b.innerHTML = `<div id="sxr">${chipRow([chipBtn('data-sxm="w"', t("sx.w"), X.m === "w"), chipBtn('data-sxm="m"', t("sx.m"), X.m === "m")], { aria: t("sx.h"), style: "margin-bottom:12px" })}${nav}${e && e.days ? repTab.html(X, g, e.days) : `<div class="card mute">${t("loading")}</div>`}</div>`;
+  const root = $("#sxr");
+  root.onclick = ev => {
+    const m = ev.target.closest("[data-sxm]"), o = ev.target.closest("[data-sxo]"), c = ev.target.closest("[data-sx]");
+    if (m) { X.m = m.dataset.sxm; X.o = 0; X.sel = {}; repTab(b); }
+    else if (o && !o.disabled) { X.o = Math.max(0, X.o + +o.dataset.sxo); X.sel = {}; repTab(b); }
+    else if (c) { X.sel[c.dataset.sx] = c.dataset.i; repTab.pick(root, c.dataset.sx, c.dataset.i); }
+  };
+  for (const k in X.sel) repTab.pick(root, k, X.sel[k]);
+}
+// mark one bar / heat cell and show its text in the card's grey line
+repTab.pick = (root, tag, i) => {
+  root.querySelectorAll(`[data-sx="${tag}"]`).forEach(x => x.classList.toggle("on", x.dataset.i === i));
+  const c = root.querySelector(`[data-sx="${tag}"][data-i="${i}"]`), l = $("#sxl-" + tag);
+  if (c && l) l.textContent = c.dataset.t;
+};
+// week = Monday..Sunday, month = calendar month, o periods back; pa = start of the period before
+repTab.g = (m, o) => {
+  const n = new Date(); n.setHours(12, 0, 0, 0);
+  if (m === "w") { const s = new Date(n); s.setDate(n.getDate() - (n.getDay() + 6) % 7 - 7 * o); const z = new Date(s), p = new Date(s); z.setDate(s.getDate() + 6); p.setDate(s.getDate() - 7); return { a: dkey(s), z: dkey(z), pa: dkey(p), m, s }; }
+  const s = new Date(n.getFullYear(), n.getMonth() - o, 1, 12), z = new Date(n.getFullYear(), n.getMonth() - o + 1, 0, 12), p = new Date(n.getFullYear(), n.getMonth() - o - 1, 1, 12);
+  return { a: dkey(s), z: dkey(z), pa: dkey(p), m, s };
+};
+repTab.get = (X, g, key) => {
+  const k = cur, e = X.c[key] || (X.c[key] = { at: 0 }), direct = !fxRelay(k), q = g.pa + ":" + g.z, alive = () => cur === k && X.key === key;
+  e.busy = 1; e.at = Date.now();
+  (async () => {
+    if (direct) return (await call(k, "/stats?from=" + g.pa + "&to=" + g.z)).days;
+    // relay: the same question / answer channel as a day of the Where tab (logday, key "stats:<from>:<to>")
+    const j0 = await call(k, "/logday", "POST", { day: "stats:" + q }), asked = +j0.asked || 0, fresh = x => x && Array.isArray(x.days) && (!asked || +x.at >= asked);
+    let L = j0.logday;
+    for (let i = 0; !fresh(L) && i < 25 && alive(); i++) { await new Promise(s => setTimeout(s, 3000)); L = (await call(k, "/logday?day=stats:" + q).catch(() => ({}))).logday; }
+    if (!fresh(L)) throw 0;
+    return L.days;
+  })().then(d => { if (!Array.isArray(d)) throw 0; e.days = d; delete e.err; })
+    .catch(() => { if (!e.days) e.err = 1; })
+    .then(() => { e.busy = 0; e.at = Date.now(); if (tab === "rep" && alive() && $("#body")) repTab($("#body")); });
+};
+// the 7-day report from the state (phones without /stats)
+repTab.old = b => {
   b.innerHTML = `<div class="g2"><div><div class="card"><h2>${ic("chart-column")} ${t("last7")}</h2><div id="histPick" style="margin-bottom:8px"></div><div class="hist" id="hist"></div><div id="histTop" class="mute"></div></div>
     <div class="card"><h2>${ic("history")} ${t("ov.report")}</h2>${ovReport([{ k: cur, st, err: "" }])}</div></div>
     <div class="card"><h2>${ic("flame")} ${t("topApps")}</h2>${st.apps.filter(x => x.ms > 60000).slice(0, 12).map(appRow).join("") || emptyBox("sprout", t("none"))}</div></div>`;
   drawHist();
-}
-
+};
+// extra rows of the bedtime card: earliest / latest use, unlocks per day, days used after bedtime (last use > the bedtime start, 23:00 without a rule)
+repTab.sleep = (cu, fa, la, hm) => {
+  // no separate "late nights" line: the card's "Sau 22h · N đêm" line already says it (two lines disagreed, owner shot 2026-12-08)
+  const un = cu.filter(x => x.unl != null && +x.unl > 0), hh = v => hm(v % 1440);
+  return `${fa.length ? `<div class="mute" style="margin-top:6px">${ic("sun")} ${t("sx.ext", hh(Math.min(...fa)), hh(Math.max(...la)))}</div>` : ""}
+    ${un.length ? `<div class="mute" style="margin-top:6px">${ic("lock-open")} ${t("sx.unl", Math.round(un.reduce((s, x) => s + +x.unl, 0) / un.length))}</div>` : ""}`;
+};
+repTab.html = (X, g, all) => {
+  const WD = t("wd"), by = {}, hm = v => String(Math.floor(v / 60)).padStart(2, "0") + ":" + String(Math.round(v % 60)).padStart(2, "0");
+  all.forEach(x => { by[x.d] = x; });
+  const cu = all.filter(x => x.d >= g.a && x.d <= g.z), pv = all.filter(x => x.d >= g.pa && x.d < g.a);
+  const sum = (A, f) => A.reduce((s, x) => s + (+f(x) || 0), 0), avgOf = (A, f) => { const B = A.filter(x => +f(x) > 0); return B.length ? sum(B, f) / B.length : 0; };
+  const ds = []; for (let d = new Date(g.s); dkey(d) <= g.z; d.setDate(d.getDate() + 1)) ds.push(dkey(d));
+  const card = (icn, title, body) => `<div class="card"><h2>${ic(icn)} ${title}</h2>${body}</div>`, line = (tag, def) => `<div class="mute" id="sxl-${tag}" style="margin-top:6px;min-height:1.3em">${def}</div>`;
+  // one bar per day of the range; tap = that day's value in the grey line
+  const bars = (tag, f, show) => {
+    const mx = Math.max(1, ...ds.map(d => +f(by[d] || {}) || 0)), w = g.m === "w";
+    return `<div class="hist" style="height:${w ? 110 : 96}px;gap:${w ? 6 : 2}px;margin-top:12px">${ds.map((d, i) => { const v = +f(by[d] || {}) || 0, tx = WD[dayIdx(d)] + " " + dm(d) + ": " + show(v);
+      return `<button type="button" data-sx="${tag}" data-i="${d}" data-t="${esc(tx)}" aria-label="${esc(tx)}" style="font-size:${w ? 12 : 10}px"><i style="height:${v ? Math.max(3, Math.round(v / mx * (w ? 76 : 64))) : 2}px;opacity:${v ? 1 : .3}"></i>${w ? WD[dayIdx(d)] : i % 5 === 0 ? +d.slice(8) : "&nbsp;"}</button>`; }).join("")}</div>`;
+  };
+  const prevTxt = t(g.m === "w" ? "sx.pw" : "sx.pm");
+  let out = "";
+  // 1 screen time
+  const tot = sum(cu, x => x.ms), av = avgOf(cu, x => x.ms), pa = avgOf(pv, x => x.ms), dl = pa ? Math.round((av - pa) / pa * 100) : null;
+  const ap = new Map(); cu.forEach(x => { for (const p in x.apps || {}) ap.set(p, (ap.get(p) || 0) + (+x.apps[p] || 0)); });
+  const top = [...ap].sort((a, b) => b[1] - a[1]).slice(0, 5).filter(a => a[1] > 0);
+  out += card("smartphone", t("sx.use"), `<div class="sxn">${tot ? fmt(tot) : "—"}</div>
+    <div class="mute">${tot ? t("sx.perDay", fmt(av)) : t("sx.none")}${dl === null || !tot ? "" : ` · <b style="color:var(${dl > 0 ? "--warn" : "--ok"})">${dl > 0 ? "▲ +" : dl < 0 ? "▼ −" : "= "}${Math.abs(dl)}%</b> ${t("sx.vs", prevTxt)}`}</div>
+    ${bars("use", x => x.ms, v => fmt(v))}${line("use", t("sx.tapBar"))}
+    ${top.length ? `<div style="margin-top:8px">${top.map(a => `<div class="row nw" style="gap:10px;padding:5px 0">${icon({ pkg: a[0], label: lgLabel(a[0]) })}<b class="sp" style="min-width:0;overflow-wrap:anywhere;font-weight:600">${esc(lgLabel(a[0]))}</b><span class="mute">${fmt(a[1])}</span></div>`).join("")}</div>` : ""}`);
+  // 2 bedtime
+  const fa = cu.filter(x => x.first != null).map(x => +x.first), la = cu.filter(x => x.last != null).map(x => +x.last), mean = A => A.reduce((s, v) => s + v, 0) / A.length;
+  const night = x => (x.h ? (+x.h[22] || 0) + (+x.h[23] || 0) : 0), nn = cu.filter(x => night(x) >= 5).length;
+  out += card("moon", t("sx.sleep"), `<div class="row" style="gap:24px;flex-wrap:wrap"><div><div class="sxn">${fa.length ? hm(mean(fa)) : "—"}</div><div class="mute">${t("sx.first")}</div></div><div><div class="sxn">${la.length ? hm(mean(la)) : "—"}</div><div class="mute">${t("sx.last")}</div></div></div>
+    ${bars("night", night, v => fmt(v * 60000))}${line("night", `${t("sx.late", fmt(avgOf(cu, night) * 60000))} · ${t("sx.nights", nn)}`)}${repTab.sleep(cu, fa, la, hm)}`);
+  // 3 heat map: average minutes per weekday + hour over the range
+  const cnt = [0, 0, 0, 0, 0, 0, 0], H = [0, 1, 2, 3, 4, 5, 6].map(() => new Array(24).fill(0));
+  cu.forEach(x => { if (!x.h) return; const r = dayIdx(x.d); cnt[r]++; for (let i = 0; i < 24; i++) H[r][i] += +x.h[i] || 0; });
+  const v = (r, i) => cnt[r] ? H[r][i] / cnt[r] : 0, mxh = Math.max(1, ...H.map((_, r) => Math.max(...H[r].map((_, i) => v(r, i)))));
+  const WL = t("wdl");
+  out += card("clock", t("sx.map"), `<div class="sxh"><span></span>${[...Array(24).keys()].map(i => `<span>${i % 6 === 0 ? i : ""}</span>`).join("")}${H.map((_, r) => `<span>${WD[r]}</span>${[...Array(24).keys()].map(i => { const a = v(r, i), tx = t("sx.cell", WL[r], i, i + 1, fmt(Math.round(a) * 60000));
+      return `<button type="button" data-sx="map" data-i="${r},${i}" data-t="${esc(tx)}" aria-label="${esc(tx)}"><i style="opacity:${a > 0 ? (.15 + .85 * a / mxh).toFixed(2) : 0}"></i></button>`; }).join("")}`).join("")}</div>${line("map", t("sx.mapHint"))}`);
+  // 4 rules
+  const bk = sum(cu, x => x.blk), td = cu.reduce((p, x) => (+x.blk > (p ? +p.blk : 0) ? x : p), null), rq = sum(cu, x => x.req), ro = sum(cu, x => x.reqOk);
+  out += card("shield", t("sx.rules"), `<div class="sxn">${t("sx.blk", bk)}</div>
+    <div class="mute">${td ? t("sx.topDay", dm(td.d), td.blk) : t("sx.noBlk")}</div>
+    ${bars("blk", x => x.blk, v => t("sx.blk", v))}${line("blk", `${ic("hand")} ${ro ? t("sx.req", rq, ro) : t("sx.req0", rq)}`)}`);
+  // 5 battery
+  const bt = cu.filter(x => x.bat);
+  if (bt.length) {
+    const ch = x => x.bat ? +x.bat.chg || 0 : 0, lo = sum(bt, x => x.bat.low), mn = bt.map(x => x.bat.min).filter(n => n != null && +n > 0);
+    out += card("battery-full", t("sx.bat"), `<div class="sxn">${t("sx.perDay", fmt(avgOf(bt, ch) * 60000))}</div><div class="mute">${t("sx.charge")}</div>
+      ${bars("bat", ch, v => fmt(v * 60000))}${line("bat", t("sx.low", lo, mn.length ? Math.min(...mn) : "—"))}`);
+  }
+  return out;
+};

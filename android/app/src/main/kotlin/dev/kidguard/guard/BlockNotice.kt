@@ -26,6 +26,8 @@ internal object BlockNotice {
     private var wm: WindowManager? = null
     private var goneAt = 0L
     private var hide: Runnable? = null
+    /** Showing now (sticky notes hide under it). */
+    val up: Boolean get() = view != null
 
     /** True = the card is shown now. False = caller falls back to the toast (repeat, HOME flavor, no permission). */
     fun show(svc: AccessibilityService, titleRes: Int, bodyRes: Int): Boolean {

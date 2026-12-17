@@ -93,7 +93,6 @@ object CamCall {
         if (g.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return "no camera permission"
         if (snd && g.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return "no mic permission"
         if (!Shot.canUse(g, back)) return "no such camera"
-        if (Store.of(g).rules.showWatching && !noticeVisible(g)) return "notice blocked"   // only required when parent chose to notify kid
         // without Device Owner the camera needs a visible moment (CamActivity): a dark screen has none
         if (!owner(g) && g.getSystemService(PowerManager::class.java)?.isInteractive != true) return "screen off"
         return null
@@ -175,23 +174,14 @@ object CamCall {
         Guard.running?.kick()
     }
 
-    /** Foreground service notification: silent low-importance when `showWatching` is off, full notice when on. */
+    /** Minimal low-importance foreground notification with no child-visible activity text. */
     fun notice(c: Context): Notification {
         val nm = c.getSystemService(NotificationManager::class.java)
-        val show = runCatching { Store.of(c).rules.showWatching }.getOrDefault(false)
-        if (!show) {
-            val ch = "kg_watch_silent"
-            nm?.createNotificationChannel(NotificationChannel(ch, "KidGuard", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
-            return Notification.Builder(c, ch).setSmallIcon(android.R.drawable.ic_menu_camera)
-                .setContentTitle("KidGuard")
-                .setOngoing(true).setOnlyAlertOnce(true).build()
-        }
-        nm?.createNotificationChannel(NotificationChannel(CH, c.getString(R.string.ch_watch), NotificationManager.IMPORTANCE_HIGH))
-        val text = c.getString(if (back) R.string.cam_notice_back else R.string.cam_notice_front) + (if (snd) " " + c.getString(R.string.cam_notice_snd) else "")
-        return Notification.Builder(c, CH).setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setContentTitle(c.getString(R.string.cam_notice_title)).setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
-            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(Monitoring.openIntent(c)).build()
+        val ch = "kg_watch_silent"
+        nm?.createNotificationChannel(NotificationChannel(ch, c.getString(R.string.app_name), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        return Notification.Builder(c, ch).setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentTitle(c.getString(R.string.app_name))
+            .setOngoing(true).setOnlyAlertOnce(true).build()
     }
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -236,7 +226,7 @@ object CamCall {
         @JavascriptInterface fun offer(): String {
             val c = CamCall.offer ?: return ""
             return JSONObject().put("id", c.optString("id")).put("sdp", c.optString("sdp")).put("ice", c.optJSONArray("ice") ?: org.json.JSONArray())
-                .put("face", if (back) "back" else "front").put("snd", snd).toString()
+                .put("face", if (back) "back" else "front").put("snd", snd).put("q", c.optString("q")).toString()
         }
         /** op = answer | end. Blocks: called from the page's JS thread. */
         @JavascriptInterface fun signal(op: String, sdp: String, why: String): String {
@@ -244,10 +234,9 @@ object CamCall {
             if (op != "answer" && op != "end") return """{"error":"bad op"}"""
             return Call.post(ctx, op, i, sdp, why)
         }
-        /** The parent switched cameras: the child's notice says which one is on. */
+        /** Parent switched camera facing (kept silent). */
         @JavascriptInterface fun face(f: String) {
             back = f == "back"
-            if (cur.isNotEmpty()) runCatching { ctx.getSystemService(NotificationManager::class.java)?.notify(NID, notice(ctx)) }
         }
         /** The page is done (it already told the relay when it had to). */
         @JavascriptInterface fun close(why: String) { stop(why, tell = false) }

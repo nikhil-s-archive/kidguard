@@ -35,7 +35,7 @@
 <span id="menu" class="menu-t" aria-hidden="true"></span>
 <header>
   <div class="wrap">
-    <a class="brand" href="./"><img src="../img/icon.svg?v=53fa2372eb" width="26" height="26" alt="">KidGuard <small><span class="ver">v0.9.78</span></small></a>
+    <a class="brand" href="./"><img src="../img/icon.svg?v=53fa2372eb" width="26" height="26" alt="">KidGuard <small><span class="ver">v0.9.104</span></small></a>
     <a class="burger open" href="#menu" aria-label="Open menu"><i></i></a>
     <a class="burger shut" href="#_" aria-label="Close menu"><i></i></a>
     <nav aria-label="Menu">
@@ -452,6 +452,7 @@ powershell -ExecutionPolicy Bypass -File scripts\relay.ps1</code></pre></li>
     <details><summary>Can the child remove it?</summary><p>Not from Settings. A factory reset from the hardware keys (recovery) still works: KidGuard is gone and the parent page shows “disconnected”.</p></details>
     <details><summary>Limits on Android 8–10?</summary><p>Live screen and remote control need Android 11+. On Android 8–10 the child can force stop KidGuard (it starts again on reboot).</p></details>
     <details><summary>Setup stops at usage access (Oppo / Realme / OnePlus)?</summary><p>Turn on <b>Disable permission monitoring</b>, the last item in Developer options. Go back to KidGuard and setup carries on.</p></details>
+    <details><summary>Child's phone is on Family Link: it says Developer options are on, but opening them lands on Settings?</summary><p>Family Link blocks Developer options and debugging, so ways A, C and D can't run. In the parent's Family Link app: pick the child, open the device settings and allow Developer options. No such option? Stop supervising the child's account first, or use <a href="#install-basic">basic mode</a>.</p></details>
     <details><summary>Wireless debugging won't pair?</summary><p>The child's phone needs Wi-Fi. No Developer options yet: the button in KidGuard opens <b>About phone</b>, tap Build number 7 times (Xiaomi/Poco: OS version). The pairing box closes when you leave Settings: type the 6 digits in the <b>Enter pairing code</b> notification. Each pairing has a new code.</p></details>
     <details><summary>Xiaomi / POCO: the update does not install by itself?</summary><p>HyperOS always asks to confirm. When a parent taps update, the confirm screen opens on the child's phone at once: tap <b>Install</b>. Or tap the KidGuard notification. A Play Protect popup is normal: allow it.</p></details>
     <details><summary>“Too many wrong PINs, try again in N minutes”?</summary><p>The child's phone locks PIN entry for up to 30 minutes. Wait it out, or use an Authenticator code.</p></details>

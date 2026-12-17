@@ -24,11 +24,11 @@ class ChatLogicTest {
         assertSame(a, ChatLogic.add(a, "k", "", "again", 3, "a"))   // same id (a re-delivered command)
     }
 
-    @Test fun keepsLast100AndTailIsLast30() {
+    @Test fun keepsEverythingAndTailIsLast30() {
         var a = JSONArray()
         for (i in 1..130) a = ChatLogic.add(a, "k", "", "m$i", i.toLong(), "id$i")
-        assertEquals(ChatLogic.KEEP, a.length())
-        assertEquals("m31", a.getJSONObject(0).getString("text"))
+        assertEquals(130, a.length())   // no count cap any more
+        assertEquals("m1", a.getJSONObject(0).getString("text"))
         val t = ChatLogic.tail(a)
         assertEquals(ChatLogic.STATE, t.length())
         assertEquals("m130", t.getJSONObject(29).getString("text"))

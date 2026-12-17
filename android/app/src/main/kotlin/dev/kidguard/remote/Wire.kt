@@ -10,7 +10,7 @@ import org.json.JSONObject
  */
 object Wire {
     val CODES: Map<String, String> = linkedMapOf(
-        "aiToken" to "ai", "refusedDrop" to "rd", "uiUpdate" to "uu", "smsPull" to "sp", "chatPull" to "cp", "chatClear" to "cc",
+        "aiToken" to "ai", "note" to "nt", "refusedDrop" to "rd", "uiUpdate" to "uu", "smsPull" to "sp", "chatPull" to "cp", "chatClear" to "cc",
         "chatFileDel" to "cf", "chatDel" to "cd", "snapList" to "sl", "snapUp" to "su", "snapDel" to "sd", "snap" to "sn",
         "lock" to "lk", "locate" to "lc", "message" to "ms", "ring" to "rg", "openPairing" to "op", "unpairAll" to "ua",
         "unpair" to "up", "release" to "rl", "answer" to "an", "reboot" to "rb", "tailscaleOff" to "to", "sosAck" to "sa",
@@ -19,7 +19,8 @@ object Wire {
         "notifPull" to "np", "tgSet" to "gs", "tgCode" to "gc", "tgUnlink" to "gu", "tgOff" to "go", "pinSet" to "ps",
         "pinReset" to "pr", "pinResetCancel" to "pc", "support" to "sx", "supportSay" to "sy", "adbShell" to "ab", "shClear" to "hc",
         "adbTcp" to "ap", "bankEnd" to "be", "unlockEnd" to "ue", "clearCache" to "ca", "rescan" to "re", "bgLimit" to "bl",
-        "bgRestore" to "br", "fixPerms" to "fp", "selfOpen" to "so", "tsInstall" to "ti", "installApk" to "ia",
+        "bgRestore" to "br", "fixPerms" to "fp", "adbAsk" to "aw", "appOn" to "ao", "selfOpen" to "so", "tsInstall" to "ti", "installApk" to "ia", "histClear" to "hz", "histExport" to "hq",
+        "appRemove" to "ar", "appGet" to "ag", "apkInstall" to "ax",
     )
     private val NAMES = CODES.entries.associate { (k, v) -> v to k }
 

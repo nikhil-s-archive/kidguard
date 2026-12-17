@@ -459,6 +459,7 @@ function msgSheet(keep) {
   sheet(`<div class="dp cdp" role="dialog" aria-modal="true" aria-labelledby="askT">${head}
     <div id="chatLow"></div><div id="chatBox" class="chat" aria-live="polite"></div><div id="chatSelBar"></div>
     <div id="qmBox"></div>
+    <label class="row" style="margin:6px 0"><input type="checkbox" id="msgNote"><span class="sp">${ic("sticky-note")} ${t("nt.asNote")}<br><span class="mute">${t("nt.asNoteHint")}</span></span></label>
     <div class="cmpw">
     <div class="row cmp" id="cmpRow">${noF ? "" : `<button type="button" id="attBtn" class="ib2" aria-label="${esc(t("chat.att"))}" aria-expanded="false">${ic("plus")}</button>`}<input id="msg" class="sp" placeholder="${esc(t("msgPh"))}" maxlength="300">${noF || !sec ? "" : `<button type="button" id="micBtn" class="ib2" aria-label="${esc(t("chat.mic"))}" title="${esc(t("chat.mic"))}">${ic("mic")}</button>`}<button type="button" id="send" class="pri">${ic("send")} <span class="sn">${t("send")}</span></button></div>
     <div class="row" id="recBar" hidden><span class="rdot"></span><b id="recT">0:00</b><span class="mute sp" style="flex:1">${t("chat.recHint")}</span><button type="button" id="recNo" class="ib2" aria-label="${esc(t("cancel"))}">${ic("x")}</button><button type="button" id="recOk" class="pri ib2" aria-label="${esc(t("send"))}">${ic("send")}</button></div>
@@ -501,6 +502,7 @@ function msgSheet(keep) {
       };
       pop.querySelector("#send").onclick = () => { const tx = $("#msg").value.trim(); if (!tx) return $("#msg").focus();
         const sb = pop.querySelector("#send"); if (sb.disabled) return; sb.disabled = true;   // no double send while the dialog / request is in flight
+        if (($("#msgNote") || {}).checked) { ruleSecs.nt.send({ text: tx, color: "yellow", on: true }).then(r => { if (r && $("#msg") && $("#msg").value.trim() === tx) $("#msg").value = ""; }).finally(() => { sb.disabled = false; }); return; }
         cmd({ type: "message", text: tx }, t("msg.done")).then(r => { if (r) { (chatPend[cur.id] = chatPend[cur.id] || []).push({ from: "p", who: "", text: tx, t: Date.now(), local: 1 }); chatDraw(); if ($("#msg") && $("#msg").value.trim() === tx) $("#msg").value = ""; } }).finally(() => { sb.disabled = false; }); };
       pop.querySelector("#msg").onkeydown = e => { if (e.key === "Enter") pop.querySelector("#send").click(); };
       pop.querySelector("#msg").oninput = qmDraw;

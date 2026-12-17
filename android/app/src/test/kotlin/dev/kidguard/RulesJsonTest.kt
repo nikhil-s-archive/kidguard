@@ -16,7 +16,7 @@ class RulesJsonTest {
             Schedule("Học", true, setOf(1, 2, 3, 4, 5), "19:00", "21:00"),
             Schedule("Đêm", false, setOf(6, 7), "23:00", "02:00"),
         ),
-        blockNew = true, approved = setOf("com.ok"), lockLocation = false, noAirplane = false,
+        blockNew = true, approved = setOf("com.ok"), watchApps = setOf("com.w1", "com.w2"), unusualAlert = false, lockLocation = false, noAirplane = false,
         safeDns = "family.cloudflare-dns.com", safeDnsPauseUntil = 1_800_000_000_000L, noVpn = true, trackMin = 30, showWatching = false,
         chores = listOf(Chore("c1", "Rửa bát", 20), Chore("c-2", "Dọn phòng", 45)),
         zones = listOf(Zone("z1", "Nhà", 21.03, 105.85, 150), Zone("z2", "Trường", 21.0, 105.8, 2000)),
@@ -72,5 +72,16 @@ class RulesJsonTest {
         val z = (1..15).joinToString(",") { """{"id":"z$it","name":"n","lat":1,"lng":1,"r":100}""" }
         val r = Rules.fromJson(JSONObject("""{"chores":[$c],"zones":[$z]}"""))
         assertEquals(20, r.chores.size); assertEquals(10, r.zones.size)
+    }
+
+    @Test fun timetableLocksRoundTrip() {   // 2026-11-23: ttLock cells + sig kept, schedule "tt" flag kept, junk cells dropped
+        val r = Rules.fromJson(JSONObject("""{"schedules":[{"name":"Giờ học","days":[1],"start":"07:00","end":"08:35","tt":true}],
+            "ttLock":{"cells":["1:am:0","1:am:1","9:am:0","x"],"sig":"am=420-465"}}"""))
+        assertEquals(listOf("1:am:0", "1:am:1"), r.ttCells)
+        assertEquals("am=420-465", r.ttSig)
+        val back = Rules.fromJson(r.toJson())
+        assertEquals(true, back.schedules[0].tt)
+        assertEquals(r.ttCells, back.ttCells)
+        assertFalse(Rules.fromJson(JSONObject("""{"schedules":[{"days":[1],"start":"07:00","end":"08:00"}]}""")).schedules[0].tt)
     }
 }

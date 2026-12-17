@@ -373,6 +373,12 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+        <!-- floating notes list / editor (NoteActivity.kt, protocol "Sticky notes"); also in the Home flavor -->
+        <activity
+            android:name=".NoteActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <!-- remote photo window (Snap.kt): translucent, never takes touches, ends itself -->
         <activity
             android:name=".SnapActivity"

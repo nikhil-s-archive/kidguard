@@ -237,7 +237,31 @@ object Policy {
     }
 
     /** Chromium browsers that read managed config on Android (Chrome; Edge 147+). Firefox/Brave/Opera: none, see decisions (page offers to block them). */
-    val MANAGED_BROWSERS = listOf("com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary", "com.microsoft.emmx")
+    val MANAGED_BROWSERS = listOf("com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary", "com.microsoft.emmx",
+        "com.brave.browser", "com.vivaldi.browser")
+
+    /** Extra/guest user count beyond the primary user (>0 indicates secondary or guest profile exists). Cached 60s. */
+    @Volatile private var usersAt = 0L
+    @Volatile private var usersExtra = 0
+    fun extraUsers(ctx: Context): Int {
+        val now = System.currentTimeMillis()
+        if (now - usersAt < 60_000L) return usersExtra
+        usersAt = now
+        val n = runCatching {
+            if (isOwner(ctx) && Build.VERSION.SDK_INT >= 28) dpm(ctx).getSecondaryUsers(admin(ctx)).size
+            else if (SelfAdb.ready(ctx)) {
+                val out = SelfAdb.run(ctx, "pm list users") ?: ""
+                val c = Regex("UserInfo\\{").findAll(out).count()
+                if (c > 0) c - 1 else 0
+            } else {
+                val um = ctx.getSystemService(Context.USER_SERVICE) as UserManager
+                val c = runCatching { UserManager::class.java.getMethod("getUserCount").invoke(um) as? Int }.getOrNull() ?: 1
+                maxOf(0, c - 1)
+            }
+        }.getOrDefault(0)
+        usersExtra = n
+        return n
+    }
 
     /**
      * One bundle per browser (setApplicationRestrictions REPLACES it): DnsOverHttpsMode=off while safe DNS is on (their own DoH
@@ -530,6 +554,22 @@ object Policy {
         return now
     }
 
+    /**
+     * Command `appOn {pkg}`: turns back on an app someone switched off by hand (Settings, or `pm disable-user`), which the phone's
+     * Settings can't undo for a downloaded app (no Enable button on ColorOS). Through KidGuard's own adb shell. An app the parents
+     * hide stays hidden ("hidden": the page uses Show for those). "ok" | "hidden" | "no adb" | "failed" | "bad pkg".
+     */
+    fun appOn(ctx: Context, s: Store, pkg: String): String {
+        if (!Debloat.validPkg(pkg)) return "bad pkg"
+        if (pkg in s.rules.hidden) return "hidden"
+        if (!disabledByUser(ctx, pkg)) return "ok"
+        if (!SelfAdb.ensure(ctx)) return "no adb"
+        val out = SelfAdb.run(ctx, Debloat.enableCmd(pkg)!!) ?: return "no adb"
+        if (!Debloat.enableOk(out)) return "failed"
+        s.shellDisabled = s.shellDisabled - pkg
+        return "ok"
+    }
+
     /** Disabled for the user (`pm disable-user`) or removed for the user with the APK kept (`pm uninstall -k --user 0`, see [Debloat.disableCmd]). */
     private fun disabledByUser(ctx: Context, pkg: String): Boolean = runCatching {
         @Suppress("DEPRECATION") val ai = ctx.packageManager.getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES)
@@ -604,7 +644,7 @@ object Policy {
         if (!isOwner(ctx)) {   // no Device Owner: `pm clear` through the self-adb shell
             val cmd = Debloat.clearCmd(pkg)
             if (cmd == null || !Debloat.canClear(pkg, ctx.packageName, neverHide(ctx))) return "protected"
-            val out = SelfAdb.run(ctx, cmd) ?: return "not owner"
+            val out = SelfAdb.run(ctx, cmd) ?: return "no adb"   // was "not owner": the page then blamed Device Owner (owner 2026-12-14, Tâm)
             return if (Debloat.clearOk(out)) "ok" else "failed"
         }
         if (Build.VERSION.SDK_INT < 28) return "unsupported"
@@ -629,7 +669,9 @@ object Policy {
      * Never lists the never-hide set. Sorted suggest first, then label.
      */
     fun preinstalled(ctx: Context, s: Store, never: Set<String>, mb: (String) -> Int?): JSONArray {
-        if (!isOwner(ctx) && !SelfAdb.ready(ctx) && !SelfAdb.canOpen(ctx)) return JSONArray()
+        // basic: listed once our adb was paired, also while it waits for Wi-Fi / WSS (the state builder only asks then): the
+        // parent picks now and the hide runs when the link comes (owner 2026-11-25: kid on 4G saw an empty list, "0 app")
+        if (!isOwner(ctx) && !SelfAdb.hasKey(ctx)) return JSONArray()
         val pm = ctx.packageManager
         val flags = PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageManager.MATCH_DISABLED_COMPONENTS
         @Suppress("DEPRECATION")
@@ -689,6 +731,7 @@ object Policy {
     private fun releaseAll(ctx: Context, s: Store): String {
         runCatching { Calls.release(ctx, s) }   // CALL_SCREENING role we added through adb goes back
         runCatching { Health.bgRestore(ctx, s) }.onFailure { Log.w(TAG, "bg restore", it) }   // background limits we set (appops) go back to allow, both modes
+        runCatching { SelfAdb.keepKeyUndo(ctx, s) }   // adb authorization timeout back to what it was
         runCatching { FocusStore.release(ctx) }   // study mode: session, DND we set, schedule
         if (!isOwner(ctx)) {
             val off = enableShellDisabled(ctx, s)

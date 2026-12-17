@@ -19,6 +19,7 @@
     <string name="feat_cap_notify">notifications</string>
     <string name="feat_cap_battery">battery unrestricted</string>
     <string name="feat_cap_listener">notification access</string>
+    <string name="feat_cap_restricted">restricted settings</string>
     <string name="feat_cap_home">default home app</string>
     <string name="feat_cap_adb">on-phone adb</string>
     <string name="feat_cap_paired">parent pairing</string>

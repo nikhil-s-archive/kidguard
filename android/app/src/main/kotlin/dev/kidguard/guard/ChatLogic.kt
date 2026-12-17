@@ -6,10 +6,9 @@ import org.json.JSONObject
 /**
  * Family chat (2026-11-17): one thread per child phone, text only, both directions.
  * Entry = {id, t, from: "p" (a parent) | "k" (the child), who (the parent's name, "" for the child), text}.
- * Pure and Android-free (unit-tested); Store keeps the last [KEEP], state carries the last [STATE].
+ * Pure and Android-free (unit-tested); the thread lives in HistDb table `chat` with NO count / age cap (2026-12-07), state carries the last [STATE].
  */
 object ChatLogic {
-    const val KEEP = 100
     const val STATE = 30
     const val MAX_TEXT = 500
     /** Text of the event the parent app notifies with (the app prefixes the kid's name). */
@@ -117,15 +116,21 @@ object ChatLogic {
     /** Short text for the event / notice of an attachment-only entry: its file name. */
     fun preview(text: String, att: JSONObject?): String = text.ifEmpty { att?.optString("name") ?: "" }
 
-    /** [a] + one message, newest last, the same id twice is ignored, only the last [KEEP] kept. Empty text without [att] / bad side = unchanged. */
-    fun add(a: JSONArray, from: String, who: String, text: String, now: Long, id: String, att: JSONObject? = null): JSONArray {
+    /** One validated entry (null = empty text without [att] / bad side). The same shape as a row of HistDb `chat`. */
+    fun entry(from: String, who: String, text: String, now: Long, id: String, att: JSONObject? = null): JSONObject? {
         val t = clean(text)
         val at = cleanAtt(att)
-        if ((t.isEmpty() && at == null) || (from != "p" && from != "k")) return a
+        if ((t.isEmpty() && at == null) || (from != "p" && from != "k") || id.isEmpty()) return null
+        return JSONObject().put("id", id).put("t", now).put("from", from).put("who", if (from == "p") who(who) else "").put("text", t).also { if (at != null) it.put("att", at) }
+    }
+
+    /** [a] + one message, newest last, the same id twice is ignored, NO cap. Empty text without [att] / bad side = unchanged. */
+    fun add(a: JSONArray, from: String, who: String, text: String, now: Long, id: String, att: JSONObject? = null): JSONArray {
+        val e = entry(from, who, text, now, id, att) ?: return a
         val out = ArrayList<JSONObject>()
         for (i in 0 until a.length()) a.optJSONObject(i)?.let { if (it.optString("id") == id) return a else out += it }
-        out += JSONObject().put("id", id).put("t", now).put("from", from).put("who", if (from == "p") who(who) else "").put("text", t).also { if (at != null) it.put("att", at) }
-        return JSONArray().also { j -> out.takeLast(KEEP).forEach { j.put(it) } }
+        out += e
+        return JSONArray().also { j -> out.forEach { j.put(it) } }
     }
 
     /** Rows per "older messages" page (default 30, max 50). */

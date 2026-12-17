@@ -49,10 +49,10 @@ async function pullPage(k, lan, type, before) {
     const f = ((await call(k, "/file?to=parent").catch(() => ({}))).files || []).find(x => x.fid === fid && x.done);
     if (f) break;
   }
-  const r = await fetch(base(k) + `/file?fid=${fid}&i=0`, { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
+  const r = await fetch(fxRelay.base(k) + `/file?fid=${fid}&i=0`, { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
   if (!r.ok) throw errOf("HTTP " + r.status);
   const j = await r.json();
-  fetch(base(k) + "/file?fid=" + fid, { method: "DELETE", headers: fxHdr(k) }).catch(() => {});
+  fetch(fxRelay.base(k) + "/file?fid=" + fid, { method: "DELETE", headers: fxHdr(k) }).catch(() => {});
   return j;
 }
 
@@ -179,7 +179,7 @@ async function snapFetch(k, fid, relay) {
     await new Promise(s => setTimeout(s, relay ? 2500 : 1200));
     if (Date.now() > end) throw errOf("timeout");
     if (!relay) {
-      const r = await fetch(base(k) + "/snap/" + fid, { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
+      const r = await fetch(fxRelay.base(k) + "/snap/" + fid, { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
       if (r.status === 404) continue;
       if (r.status === 409) throw errOf("snap:" + ((await r.json().catch(() => ({}))).error || "failed"));
       if (!r.ok) throw errOf("HTTP " + r.status);
@@ -187,10 +187,10 @@ async function snapFetch(k, fid, relay) {
     }
     const f = ((await call(k, "/file?to=parent").catch(() => ({}))).files || []).find(x => x.fid === fid && x.done);
     if (!f) continue;
-    const r = await fetch(base(k) + `/file?fid=${fid}&i=0`, { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
+    const r = await fetch(fxRelay.base(k) + `/file?fid=${fid}&i=0`, { headers: fxHdr(k) }).catch(() => { throw errOf("net"); });
     if (!r.ok) throw errOf("HTTP " + r.status);
     const buf = await r.arrayBuffer();
-    fetch(base(k) + "/file?fid=" + fid, { method: "DELETE", headers: fxHdr(k) }).catch(() => {});
+    fetch(fxRelay.base(k) + "/file?fid=" + fid, { method: "DELETE", headers: fxHdr(k) }).catch(() => {});
     if (new Uint8Array(buf)[0] !== 0xFF) { let m = "failed"; try { m = JSON.parse(new TextDecoder().decode(buf)).error || m; } catch (e) {} throw errOf("snap:" + m); }
     return URL.createObjectURL(new Blob([buf], { type: "image/jpeg" }));
   }

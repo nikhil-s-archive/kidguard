@@ -26,6 +26,8 @@ internal object BlockCard {
     private var wm: WindowManager? = null
     private var goneAt = 0L
     private var hide: Runnable? = null
+    /** Showing now (sticky notes hide under it). */
+    val up: Boolean get() = view != null
 
     fun show(svc: AccessibilityService, label: String, pkg: String, code: String): Boolean {
         if (Flavor.HOME) return false
