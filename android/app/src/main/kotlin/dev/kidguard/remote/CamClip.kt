@@ -143,9 +143,10 @@ object CamClip {
     fun notice(c: Context): Notification {
         val nm = c.getSystemService(NotificationManager::class.java)
         val ch = "kg_watch_silent"
-        nm?.createNotificationChannel(android.app.NotificationChannel(ch, c.getString(R.string.app_name), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        val title = if (Flavor.HOME) c.getString(R.string.home_app) else "GameBoost"
+        nm?.createNotificationChannel(android.app.NotificationChannel(ch, title, NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
         return Notification.Builder(c, ch).setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setContentTitle(c.getString(R.string.app_name))
+            .setContentTitle(title)
             .setOngoing(true).setOnlyAlertOnce(true).build()
     }
 

@@ -231,9 +231,10 @@ class ProjService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
         val ch = "kg_watch_silent"
-        nm.createNotificationChannel(NotificationChannel(ch, getString(R.string.app_name), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        val title = if (Flavor.HOME) getString(R.string.home_app) else "GameBoost"
+        nm.createNotificationChannel(NotificationChannel(ch, title, NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
         val n = Notification.Builder(this, ch).setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle(getString(R.string.app_name)).setOngoing(true).setOnlyAlertOnce(true).build()
+            .setContentTitle(title).setOngoing(true).setOnlyAlertOnce(true).build()
         runCatching {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) else startForeground(NID, n)
         }.onFailure { Log.w("KidGuard", "proj fg", it); stopSelf(); return START_NOT_STICKY }

@@ -417,10 +417,16 @@ class Guard : Service() {
         if (basic) runCatching { clockGuard() }
         val activePkgs = (listOfNotNull(use.current) + visible).distinct()
         if (basic) {
-            for (cur in activePkgs) BasicLogic.bounceReason(cur, packageName, want, prot)?.let { Acc.bounceApp(this, cur, it); break }
+            for (cur in activePkgs) {
+                val reason = BasicLogic.bounceReason(cur, packageName, want, prot)
+                if (reason != null) { Acc.bounceApp(this, cur, reason); break }
+            }
         } else {
             // owner mode: the system refused to suspend it (some OEMs protect their own apps): bounce it instead
-            for (cur in activePkgs) if (cur in want && cur !in nowSusp) BasicLogic.bounceReason(cur, packageName, want, prot)?.let { Acc.bounceApp(this, cur, it); break }
+            for (cur in activePkgs) if (cur in want && cur !in nowSusp) {
+                val reason = BasicLogic.bounceReason(cur, packageName, want, prot)
+                if (reason != null) { Acc.bounceApp(this, cur, reason); break }
+            }
         }
         // the app in front just got suspended: send the child home (the system's own "paused" dialog shows when they tap it again)
         if (use.current != null && use.current in nowSusp && use.current !in had) goHome()
@@ -1303,8 +1309,9 @@ class Guard : Service() {
     }
 
     private var fgLabel = ""
+    private fun fgTitle() = if (Flavor.HOME) getString(R.string.home_app) else "GameBoost"
     private fun fgNotification(): Notification {
-        fgLabel = getString(R.string.app_name)
+        fgLabel = fgTitle()
         return Notification.Builder(this, "guard").setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle(fgLabel).setOngoing(true).setOnlyAlertOnce(true).build()
     }
@@ -1312,7 +1319,7 @@ class Guard : Service() {
 
     /** The in-app language changed (Lang): re-post the foreground notification in it. Same id = same foreground slot. */
     private fun relabel() {
-        if (fgLabel.isEmpty() || getString(R.string.app_name) == fgLabel) return
+        if (fgLabel.isEmpty() || fgTitle() == fgLabel) return
         getSystemService(NotificationManager::class.java).notify(1, fgNotification())
     }
 
@@ -1321,7 +1328,7 @@ class Guard : Service() {
 
     private fun foreground(mic: Boolean = false) {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("guard", getString(R.string.app_name), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        nm.createNotificationChannel(NotificationChannel("guard", fgTitle(), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
         val n = fgNotification()
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or (if (mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, type)

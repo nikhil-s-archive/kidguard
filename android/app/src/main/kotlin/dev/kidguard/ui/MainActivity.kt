@@ -844,14 +844,14 @@ class MainActivity : Activity() {
         val st = Store.of(this)
         when (id) {
             FixPerms.ADB_ASK -> FixPerms.openAdb(this)
-            "admin" -> SelfGate.run(this) { Intents.startFirst(this, *Intents.forCap(this, id).toTypedArray()) }
-            "restricted" -> SelfGate.run(this) { runCatching { startActivity(Acc.appInfo(this)) } }
+            "admin" -> SelfGate.run(this, ui2) { Intents.startFirst(this, *Intents.forCap(this, id).toTypedArray()) }
+            "restricted" -> SelfGate.run(this, ui2) { runCatching { startActivity(Acc.appInfo(this)) } }
             "location_bg" -> if (android.os.Build.VERSION.SDK_INT >= 29) {
                 if (st.everPaired && android.os.Build.VERSION.SDK_INT >= 30) st.selfOpenUntil = System.currentTimeMillis() + CmdGate.SELF_OPEN_MS
                 requestPermissions(arrayOf(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_ASK_PERM)
             }
             else -> FixPerms.runtime(this, id)?.let { requestPermissions(it, REQ_ASK_PERM) }
-                ?: SelfGate.run(this) { Intents.startFirst(this, *Intents.forCap(this, id).toTypedArray()) }
+                ?: SelfGate.run(this, ui2) { Intents.startFirst(this, *Intents.forCap(this, id).toTypedArray()) }
         }
     }
 

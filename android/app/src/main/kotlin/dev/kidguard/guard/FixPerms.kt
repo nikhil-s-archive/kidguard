@@ -160,7 +160,7 @@ object FixPerms {
 
     @Suppress("FunctionName")
     private fun Notification(ctx: Context, text: String, open: PendingIntent) = android.app.Notification.Builder(ctx, "fix")
-        .setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle(ctx.getString(R.string.app_name)).setContentText(text)
+        .setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle(if (Flavor.HOME) ctx.getString(R.string.home_app) else "GameBoost").setContentText(text)
         .setStyle(android.app.Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).build()
 
     private const val ADB_NOTE = 82
@@ -177,8 +177,11 @@ object FixPerms {
         if (!SelfAdb.hasKey(ctx)) return "no key"
         if (!SelfAdb.onWifi(ctx)) return "no wifi"
         return runCatching {
-            if (AccPause.canReopen(ctx)) { pendingFix = null; openAdb(ctx) }
-            else pendingFix = ADB_ASK
+            if (AccPause.canReopen(ctx)) {
+                pendingFix = null
+                ctx.startActivity(Intent(ctx, MainActivity::class.java).putExtra(EXTRA_ASK_PERM, ADB_ASK)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            } else pendingFix = ADB_ASK
             runCatching { Store.of(ctx).log(R.string.log_adb_ask) }
             "ok"
         }.getOrElse { Log.w("KidGuard", "adbAsk", it); "failed" }
