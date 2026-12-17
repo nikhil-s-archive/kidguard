@@ -3,7 +3,7 @@
 // Runs independently of the 4 s state poll (refresh() never redraws the screen tab).
 // on: the kid the parent pressed "Start viewing" for (owner 2026-11-20: opening the tab must not start it; leaving the tab ends it)
 // k: the kid frames are being asked from now (screenStop tells that phone to stop at once)
-const scr = { rec: null, gen: 0, url: null, seq: 0, frames: [], lat: 0, liveT: null, view: true, fs: false, hud: true, err: "", msg: "", off: false, blob: null, idle: false, on: null, k: null, pc: null, dc: null, p2p: null, noP2p: "", q: (() => { try { return localStorage.getItem("kg_scr_q") || "auto"; } catch { return "auto"; } })(), aud: "off", audErr: "", smooth: false, smoothSt: "", dcSmooth: false, aCtx: null, aGain: null, aDest: null, aNext: 0, aSt: null, aAc: null };   // off: the last frame answer was "screen off"
+const scr = { rec: null, gen: 0, url: null, seq: 0, frames: [], lat: 0, liveT: null, view: true, fs: false, hud: true, err: "", msg: "", off: false, blob: null, idle: false, on: null, k: null, pc: null, dc: null, p2p: null, noP2p: "", q: (() => { try { return localStorage.getItem("kg_scr_q") || "auto"; } catch { return "auto"; } })(), aud: "off", audErr: "", smooth: false, smoothSt: "", dcSmooth: false, dec: null, decCodec: "", decTs: 0, hWaitKey: true, h264Has: false, hErrs: 0, hErrAt: 0, kfAt: 0, noH264: false, aCtx: null, aGain: null, aDest: null, aNext: 0, aSt: null, aAc: null };   // off: the last frame answer was "screen off"
 // Nobody touched the page for 5 min: stop asking for frames (the kid's phone keeps capturing and uploading as long as we ask,
 // and its "a parent is watching" notice stays up). One button brings the picture back.
 const SCR_IDLE = 300000;
@@ -21,10 +21,100 @@ function screenStat() {
   el.textContent = (scr.frames.length ? t("scr.watching") + " · " + (st => scr.lat < 0 ? st.split(" · ")[0] : st)(t("scr.stat", fps.toLocaleString(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 }), Math.round(scr.lat))) : "") + recTxt;
   const fsEl = $("#s-stat-fs"); if (fsEl) fsEl.textContent = el.textContent || t("connecting");
 }
+function scrEl() { const cv = $("#s-cv"); return cv && !cv.hidden && cv.width ? cv : $("#s-img"); }
+function scrHasPic() { const cv = $("#s-cv"); return !!(scr.blob || (scr.h264Has && cv && cv.width)); }
+scr.canH264 = () => !scr.noH264 && typeof VideoDecoder === "function" && typeof EncodedVideoChunk === "function";
+scr.wantCodec = () => scr.canH264() ? "h264" : "jpeg";
+scr.liveMsg = (kf = false) => ({ t: "live", ...(scr.aud !== "off" ? { aud: scr.aud } : {}), ...(scr.smooth ? { smooth: true } : {}), q: scr.q, codec: scr.wantCodec(), ...(kf ? { kf: 1 } : {}) });
+scr.parseAvc = d => {
+  for (let i = 0; i + 7 < d.length; i++) {
+    let off = 0;
+    if (d[i] === 0 && d[i + 1] === 0 && d[i + 2] === 1) off = i + 3;
+    else if (d[i] === 0 && d[i + 1] === 0 && d[i + 2] === 0 && d[i + 3] === 1) off = i + 4;
+    if (off && (d[off] & 0x1f) === 7 && off + 3 < d.length) {
+      const h = n => n.toString(16).padStart(2, "0").toUpperCase();
+      return `avc1.${h(d[off + 1])}${h(d[off + 2])}${h(d[off + 3])}`;
+    }
+  }
+  return "avc1.42E01F";
+};
+scr.h264Stop = () => {
+  if (scr.dec) { try { scr.dec.close(); } catch {} scr.dec = null; }
+  scr.decCodec = ""; scr.decTs = 0; scr.hWaitKey = true; scr.h264Has = false;
+  const cv = $("#s-cv"), img = $("#s-img");
+  if (cv) cv.hidden = true;
+  if (img) img.hidden = false;
+};
+scr.h264ReqKf = () => {
+  const now = Date.now();
+  if (now - scr.kfAt < 700) return;
+  scr.kfAt = now;
+  if (scr.dc && scr.dc.readyState === "open") { try { scr.dc.send('{"t":"kf"}'); } catch {} }
+  else if (scr.ws && scr.ws.readyState === 1) { try { scr.ws.send(JSON.stringify(scr.liveMsg(true))); } catch {} }
+};
+scr.h264Fail = () => {
+  if (scr.dec) { try { scr.dec.close(); } catch {} scr.dec = null; }
+  scr.decCodec = ""; scr.hWaitKey = true;
+  const now = Date.now();
+  scr.hErrs = now - scr.hErrAt < 4000 ? scr.hErrs + 1 : 1; scr.hErrAt = now;
+  if (scr.hErrs >= 3) {
+    scr.noH264 = true;
+    if (scr.dc && scr.dc.readyState === "open") { try { scr.dc.send('{"t":"codec","v":"jpeg"}'); } catch {} }
+    else if (scr.ws && scr.ws.readyState === 1) { try { scr.ws.send(JSON.stringify(scr.liveMsg())); } catch {} }
+    return;
+  }
+  scr.h264ReqKf();
+};
+scr.h264Play = (key, nal) => {
+  if (!scr.canH264()) { scr.h264Fail(); return; }
+  if (scr.hWaitKey && !key) { scr.h264ReqKf(); return; }
+  if (key) {
+    scr.hWaitKey = false;
+    const codec = scr.parseAvc(nal);
+    if (!scr.dec || scr.decCodec !== codec || scr.dec.state === "closed") {
+      if (scr.dec) { try { scr.dec.close(); } catch {} scr.dec = null; }
+      try {
+        const dec = new VideoDecoder({
+          output: frame => {
+            try {
+              const cv = $("#s-cv"), img = $("#s-img"), box = $("#s-box");
+              if (!cv || scr.on !== cur || scr.idle || scr.dec !== dec) return;
+              const w = frame.displayWidth || frame.codedWidth, h = frame.displayHeight || frame.codedHeight;
+              if (w && h) {
+                if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+                const cx = cv.getContext("2d");
+                if (cx) cx.drawImage(frame, 0, 0, w, h);
+                if (cv.hidden) cv.hidden = false;
+                if (img && !img.hidden) { img.hidden = true; img.removeAttribute("src"); }
+                if (box) box.classList.toggle("land", w > h);
+                const first = !scr.h264Has;
+                scr.h264Has = true; scr.blob = null;
+                scr.recDraw();
+                scr.lat = -1; scr.frames.push(performance.now()); screenMsg(""); screenStat();
+                if (scr.off || first) { scr.off = false; screenCtl(); }
+              }
+            } finally { try { frame.close(); } catch {} }
+          },
+          error: () => { if (scr.on === cur) scr.h264Fail(); }
+        });
+        dec.configure({ codec, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" });
+        scr.dec = dec; scr.decCodec = codec;
+      } catch { scr.h264Fail(); return; }
+    }
+  }
+  if (!scr.dec || scr.dec.state !== "configured") return;
+  try {
+    scr.decTs = (scr.decTs || 0) + 33333;
+    scr.dec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: scr.decTs, data: nal }));
+  } catch { scr.h264Fail(); }
+};
 function showFrame(blob, lat) {
+  if (scr.dec || scr.h264Has) scr.h264Stop();
   const old = scr.url; scr.url = URL.createObjectURL(blob);
-  const img = $("#s-img"), box = $("#s-box");
+  const img = $("#s-img"), cv = $("#s-cv"), box = $("#s-box");
+  if (cv && !cv.hidden) cv.hidden = true;
   if (img) {
+    if (img.hidden) img.hidden = false;
     img.onload = () => {
       if (box && img.naturalWidth && img.naturalHeight) box.classList.toggle("land", img.naturalWidth > img.naturalHeight);
       scr.recDraw();
@@ -32,20 +122,23 @@ function showFrame(blob, lat) {
     img.src = scr.url;
   }
   if (old) URL.revokeObjectURL(old);
-  if (!scr.blob) { scr.blob = blob; screenCtl(); } else scr.blob = blob;
-  scr.lat = lat; scr.frames.push(performance.now()); screenMsg(""); screenStat(); if (scr.off) { scr.off = false; screenCtl(); }
+  const first = !scr.blob;
+  scr.blob = blob;
+  scr.lat = lat; scr.frames.push(performance.now()); screenMsg(""); screenStat();
+  if (scr.off || first) { scr.off = false; screenCtl(); }
 }
 // Record (vrec, call.js): each frame is drawn on a canvas, the canvas stream is recorded; stops with the viewing (file saved then)
-scr.recDraw = () => {   // draws current <img> directly onto the recording canvas (fast + even on static screen)
-  const r = scr.rec, img = $("#s-img"); if (!r || !img || !img.complete || !img.naturalWidth) return;
+scr.recDraw = () => {   // draws active <img> or <canvas> onto the recording canvas (fast + even on static screen)
+  const r = scr.rec, el = scrEl(), cv = $("#s-cv"); if (!r || !el) return;
+  if (el === cv ? !cv.width : (!el.complete || !el.naturalWidth)) return;
   try {
-    r.cx.drawImage(img, 0, 0, r.cv.width, r.cv.height);
+    r.cx.drawImage(el, 0, 0, r.cv.width, r.cv.height);
     if (r.vt && r.vt.requestFrame) r.vt.requestFrame();
   } catch {}
 }
 scr.recBtn = () => {
   const b = $("#s-rec"), fb = $("#s-rec-fs");
-  const dis = !scr.rec && !(scr.blob && scr.on === cur && !scr.idle);
+  const dis = !scr.rec && !(scrHasPic() && scr.on === cur && !scr.idle);
   const recMm = scr.rec ? vrec.mm(Date.now() - scr.rec.t0) : "";
   const h = `${ic(scr.rec ? "square" : "circle")} ${scr.rec ? t("rec.on", recMm) : t("rec.start")}`;
   if (b) { b.hidden = !vrec.can(true); b.disabled = dis; b.setAttribute("aria-pressed", String(!!scr.rec)); if (b.innerHTML !== h) b.innerHTML = h; }
@@ -60,15 +153,16 @@ scr.recBtn = () => {
 }
 scr.recToggle = async () => {
   if (scr.rec) return scr.rec.stop();
-  if (!scr.blob || scr.on !== cur || !vrec.can(true)) return;
-  const img = $("#s-img"); if (!img) return;
-  try { await img.decode(); } catch {}
-  if (!img.naturalWidth || scr.rec) return;
+  if (!scrHasPic() || scr.on !== cur || !vrec.can(true)) return;
+  const el = scrEl(), cv0 = $("#s-cv"); if (!el) return;
+  if (el !== cv0) try { await el.decode(); } catch {}
+  const mw = el === cv0 ? cv0.width : el.naturalWidth, mh = el === cv0 ? cv0.height : el.naturalHeight;
+  if (!mw || !mh || scr.rec) return;
   if (scr.aud !== "off") scr.audUnlock();
   const cv = document.createElement("canvas");
-  cv.width = Math.max(2, (img.naturalWidth + 1) & ~1);
-  cv.height = Math.max(2, (img.naturalHeight + 1) & ~1);
-  const cx = cv.getContext("2d"); cx.drawImage(img, 0, 0, cv.width, cv.height);
+  cv.width = Math.max(2, (mw + 1) & ~1);
+  cv.height = Math.max(2, (mh + 1) & ~1);
+  const cx = cv.getContext("2d"); cx.drawImage(el, 0, 0, cv.width, cv.height);
   const vs = cv.captureStream(15), vt = vs.getVideoTracks()[0] || null;
   const audTracks = scr.aud !== "off" && scr.aDest ? scr.aDest.stream.getAudioTracks().filter(t => t.readyState === "live")
     : scr.aud === "mic" && scr.aSt ? scr.aSt.getAudioTracks().filter(t => t.readyState === "live") : [];
@@ -175,8 +269,8 @@ scr.lanAudStart = async (k, gen) => {
   } catch (e) { if (!ac || !ac.signal.aborted) { scr.audErr = "audio stalled"; screenCtl(); } }
   finally { if (scr.aAc === ac) scr.aAc = null; }
 };
-scr.lanParms = rtt => scr.q === "hd" ? [1080, 78] : scr.q === "sd" ? [640, 60] : scr.q === "low" ? [540, 48]
-  : rtt < 110 ? [720, 72] : rtt < 250 ? [640, 62] : [520, 52];
+scr.lanParms = rtt => scr.q === "hd" ? [1280, 82] : scr.q === "sd" ? [720, 66] : scr.q === "low" ? [540, 52]
+  : rtt < 110 ? [960, 78] : rtt < 250 ? [760, 68] : [600, 56];
 scr.hasAppAud = () => !(st && +st.sdk > 0 && +st.sdk < 29);
 scr.hasSmooth = () => !(st && +st.sdk > 0 && +st.sdk < 30);
 scr.audErrText = e => e ? tc("scr.ae.", e.replace(/ /g, "_"), errText(e)) : "";
@@ -184,6 +278,7 @@ scr.setQ = q => {
   scr.q = q; actAt = Date.now();
   try { localStorage.setItem("kg_scr_q", q); } catch {}
   if (scr.dc && scr.dc.readyState === "open") try { scr.dc.send(JSON.stringify({ t: "q", v: q })); } catch {}
+  else if (scr.ws && scr.ws.readyState === 1) try { scr.ws.send(JSON.stringify(scr.liveMsg())); } catch {}
   screenCtl();
 };
 scr.setSmooth = on => {
@@ -196,7 +291,7 @@ scr.setSmooth = on => {
     try { scr.dc.send(JSON.stringify({ t: "smooth", v: scr.smooth })); return; } catch {}
   }
   if (scr.ws && scr.ws.readyState === 1 && !(scr.dc && scr.dc.readyState === "open")) {
-    try { scr.ws.send(JSON.stringify({ t: "live", ...(scr.aud !== "off" ? { aud: scr.aud } : {}), ...(scr.smooth ? { smooth: true } : {}) })); return; } catch {}
+    try { scr.ws.send(JSON.stringify(scr.liveMsg())); return; } catch {}
   }
   if (cur && cur.via === "lan" && !(scr.dc && scr.dc.readyState === "open") && (typeof vcOk !== "function" || !vcOk(cur) || scr.noP2p === cur.id)) return;
   if (typeof vcOk === "function" && vcOk(cur)) screenStart();
@@ -217,7 +312,7 @@ scr.setAud = m => {
     try { scr.dc.send(JSON.stringify({ t: "aud", v: m })); return; } catch {}
   }
   if (scr.ws && scr.ws.readyState === 1 && !(scr.dc && scr.dc.readyState === "open")) {
-    try { scr.ws.send(JSON.stringify({ t: "live", ...(m !== "off" ? { aud: m } : {}) })); return; } catch {}
+    try { scr.ws.send(JSON.stringify(scr.liveMsg())); return; } catch {}
   }
   if (cur && cur.via === "lan" && !(scr.dc && scr.dc.readyState === "open")) {
     scr.lanAudStart(cur, scr.gen);
@@ -257,11 +352,13 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
       scr.aSt = ms;
       const au = $("#s-aud"); if (au && au.srcObject !== ms) { au.srcObject = ms; try { au.play().catch(() => {}); } catch {} }
     };
-    const dc = pc.createDataChannel("scr", { ordered: false, maxRetransmits: 0 });
+    const dc = pc.createDataChannel("scr", { ordered: true });
     dc.binaryType = "arraybuffer"; scr.dc = dc;
     dc.onopen = () => {
       if (!alive() || scr.p2p !== me) return scr.p2pStop(true);
+      scr.hErrs = 0;
       try {
+        dc.send(JSON.stringify({ t: "codec", v: scr.wantCodec() }));
         if (scr.q !== "auto") dc.send(JSON.stringify({ t: "q", v: scr.q }));
         if (scr.aud === "app" || scr.aud === "mic" || scr.aud === "both") dc.send(JSON.stringify({ t: "aud", v: scr.aud }));
         if (scr.smooth) dc.send(JSON.stringify({ t: "smooth", v: true }));
@@ -284,6 +381,11 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
       const d = new Uint8Array(e.data), n = (d[0] << 8) | d[1];
       let hd = {}; try { hd = JSON.parse(new TextDecoder().decode(d.subarray(2, 2 + n))); } catch {}
       if (hd.a && d.length > 2 + n) { scr.audPlay(hd.a, d.subarray(2 + n)); return; }
+      if (hd.c === "h264" && d.length > 2 + n) {
+        if (!up) { up = true; dropFallback(); }
+        scr.h264Play(!!hd.k, d.subarray(2 + n));
+        return;
+      }
       if (d.length > 2 + n) {
         if (!up) { up = true; dropFallback(); }
         showFrame(scr.blobOf(d.subarray(2 + n)), -1);
@@ -295,9 +397,13 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
     await pc.setLocalDescription({ type: off.type, sdp: scr.tuneSdp(off.sdp) });
     await new Promise(res => {
       if (pc.iceGatheringState === "complete") return res();
-      const t = setTimeout(res, 2500);
-      pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === "complete") { clearTimeout(t); res(); } };
-      pc.onicecandidate = e => { if (!e.candidate) { clearTimeout(t); res(); } };
+      const t = setTimeout(res, k.via === "lan" ? 1200 : 2500);
+      let lanFast = null;
+      pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === "complete") { clearTimeout(t); clearTimeout(lanFast); res(); } };
+      pc.onicecandidate = e => {
+        if (!e.candidate) { clearTimeout(t); clearTimeout(lanFast); res(); }
+        else if (k.via === "lan" && !lanFast) lanFast = setTimeout(() => { clearTimeout(t); res(); }, 350);
+      };
     });
     if (!alive() || scr.p2p !== me) return scr.p2pStop(false);
     const body = { op: "offer", id: me.id, kind: "scr", sdp: pc.localDescription.sdp };
@@ -317,7 +423,7 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
 function screenStop() {
   if (scr.rec) scr.rec.stop();   // saves what was recorded
   scr.gen++; clearInterval(scr.liveT); scr.liveT = null;
-  scr.p2pStop(true); scr.audStop();
+  scr.p2pStop(true); scr.audStop(); scr.h264Stop();
   // the phone stops capturing and drops its "parent is watching" notice now (0.9.60), not 20-45 s later
   const k = scr.k, ws = scr.ws; scr.k = null; scr.ws = null;
   if (ws) { try { ws.send('{"t":"stop"}'); } catch {} try { ws.close(1000); } catch {} }   // the worker tells the phone to stop
@@ -335,13 +441,14 @@ scr.sock = (k, gen, alive, idle) => {
   catch { scr.noWs = true; return false; }
   ws.binaryType = "arraybuffer"; scr.ws = ws;
   screenMsg(t("scr.wait"));
-  const say = () => { try { ws.send(JSON.stringify({ t: "live", ...(scr.aud !== "off" ? { aud: scr.aud } : {}), ...(scr.smooth ? { smooth: true } : {}) })); } catch {} };
-  ws.onopen = () => { say(); scr.liveT = setInterval(() => { if (!alive() || idle()) return; say(); }, 15000); };
+  const say = () => { try { ws.send(JSON.stringify(scr.liveMsg())); } catch {} };
+  ws.onopen = () => { scr.hErrs = 0; say(); scr.liveT = setInterval(() => { if (!alive() || idle()) return; say(); }, 15000); };
   ws.onmessage = e => {
     if (!alive() || !(e.data instanceof ArrayBuffer) || e.data.byteLength < 2) return;
     const d = new Uint8Array(e.data), n = (d[0] << 8) | d[1];
     let hd = {}; try { hd = JSON.parse(new TextDecoder().decode(d.subarray(2, 2 + n))); } catch {}
     if (hd.a && d.length > 2 + n) { scr.audPlay(hd.a, d.subarray(2 + n)); return; }
+    if (hd.c === "h264" && d.length > 2 + n) { got = true; scr.h264Play(!!hd.k, d.subarray(2 + n)); return; }
     if (d.length > 2 + n) { got = true; showFrame(scr.blobOf(d.subarray(2 + n)), -1); }   // lag unknown here: the stat shows fps only
     else if (hd.err) { screenMsg(errText(hd.err)); screenOffErr(hd.err); }
   };
@@ -393,7 +500,7 @@ function screenStart() {
         lastRtt = performance.now() - t0;
         fails = 0; showFrame(blob, lastRtt);
       } catch { if (fbOn && alive()) screenMsg(t("scr.lost")); await sleep(2000); continue; }
-      await sleep(Math.max(0, 12 - (performance.now() - t0)));   // fast LAN streaming; phone pacing controls ceiling
+      await sleep(Math.max(0, 1 - (performance.now() - t0)));   // yield once between back-to-back LAN fetches
     }
   })(); }
   else if (scr.sock(k, gen, () => fbOn && alive(), idle)) {}
@@ -445,8 +552,8 @@ function screenCtl() {
   const off = screenOff(), lock = off || scr.view || !on;
   so.hidden = !off; $("#s-box").classList.toggle("off", off);
   const si = $("#s-idle"); if (si) si.hidden = !scr.idle || off;
-  const sv = $("#s-save"); if (sv) sv.disabled = !scr.blob;
-  const svf = $("#s-save-fs"); if (svf) svf.disabled = !scr.blob;
+  const sv = $("#s-save"); if (sv) sv.disabled = !scrHasPic();
+  const svf = $("#s-save-fs"); if (svf) svf.disabled = !scrHasPic();
   const fv = $("#s-fs-view"); if (fv) { fv.classList.toggle("on", scr.view); fv.setAttribute("aria-pressed", String(scr.view)); fv.innerHTML = `${ic(scr.view ? "eye" : "pointer")} ${t("scr.view")}`; }
   const fnav = $("#s-fs-nav"); if (fnav) fnav.hidden = scr.view || off;
   const fw = $("#s-fs-wake"); if (fw) fw.hidden = !off;
@@ -489,7 +596,7 @@ function screenCtl() {
 scr.go = async () => {
   if (!cur) return;
   if (!(await onlineNow.gate("scr"))) return;
-  scr.on = cur; scr.idle = false; scr.view = true; scr.fs = true; scr.hud = true; actAt = Date.now();
+  scr.on = cur; scr.idle = false; scr.view = true; scr.fs = true; scr.hud = true; scr.noH264 = false; scr.hErrs = 0; actAt = Date.now();
   if (scr.aud !== "off") scr.audUnlock();
   screenCtl(); screenStart();
 };
@@ -516,7 +623,7 @@ function screenTab(b) {
         <button type="button" id="s-fs-view" aria-pressed="true">${ic("eye")} ${t("scr.view")}</button>
         <button type="button" id="s-fs-min" class="ic-only" aria-label="${esc(t("close"))}" title="${esc(t("close"))}">${ic("chevron-down")}</button>
       </div>
-      <div class="scr ${scr.view ? "view" : ""}" id="s-box" style="margin-top:10px"><img id="s-img" alt="${esc(t("scr.h"))}" draggable="false"><div class="scr-msg" id="s-msg"></div><svg class="gst" id="s-gst" aria-hidden="true"></svg></div>
+      <div class="scr ${scr.view ? "view" : ""}" id="s-box" style="margin-top:10px"><img id="s-img" alt="${esc(t("scr.h"))}" draggable="false"><canvas id="s-cv" hidden></canvas><div class="scr-msg" id="s-msg"></div><svg class="gst" id="s-gst" aria-hidden="true"></svg></div>
       <div class="fs-bar">
         <button type="button" id="s-rec-fs" class="ic-only" aria-pressed="false" hidden></button>
         <button type="button" id="s-fs-q" aria-label="${esc(t("scr.q.h"))}"></button>
@@ -548,7 +655,7 @@ function screenTab(b) {
     ], { id: "s-act", scroll: true, style: "margin-top:6px" })}
     <div class="mute" id="s-terr" role="status" style="margin-top:4px"></div>
     <p class="mute">${ic("pointer")} ${t("scr.tip")}</p></div></div>`;
-  const box = $("#s-box"), img = $("#s-img");
+  const box = $("#s-box"), img = $("#s-img"), cv = $("#s-cv");
   $("#s-view").onchange = e => { scr.view = e.target.checked; box.classList.toggle("view", scr.view); screenCtl(); };
   $("#s-fs-open").onclick = () => { scr.fs = true; scr.hud = true; screenCtl(); };
   $("#s-fs-min").onclick = () => { scr.fs = false; scr.hud = true; screenCtl(); };
@@ -579,8 +686,8 @@ function screenTab(b) {
   // white while dragging, amber while sending, green when the phone answered, red on failure / cancel
   const gst = $("#s-gst"); let gstT = 0;
   const arrow = (a, z, cls, label = "") => {
-    clearTimeout(gstT); if (!img.src) return;
-    const ir = img.getBoundingClientRect(), br = box.getBoundingClientRect();
+    clearTimeout(gstT); const el = scrEl(); if (!el || (el === img ? !img.src : !cv.width)) return;
+    const ir = el.getBoundingClientRect(), br = box.getBoundingClientRect();
     const P = f => [ir.left - br.left + f.x * ir.width, ir.top - br.top + f.y * ir.height];
     const [x1, y1] = P(a), [x2, y2] = P(z), g = Math.atan2(y2 - y1, x2 - x1), h = 16;
     const head = d => `${(x2 - h * Math.cos(g + d)).toFixed(1)} ${(y2 - h * Math.sin(g + d)).toFixed(1)}`;
@@ -613,34 +720,46 @@ function screenTab(b) {
   $("#s-send").onclick = send;
   $("#s-resume").onclick = () => screenStart();
   $("#s-go").onclick = scr.go; $("#s-stop").onclick = scr.end; $("#s-rec").onclick = scr.recToggle;
-  // keeps the frame on screen now (a later frame replaces scr.blob, not this copy)
-  $("#s-save").onclick = () => { const b = scr.blob; if (!b) return; const d = new Date(), p = n => String(n).padStart(2, "0");
-    fxSave(b, `kidguard-${(cur && cur.name || "kid").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 30)}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`); toast("ok|" + t("scr.saved")); };
+  // keeps the frame on screen now (a later frame replaces scr.blob / #s-cv, not this copy)
+  $("#s-save").onclick = () => {
+    const d = new Date(), p = n => String(n).padStart(2, "0");
+    const fn = `kidguard-${(cur && cur.name || "kid").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 30)}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
+    if (scr.h264Has && cv && !cv.hidden && cv.width) {
+      cv.toBlob(b => { if (b) { fxSave(b, fn); toast("ok|" + t("scr.saved")); } }, "image/jpeg", 0.92);
+      return;
+    }
+    const b = scr.blob; if (!b) return;
+    fxSave(b, fn); toast("ok|" + t("scr.saved"));
+  };
   $("#wake").onclick = () => act("wake", () => cmd({ type: "wake" }, t("wake.done"), false));
   screenCtl();
   let down = null;
   const frac = (e, r) => ({ x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) });
   const outside = (e, r) => e.clientX < r.left - 4 || e.clientX > r.right + 4 || e.clientY < r.top - 4 || e.clientY > r.bottom + 4;
-  img.addEventListener("pointerdown", e => { if (scr.view || !img.src || screenOff()) return; e.preventDefault(); img.setPointerCapture(e.pointerId); down = { px: e.clientX, py: e.clientY, t: performance.now(), mt: 0, r: img.getBoundingClientRect() }; });
-  img.addEventListener("contextmenu", e => e.preventDefault());
-  img.addEventListener("pointercancel", () => { down = null; gstClear(); });
-  img.addEventListener("pointermove", e => {
-    if (!down) return; const d = down;
-    if (!d.mt) { if (Math.hypot(e.clientX - d.px, e.clientY - d.py) < 12) return; d.mt = performance.now(); }   // speed: first move .. last move (not the hold before or a pause before letting go)
-    d.lt = performance.now();
-    const a = frac({ clientX: d.px, clientY: d.py }, d.r), z = frac(e, d.r);
-    outside(e, d.r) ? arrow(a, z, "cancel", t("swp.cancel")) : arrow(a, z, "drag", t("swp.release"));
-  });
-  img.addEventListener("pointerup", e => {
-    if (!down) return; const d = down; down = null;
-    const now = performance.now(), dur = now - d.t, dist = Math.hypot(e.clientX - d.px, e.clientY - d.py);
-    const a = frac({ clientX: d.px, clientY: d.py }, d.r), z = frac(e, d.r);
-    if (dist >= 12 && outside(e, d.r)) { arrow(a, z, "cancel", t("swp.cancelled")); gstClear(900); return; }
-    if (dist < 12) {
-      const dot = document.createElement("div"); dot.className = "tap"; const br = box.getBoundingClientRect();
-      dot.style.left = (e.clientX - br.left) + "px"; dot.style.top = (e.clientY - br.top) + "px"; box.appendChild(dot); setTimeout(() => dot.remove(), 600);
-      sendInput({ type: dur > 500 ? "long" : "tap", x: +a.x.toFixed(4), y: +a.y.toFixed(4) });
-    } else replay({ type: "swipe", x1: +a.x.toFixed(4), y1: +a.y.toFixed(4), x2: +z.x.toFixed(4), y2: +z.y.toFixed(4), ms: Math.round(Math.min(3000, Math.max(80, (d.lt || now) - (d.mt || d.t)))) }, a, z);
-  });
+  const bindPtr = el => {
+    if (!el) return;
+    el.addEventListener("pointerdown", e => { if (scr.view || screenOff() || (el === img ? !img.src : !cv.width)) return; e.preventDefault(); el.setPointerCapture(e.pointerId); down = { px: e.clientX, py: e.clientY, t: performance.now(), mt: 0, r: el.getBoundingClientRect() }; });
+    el.addEventListener("contextmenu", e => e.preventDefault());
+    el.addEventListener("pointercancel", () => { down = null; gstClear(); });
+    el.addEventListener("pointermove", e => {
+      if (!down) return; const d = down;
+      if (!d.mt) { if (Math.hypot(e.clientX - d.px, e.clientY - d.py) < 12) return; d.mt = performance.now(); }   // speed: first move .. last move (not the hold before or a pause before letting go)
+      d.lt = performance.now();
+      const a = frac({ clientX: d.px, clientY: d.py }, d.r), z = frac(e, d.r);
+      outside(e, d.r) ? arrow(a, z, "cancel", t("swp.cancel")) : arrow(a, z, "drag", t("swp.release"));
+    });
+    el.addEventListener("pointerup", e => {
+      if (!down) return; const d = down; down = null;
+      const now = performance.now(), dur = now - d.t, dist = Math.hypot(e.clientX - d.px, e.clientY - d.py);
+      const a = frac({ clientX: d.px, clientY: d.py }, d.r), z = frac(e, d.r);
+      if (dist >= 12 && outside(e, d.r)) { arrow(a, z, "cancel", t("swp.cancelled")); gstClear(900); return; }
+      if (dist < 12) {
+        const dot = document.createElement("div"); dot.className = "tap"; const br = box.getBoundingClientRect();
+        dot.style.left = (e.clientX - br.left) + "px"; dot.style.top = (e.clientY - br.top) + "px"; box.appendChild(dot); setTimeout(() => dot.remove(), 600);
+        sendInput({ type: dur > 500 ? "long" : "tap", x: +a.x.toFixed(4), y: +a.y.toFixed(4) });
+      } else replay({ type: "swipe", x1: +a.x.toFixed(4), y1: +a.y.toFixed(4), x2: +z.x.toFixed(4), y2: +z.y.toFixed(4), ms: Math.round(Math.min(3000, Math.max(80, (d.lt || now) - (d.mt || d.t)))) }, a, z);
+    });
+  };
+  bindPtr(img); bindPtr(cv);
   screenStart();
 }

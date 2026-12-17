@@ -10,6 +10,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.media.AudioManager
@@ -473,6 +475,9 @@ class Acc : AccessibilityService() {
         private var lastFrameAt = 0L
         private var lastFrameKey = ""
         private var lastRawHash = 0L
+        private var scaledBmp: Bitmap? = null
+        private var rowBuf = IntArray(0)
+        private val scalePaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
         /** Visible application package names across split-screen / PiP windows right now. */
         fun visiblePkgs(): Set<String> {
@@ -599,7 +604,7 @@ class Acc : AccessibilityService() {
         }
 
         /** Pause between two live frames (projection on API < 30 or when active, AccessibilityService on 30+). */
-        fun frameGapMs(): Long = if (ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) ProjLogic.GAP_MS else 40L
+        fun frameGapMs(): Long = if (ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) ProjLogic.GAP_MS else 45L
 
         /** Compresses [b] to JPEG or WebP (lossy) for streaming. Shared by [Acc] and [Proj]. */
         @Suppress("DEPRECATION")
@@ -637,11 +642,12 @@ class Acc : AccessibilityService() {
             if (Looper.myLooper() == Looper.getMainLooper()) { lastError = "busy"; return null }
             if (!(svc.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive) { lastError = "screen off"; return null }
             // Android 8-10 (or when MediaProjection is active): VirtualDisplay frames without Accessibility throttle
-            if (ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) {
+            if ((ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) && !ProjH264.active) {
                 val f = Proj.capture(svc, maxSide, quality, webp, maxBytes)
                 if (f == null) lastError = Proj.err else { lastError = ""; noteViewing(svc) }
                 return f
             }
+            if (ProjH264.active && Build.VERSION.SDK_INT < 30) { lastError = "busy"; return null }
             synchronized(lock) {
                 val key = "$maxSide/$quality/$webp/$maxBytes"
                 val now = System.currentTimeMillis()
@@ -682,18 +688,45 @@ class Acc : AccessibilityService() {
             try {
                 val now = System.currentTimeMillis()
                 val key = "$maxSide/$quality/$webp/$maxBytes"
-                val rawHash = LiveLogic.FrameDiff.sampleGrid(b.width, b.height) { x, y -> b.getPixel(x, y) }
-                synchronized(lock) {
-                    if (rawHash == lastRawHash && key == lastFrameKey && lastFrame != null && now - lastFrameAt < LiveLogic.RESEND_MS)
-                        return lastFrame
-                }
+                val rawHash = fastBmpHash(b)
+                if (rawHash == lastRawHash && key == lastFrameKey && lastFrame != null && now - lastFrameAt < LiveLogic.RESEND_MS)
+                    return lastFrame
                 val (w, h) = realSize(svc)
                 val k = maxSide.toFloat() / maxOf(b.width, b.height)
-                val s = if (k < 1f) Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true) else b
-                val frame = try { encodeCapped(s, w, h, maxSide, quality, webp, maxBytes) } finally { if (s !== b) s.recycle() }
+                val s = if (k < 1f) {
+                    val tw = (b.width * k).toInt().coerceAtLeast(1)
+                    val th = (b.height * k).toInt().coerceAtLeast(1)
+                    val cur = scaledBmp
+                    val dst = if (cur != null && !cur.isRecycled && cur.width == tw && cur.height == th) cur
+                    else Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888).also {
+                        runCatching { cur?.recycle() }
+                        scaledBmp = it
+                    }
+                    Canvas(dst).drawBitmap(b, null, Rect(0, 0, tw, th), scalePaint)
+                    dst
+                } else b
+                val frame = encodeCapped(s, w, h, maxSide, quality, webp, maxBytes)
                 lastRawHash = rawHash
                 return frame
             } catch (e: Throwable) { lastError = "capture failed"; return null } finally { b.recycle() }
+        }
+
+        private fun fastBmpHash(b: Bitmap): Long {
+            val w = b.width; val h = b.height
+            if (w <= 0 || h <= 0) return 0L
+            if (rowBuf.size < w) rowBuf = IntArray(w)
+            val cols = minOf(12, w); val rows = minOf(20, h)
+            var hash = LiveLogic.FrameDiff.mix(-3750763034362895579L, w)
+            hash = LiveLogic.FrameDiff.mix(hash, h)
+            for (r in 0 until rows) {
+                val y = (r * (h - 1)) / maxOf(1, rows - 1)
+                b.getPixels(rowBuf, 0, w, 0, y, w, 1)
+                for (c in 0 until cols) {
+                    val x = (c * (w - 1)) / maxOf(1, cols - 1)
+                    hash = LiveLogic.FrameDiff.mix(hash, rowBuf[x])
+                }
+            }
+            return hash
         }
 
         @Suppress("DEPRECATION")
@@ -724,6 +757,7 @@ class Acc : AccessibilityService() {
         /** The parent pressed Stop / left the screen view: drop the notice and the projection now, not after the idle timeouts. Any thread. */
         fun stopViewing(ctx: Context) {
             main.post { main.removeCallbacks(hide); if (viewing) hide.run() }
+            synchronized(lock) { runCatching { scaledBmp?.recycle() }; scaledBmp = null; rowBuf = IntArray(0) }
             if (ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) Proj.stop(ctx)
         }
 

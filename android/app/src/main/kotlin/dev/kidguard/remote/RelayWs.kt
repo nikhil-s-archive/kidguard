@@ -25,8 +25,8 @@ import javax.net.ssl.SSLSocketFactory
  * Any failure closes the socket; Relay.kt then falls back to HTTP polling and reconnects later.
  */
 class RelayWs(private val onKick: () -> Unit) {
-    /** Screen view over the socket (0.9.61): {"t":"live","live":bool,"aud":...,"smooth":bool} from the worker / {"t":"in","inputs":[...]} (parent taps). */
-    @Volatile var onLive: ((Boolean, String, Boolean) -> Unit)? = null
+    /** Screen view over the socket (0.9.61): {"t":"live","live":bool,"aud":...,"smooth":bool,"q":...,"codec":...,"kf":bool} / {"t":"in","inputs":[...]}. */
+    @Volatile var onLive: ((Boolean, String, Boolean, String, String, Boolean) -> Unit)? = null
     @Volatile var onInputs: ((org.json.JSONArray) -> Unit)? = null
     @Volatile private var sock: Socket? = null
     @Volatile private var out: OutputStream? = null
@@ -118,7 +118,14 @@ class RelayWs(private val onKick: () -> Unit) {
                         when (j.optString("t")) {
                             "kick" -> onKick()
                             "sync" -> if (j.optInt("n") == waiting) replies.offer(j)
-                            "live" -> onLive?.invoke(j.optBoolean("live"), j.optString("aud"), j.optBoolean("smooth"))
+                            "live" -> onLive?.invoke(
+                                j.optBoolean("live"),
+                                j.optString("aud"),
+                                j.optBoolean("smooth"),
+                                j.optString("q"),
+                                j.optString("codec"),
+                                j.optInt("kf", 0) == 1 || j.optBoolean("kf"),
+                            )
                             "in" -> j.optJSONArray("inputs")?.let { a -> onInputs?.invoke(a) }
                         }
                     }
@@ -156,17 +163,35 @@ object Ws {
     fun accept(key: String): String = java.util.Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1").digest((key + GUID).toByteArray()))
 
     fun frame(op: Int, payload: ByteArray, mask: ByteArray = ByteArray(4).also { SecureRandom().nextBytes(it) }): ByteArray {
-        val o = ByteArrayOutputStream(payload.size + 14)
-        o.write(0x80 or op)
         val n = payload.size
+        val hdrLen = 2 + (if (n < 126) 0 else if (n < 65536) 2 else 8) + 4
+        val out = ByteArray(hdrLen + n)
+        out[0] = (0x80 or op).toByte()
+        var p = 2
         when {
-            n < 126 -> o.write(0x80 or n)
-            n < 65536 -> { o.write(0x80 or 126); o.write(n ushr 8); o.write(n and 0xff) }
-            else -> { o.write(0x80 or 127); for (i in 7 downTo 0) o.write(((n.toLong() ushr (8 * i)) and 0xff).toInt()) }
+            n < 126 -> out[1] = (0x80 or n).toByte()
+            n < 65536 -> { out[1] = (0x80 or 126).toByte(); out[2] = (n ushr 8).toByte(); out[3] = (n and 0xff).toByte(); p = 4 }
+            else -> {
+                out[1] = (0x80 or 127).toByte()
+                for (i in 7 downTo 0) out[p++] = ((n.toLong() ushr (8 * i)) and 0xff).toByte()
+            }
         }
-        o.write(mask)
-        for (i in payload.indices) o.write((payload[i].toInt() xor mask[i and 3].toInt()) and 0xff)
-        return o.toByteArray()
+        val m0 = mask[0].toInt() and 0xff; val m1 = mask[1].toInt() and 0xff
+        val m2 = mask[2].toInt() and 0xff; val m3 = mask[3].toInt() and 0xff
+        out[p++] = m0.toByte(); out[p++] = m1.toByte(); out[p++] = m2.toByte(); out[p++] = m3.toByte()
+        var i = 0
+        while (i + 4 <= n) {
+            out[p + i] = (payload[i].toInt() xor m0).toByte()
+            out[p + i + 1] = (payload[i + 1].toInt() xor m1).toByte()
+            out[p + i + 2] = (payload[i + 2].toInt() xor m2).toByte()
+            out[p + i + 3] = (payload[i + 3].toInt() xor m3).toByte()
+            i += 4
+        }
+        while (i < n) {
+            out[p + i] = (payload[i].toInt() xor (mask[i and 3].toInt() and 0xff)).toByte()
+            i++
+        }
+        return out
     }
 
     /** Next whole message (continuation frames joined): opcode to payload; null at end of stream. */

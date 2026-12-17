@@ -649,10 +649,10 @@ export class Kid {
       this.ctx.acceptWebSocket(server, ["parent"]);
       server.serializeAttachment({ par: 1, at: now, h });   // h: closed when this parent is removed (dropParent)
       this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
-      this.phoneSay({ t: "live", live: true });   // a phone already streaming keeps going (isLive counts this socket)
+      this.phoneSay({ t: "live", live: true, kf: 1 });   // a phone already streaming keeps going + emits an H.264 keyframe if needed
       this.kickPhone(now);                        // else its sync reply says live -> it starts
       const f = this.frame;
-      if (f && f.raw && now - f.at < 5000) try { server.send(f.raw); } catch {}
+      if (f && f.raw && (!f.h264 || f.key) && now - f.at < 5000) try { server.send(f.raw); } catch {}
       return new Response(null, { status: 101, webSocket: client, headers: { "sec-websocket-protocol": "kg" } });
     }
     if (action === "file") return this.file(req, url, now);
@@ -1469,10 +1469,13 @@ export class Kid {
       for (const w of this.parWs()) try { w.send(buf); } catch {}
       return;
     }
+    const h264 = hd.c === "h264", key = !!hd.k;
     const jpeg = buf.byteLength > 2 + n ? buf.slice(2 + n) : null;
     this.wsFrames = true;
-    this.frame = { seq: ++this.seq, jpeg, raw: jpeg ? buf : null, w: +hd.w || 0, h: +hd.h || 0, at: now, err: jpeg ? "" : String(hd.err || "no frame").slice(0, 60) };
-    for (const w of this.waiters) w();   // HTTP viewers (older pages)
+    if (!h264 || key) {
+      this.frame = { seq: ++this.seq, jpeg: h264 ? null : jpeg, h264, key, raw: jpeg ? buf : null, w: +hd.w || 0, h: +hd.h || 0, at: now, err: jpeg ? "" : String(hd.err || "no frame").slice(0, 60) };
+      for (const w of this.waiters) w();   // HTTP viewers (older pages)
+    }
     const pars = this.parWs();
     for (const w of pars) try { w.send(buf); } catch {}
     const inputs = this.inputs.filter(i => now - i.at <= 5000).map(({ at, ...i }) => i); this.inputs = [];
@@ -1486,7 +1489,7 @@ export class Kid {
     ws.serializeAttachment({ par: 1, at: now });
     if (b.t === "stop") { try { ws.close(1000, "stop"); } catch {} return this.parGone(ws); }
     if (b.t === "in") { const o = inputOf(b.i, now); if (o && this.inputs.length < 50) this.queueInput(o); return; }
-    if (b.t === "live") this.phoneSay({ t: "live", live: true, ...(b.aud === "app" || b.aud === "mic" || b.aud === "both" ? { aud: b.aud } : {}), ...(b.smooth ? { smooth: true } : {}) });   // every 15 s: the phone stops on its own after 45 s without one
+    if (b.t === "live") this.phoneSay({ t: "live", live: true, ...(b.aud === "app" || b.aud === "mic" || b.aud === "both" ? { aud: b.aud } : {}), ...(b.smooth ? { smooth: true } : {}), ...(b.q === "auto" || b.q === "hd" || b.q === "sd" || b.q === "low" ? { q: b.q } : {}), ...(b.codec === "h264" || b.codec === "jpeg" ? { codec: b.codec } : {}), ...(b.kf ? { kf: 1 } : {}) });   // every 15 s: the phone stops on its own after 45 s without one
   }
   parGone(ws) {
     if (this.parWs(ws).length || this.liveUntil > Date.now()) return;

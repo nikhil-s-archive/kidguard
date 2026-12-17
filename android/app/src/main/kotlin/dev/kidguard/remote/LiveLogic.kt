@@ -9,8 +9,8 @@ object WakeLogic {
 object ProjLogic {
     /** Below this API level frames come from MediaProjection (Acc.takeScreenshot is API 30+). */
     const val ACC_SHOT_API = 30
-    /** Min ms between two real frames from the projection (~30 fps). */
-    const val GAP_MS = 33L
+    /** Min ms between two real frames from the projection (~60 fps). */
+    const val GAP_MS = 16L
     /** Projection stops this long after the last capture (the parent stopped viewing). */
     const val IDLE_MS = 20_000L
     /** After "Cancel" (or a dialog that never answered) wait this long before asking again. */
@@ -24,6 +24,14 @@ object ProjLogic {
         val k = minOf(1.0, maxSide.toDouble() / maxOf(w, h))
         fun even(x: Double) = (x.toInt() and 1.inv()).coerceAtLeast(2)
         return even(w * k) to even(h * k)
+    }
+
+    /** Aligns virtual display dimensions to multiples of 16 for hardware H.264 encoders. */
+    fun fit16(w: Int, h: Int, maxSide: Int): Pair<Int, Int> {
+        if (w <= 0 || h <= 0) return 16 to 16
+        val k = minOf(1.0, maxSide.toDouble() / maxOf(w, h))
+        fun align16(x: Double) = ((x.toInt() + 8) and 15.inv()).coerceAtLeast(16)
+        return align16(w * k) to align16(h * k)
     }
 
     /** Width in px of a row as the ImageReader lays it out (rows can be padded past the image width). */
@@ -108,17 +116,37 @@ object LiveLogic {
     /** Screen capture profile: longest side px, WebP/JPEG quality (20..90), and max packet byte cap. */
     data class ScrProfile(val maxSide: Int, val quality: Int, val maxBytes: Int)
 
+    /** Hardware H.264 encoder profile: longest side px (keep steady per mode), target fps, and bitrate bps. */
+    data class H264Profile(val maxSide: Int, val fps: Int, val bitrate: Int)
+
     /** Resolves parent quality mode ("auto"|"hd"|"sd"|"low") + current send queue depth into capture settings. */
     fun scrProfile(mode: String, bufferedBytes: Long = 0L): ScrProfile = when (mode) {
-        "hd" -> ScrProfile(1080, 78, 220_000)
-        "sd" -> ScrProfile(640, 60, 150_000)
-        "low" -> ScrProfile(540, 48, 120_000)
+        "hd" -> ScrProfile(1080, 82, 260_000)
+        "sd" -> ScrProfile(720, 66, 160_000)
+        "low" -> ScrProfile(540, 52, 120_000)
         else -> when {
-            bufferedBytes <= 0L -> ScrProfile(720, 74, 180_000)
-            bufferedBytes <= 65_536L -> ScrProfile(640, 65, 150_000)
-            bufferedBytes <= 140_000L -> ScrProfile(540, 56, 120_000)
-            else -> ScrProfile(480, 44, 90_000)
+            bufferedBytes <= 160_000L -> ScrProfile(960, 78, 210_000)
+            bufferedBytes <= 300_000L -> ScrProfile(720, 70, 160_000)
+            bufferedBytes <= 480_000L -> ScrProfile(540, 58, 120_000)
+            else -> ScrProfile(480, 48, 90_000)
         }
+    }
+
+    /** Resolves H.264 encode size (fixed per quality mode) and dynamic target bitrate from queue backlog. */
+    fun h264Profile(mode: String, bufferedBytes: Long = 0L): H264Profile = when (mode) {
+        "hd" -> H264Profile(1280, 30, when {
+            bufferedBytes <= 160_000L -> 2_400_000
+            bufferedBytes <= 340_000L -> 1_400_000
+            else -> 750_000
+        })
+        "sd" -> H264Profile(720, 24, if (bufferedBytes <= 220_000L) 800_000 else 420_000)
+        "low" -> H264Profile(540, 20, 400_000)
+        else -> H264Profile(960, 30, when {
+            bufferedBytes <= 120_000L -> 1_600_000
+            bufferedBytes <= 260_000L -> 950_000
+            bufferedBytes <= 420_000L -> 550_000
+            else -> 320_000
+        })
     }
 
     /** [2 bytes header length][header JSON {w,h[,err]}][image or nothing]. */
@@ -129,6 +157,36 @@ object LiveLogic {
         System.arraycopy(hd, 0, out, 2, hd.size)
         jpeg?.let { System.arraycopy(it, 0, out, 2 + hd.size, it.size) }
         return out
+    }
+
+    /** [2 bytes header length][{"w":w,"h":h,"c":"h264","k":1?}][Annex-B H.264 access unit]. */
+    fun wsH264Frame(w: Int, h: Int, key: Boolean, nal: ByteArray): ByteArray {
+        val hd = org.json.JSONObject().put("w", w).put("h", h).put("c", "h264").apply { if (key) put("k", 1) }.toString().toByteArray()
+        val out = ByteArray(2 + hd.size + nal.size)
+        out[0] = (hd.size ushr 8).toByte(); out[1] = hd.size.toByte()
+        System.arraycopy(hd, 0, out, 2, hd.size)
+        System.arraycopy(nal, 0, out, 2 + hd.size, nal.size)
+        return out
+    }
+
+    /** Ensures Annex-B IDR keyframes carry SPS/PPS ([csd]) in front if the encoder omitted inline parameter sets. */
+    fun prependH264Csd(csd: ByteArray?, nal: ByteArray, key: Boolean): ByteArray {
+        if (!key || csd == null || csd.isEmpty() || nal.size < 5) return nal
+        val n0 = nalType(nal)
+        if (n0 == 7) return nal
+        val out = ByteArray(csd.size + nal.size)
+        System.arraycopy(csd, 0, out, 0, csd.size)
+        System.arraycopy(nal, 0, out, csd.size, nal.size)
+        return out
+    }
+
+    /** Returns the first Annex-B NAL unit type (5=IDR, 7=SPS), or -1 if malformed. */
+    fun nalType(nal: ByteArray): Int {
+        if (nal.size >= 5 && nal[0].toInt() == 0 && nal[1].toInt() == 0 && nal[2].toInt() == 0 && nal[3].toInt() == 1)
+            return nal[4].toInt() and 0x1f
+        if (nal.size >= 4 && nal[0].toInt() == 0 && nal[1].toInt() == 0 && nal[2].toInt() == 1)
+            return nal[3].toInt() and 0x1f
+        return -1
     }
 
     /** [2 bytes header length][header JSON {"a":sampleRate}][IMA-ADPCM payload] for screen-share audio. */

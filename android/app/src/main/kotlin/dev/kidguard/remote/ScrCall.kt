@@ -33,6 +33,7 @@ object ScrCall {
     @Volatile private var audMode = ""
     @Volatile private var audErr = ""
     @Volatile private var smooth = false
+    @Volatile private var codec = "jpeg"
     @Volatile private var curQ = "auto"
     @Volatile private var curBuf = 0L
     @Volatile private var capThread: Thread? = null
@@ -44,6 +45,8 @@ object ScrCall {
     private val frameLock = Object()
     private val pktLock = Object()
     private var pendingPkt: ByteArray? = null
+    private val h264Queue = ArrayDeque<ByteArray>()
+    private var awaitingKey = true
     private var pendingBusy = false
     private var lastSig = -1L
     private var lastAt = 0L
@@ -70,9 +73,10 @@ object ScrCall {
                 val aud = c.optString("aud").takeIf { it == "mic" || it == "app" || it == "both" } ?: ""
                 cur = id; offer = c; app = g.applicationContext; audMode = aud; audErr = ""
                 smooth = c.optBoolean("smooth")
+                codec = "jpeg"
                 curQ = "auto"; curBuf = 0L; lastEnsureSmooth = 0L
                 synchronized(frameLock) { lastSig = -1L; lastAt = 0L; lastErr = ""; lastQ = ""; lastFrameRef = null; lastRawPkt = ByteArray(0) }
-                synchronized(pktLock) { pendingPkt = null; pendingBusy = false }
+                synchronized(pktLock) { pendingPkt = null; h264Queue.clear(); awaitingKey = true; pendingBusy = false }
                 main.postDelayed(cap, MAX_MS)
                 startCapLoop(g.applicationContext, id)
                 if (aud.isEmpty()) main.post { startWeb(g.applicationContext) }
@@ -101,9 +105,10 @@ object ScrCall {
         val id = synchronized(this) { val i = cur; cur = ""; i }
         if (id.isEmpty()) return
         mark(id)
-        audMode = ""; audErr = ""; smooth = false
+        audMode = ""; audErr = ""; smooth = false; codec = "jpeg"
         capThread?.interrupt(); capThread = null
-        synchronized(pktLock) { pendingPkt = null; pendingBusy = false }
+        ProjH264.stop("scr:$id")
+        synchronized(pktLock) { pendingPkt = null; h264Queue.clear(); awaitingKey = true; pendingBusy = false }
         synchronized(frameLock) { lastFrameRef = null; lastRawPkt = ByteArray(0) }
         ScrAudio.stop()
         if (Build.VERSION.SDK_INT >= 30 && Proj.isOn()) Proj.stop(ctx)
@@ -151,6 +156,38 @@ object ScrCall {
         }
     }
 
+    private fun syncEncoder(ctx: Context, id: String) {
+        val wantH264 = cur == id && codec == "h264" && Proj.isOn() && !ProjH264.failed
+        val tag = "scr:$id"
+        if (wantH264) {
+            if (!ProjH264.active) {
+                synchronized(pktLock) { pendingPkt = null; h264Queue.clear(); awaitingKey = true }
+                ProjH264.start(ctx, tag, curQ) { pkt, key ->
+                    if (cur != id || codec != "h264") return@start
+                    synchronized(pktLock) {
+                        if (h264Queue.size >= 10) {
+                            h264Queue.clear()
+                            awaitingKey = true
+                            ProjH264.requestKeyFrame(tag)
+                        }
+                        if (!awaitingKey || key) {
+                            awaitingKey = false
+                            h264Queue.addLast(pkt)
+                            pendingPkt = null
+                        }
+                    }
+                }
+            } else {
+                ProjH264.update(tag, curQ, curBuf)
+            }
+        } else {
+            if (ProjH264.active) {
+                ProjH264.stop(tag)
+                synchronized(pktLock) { h264Queue.clear(); awaitingKey = true }
+            }
+        }
+    }
+
     private fun startCapLoop(ctx: Context, id: String) {
         capThread?.interrupt()
         capThread = Thread({
@@ -160,15 +197,25 @@ object ScrCall {
                     lastEnsureSmooth = t0
                     Proj.ensure(ctx)
                 }
-                val pkt = nextPacket(curQ, curBuf)
-                if (pkt.isNotEmpty()) {
-                    synchronized(pktLock) { pendingPkt = pkt; pendingBusy = false }
-                } else if (Acc.lastError == "busy") {
-                    synchronized(pktLock) { if (pendingPkt == null) pendingBusy = true }
+                syncEncoder(ctx, id)
+                val busy: Boolean
+                if (ProjH264.active) {
+                    busy = false
+                } else {
+                    val pkt = nextPacket(curQ, curBuf)
+                    if (pkt.isNotEmpty()) {
+                        synchronized(pktLock) { pendingPkt = pkt; pendingBusy = false }
+                        busy = false
+                    } else {
+                        busy = Acc.lastError == "busy"
+                        if (busy) synchronized(pktLock) { if (pendingPkt == null) pendingBusy = true }
+                    }
                 }
-                val wait = (Acc.frameGapMs() - (System.currentTimeMillis() - t0)).coerceAtLeast(8L)
+                val gap = if (ProjH264.active) 80L else if (busy && !Proj.isOn()) 45L else Acc.frameGapMs()
+                val wait = (gap - (System.currentTimeMillis() - t0)).coerceAtLeast(4L)
                 try { Thread.sleep(wait) } catch (_: InterruptedException) { break }
             }
+            ProjH264.stop("scr:$id")
         }, "scr-cap").apply { isDaemon = true; start() }
     }
 
@@ -193,17 +240,24 @@ object ScrCall {
                                 if (cur.isEmpty()) return WebResourceResponse("text/plain", "utf-8", 410, "gone", emptyMap(), null)
                                 curQ = u.getQueryParameter("q") ?: "auto"
                                 curBuf = u.getQueryParameter("buf")?.toLongOrNull() ?: 0L
-                                val (pkt, busy) = synchronized(pktLock) {
-                                    val p = pendingPkt ?: ByteArray(0)
-                                    pendingPkt = null
-                                    val b = pendingBusy
-                                    pendingBusy = false
-                                    p to b
+                                ProjH264.update("scr:$cur", curQ, curBuf)
+                                val (pkt, busy, more) = synchronized(pktLock) {
+                                    val h = h264Queue.removeFirstOrNull()
+                                    if (h != null) {
+                                        Triple(h, false, h264Queue.isNotEmpty())
+                                    } else {
+                                        val p = pendingPkt ?: ByteArray(0)
+                                        pendingPkt = null
+                                        val b = pendingBusy
+                                        pendingBusy = false
+                                        Triple(p, b, false)
+                                    }
                                 }
                                 val sm = if (Proj.isOn()) "on" else if (smooth) Proj.state else "off"
-                                val headers = HashMap<String, String>(3)
+                                val headers = HashMap<String, String>(4)
                                 headers["Cache-Control"] = "no-store"
                                 headers["X-KG-Smooth"] = sm
+                                if (more) headers["X-KG-More"] = "1"
                                 if (pkt.isEmpty() && busy) headers["X-KG-Busy"] = "1"
                                 WebResourceResponse("application/octet-stream", null, 200, "OK", headers, ByteArrayInputStream(pkt))
                             }
@@ -268,6 +322,18 @@ object ScrCall {
             }
             val sm = if (Proj.isOn()) "on" else if (smooth) Proj.state else "off"
             return JSONObject().put("ok", true).put("st", sm).toString()
+        }
+        @JavascriptInterface fun setCodec(c: String) {
+            val id = cur; if (id.isEmpty()) return
+            codec = if (c == "h264" && !ProjH264.failed) "h264" else "jpeg"
+            synchronized(pktLock) { pendingPkt = null; h264Queue.clear(); awaitingKey = true }
+            if (codec == "jpeg") ProjH264.stop("scr:$id")
+            else ProjH264.requestKeyFrame("scr:$id")
+        }
+        @JavascriptInterface fun reqKeyFrame() {
+            val id = cur; if (id.isEmpty()) return
+            synchronized(pktLock) { awaitingKey = true }
+            ProjH264.requestKeyFrame("scr:$id")
         }
         @JavascriptInterface fun audioStatus(): String =
             JSONObject().put("mode", audMode).put("active", ScrAudio.active).put("err", audErr.ifEmpty { ScrAudio.err }).toString()

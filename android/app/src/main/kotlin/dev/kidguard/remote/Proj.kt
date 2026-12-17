@@ -22,8 +22,10 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.DisplayMetrics
 import android.util.Log
+import android.view.Surface
 import android.view.WindowManager
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 
 /**
  * Live screen on Android 8-10 (API 26-29), where AccessibilityService.takeScreenshot (API 30) does not exist:
@@ -43,9 +45,12 @@ object Proj {
     private var reader: ImageReader? = null
     private var vw = 0; private var vh = 0
     private var last: Acc.Frame? = null
+    private var lastStart = 0L
     private var lastShot = 0L
     private var lastRawHash = 0L
     private var lastKey = ""
+    private var reuseBmp: Bitmap? = null
+    private var packBuf: ByteArray = ByteArray(0)
     @Volatile private var lastUse = 0L
     private var askedAt = 0L; private var deniedAt = 0L
     // consent result handed from ProjActivity to ProjService (a projection may only be made once the service is foreground on API 29)
@@ -54,7 +59,7 @@ object Proj {
 
     private val idle = object : Runnable {
         override fun run() {
-            if (System.currentTimeMillis() - lastUse > ProjLogic.IDLE_MS && !ScrAudio.active && !ScrCall.wantsProj()) app?.let { stop(it) }
+            if (System.currentTimeMillis() - lastUse > ProjLogic.IDLE_MS && !ScrAudio.active && !ScrCall.wantsProj() && !Relay.wantsProj()) app?.let { stop(it) }
             else main.postDelayed(this, 5_000)
         }
     }
@@ -62,6 +67,33 @@ object Proj {
     fun isOn(): Boolean = mp != null
     fun projection(): MediaProjection? = mp
     fun touch() { lastUse = System.currentTimeMillis() }
+
+    /** Attaches or detaches an external Surface (e.g. hardware H.264 MediaCodec input Surface) onto the shared VirtualDisplay. */
+    internal fun attachSurface(ctx: Context, tw: Int, th: Int, surface: Surface?): Boolean {
+        val p = mp ?: return false
+        app = ctx.applicationContext
+        lastUse = System.currentTimeMillis()
+        synchronized(lock) {
+            if (surface == null) {
+                runCatching { vd?.release() }; vd = null
+                vw = 0; vh = 0
+                return true
+            }
+            val dpi = ctx.resources.displayMetrics.densityDpi
+            val old = reader; reader = null
+            runCatching { old?.close() }
+            val v = vd
+            runCatching {
+                if (v == null) vd = p.createVirtualDisplay("kidguard", tw, th, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null)
+                else { v.resize(tw, th, dpi); v.surface = surface }
+            }.onFailure { Log.w("KidGuard", "proj surface", it); return false }
+            vw = tw; vh = th; last = null
+            return true
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    internal fun displaySize(ctx: Context): Pair<Int, Int> = realSize(ctx)
 
     /** Ensures a MediaProjection handle exists (prompting child via [ProjActivity] when needed). Null sets [err]. */
     fun ensure(ctx: Context): MediaProjection? {
@@ -101,13 +133,15 @@ object Proj {
             err = ProjLogic.waitError(state); return null
         }
         synchronized(lock) {
+            if (ProjH264.active) { err = "busy"; return null }
             val (w, h) = realSize(ctx)
             val (tw, th) = ProjLogic.fit(w, h, maxSide)
-            if (vd == null || tw != vw || th != vh) runCatching { setup(ctx, p, tw, th) }.onFailure {
+            if (vd == null || reader == null || tw != vw || th != vh) runCatching { setup(ctx, p, tw, th) }.onFailure {
                 Log.w("KidGuard", "proj setup", it); err = "capture failed"; return null
             }
-            val now = System.currentTimeMillis()
-            last?.let { if (now - lastShot < ProjLogic.GAP_MS) return it }
+            val tStart = System.currentTimeMillis()
+            last?.let { if (tStart - lastStart < ProjLogic.GAP_MS) return it }
+            lastStart = tStart
             // nothing new from the reader = the screen did not change: the last frame is still right
             val key = "$maxSide/$quality/$webp/$maxBytes"
             var tries = if (last == null) 25 else 1
@@ -130,17 +164,32 @@ object Proj {
                 lastShot = now
                 return last
             }
-            val full = Bitmap.createBitmap(ProjLogic.rowPx(pl.rowStride, pl.pixelStride, img.width), img.height, Bitmap.Config.ARGB_8888)
-            try {
-                pl.buffer.rewind()
-                full.copyPixelsFromBuffer(pl.buffer)
-                val b = if (full.width != img.width) Bitmap.createBitmap(full, 0, 0, img.width, img.height) else full
-                try {
-                    val out = Acc.encodeCapped(b, w, h, maxSide, quality, webp, maxBytes)
-                    lastRawHash = rawHash; lastKey = key; lastShot = now
-                    return out
-                } finally { if (b !== full) b.recycle() }
-            } finally { full.recycle() }
+            val iw = img.width; val ih = img.height
+            val rowBytes = iw * 4
+            val bmp = reuseBmp?.takeIf { !it.isRecycled && it.width == iw && it.height == ih }
+                ?: Bitmap.createBitmap(iw, ih, Bitmap.Config.ARGB_8888).also {
+                    runCatching { reuseBmp?.recycle() }
+                    reuseBmp = it
+                }
+            pl.buffer.rewind()
+            if (pl.rowStride == rowBytes) {
+                bmp.copyPixelsFromBuffer(pl.buffer)
+            } else {
+                val need = rowBytes * ih
+                if (packBuf.size < need) packBuf = ByteArray(need)
+                val buf = pl.buffer
+                val lim = buf.limit()
+                for (y in 0 until ih) {
+                    val srcOff = y * pl.rowStride
+                    val dstOff = y * rowBytes
+                    val avail = (lim - srcOff).coerceIn(0, rowBytes)
+                    if (avail > 0) { buf.position(srcOff); buf.get(packBuf, dstOff, avail) }
+                }
+                bmp.copyPixelsFromBuffer(ByteBuffer.wrap(packBuf, 0, need))
+            }
+            val out = Acc.encodeCapped(bmp, w, h, maxSide, quality, webp, maxBytes)
+            lastRawHash = rawHash; lastKey = key; lastShot = now
+            return out
         } catch (e: Throwable) { Log.w("KidGuard", "proj grab", e); return null } finally { img.close() }
     }
 
@@ -194,12 +243,14 @@ object Proj {
 
     private fun drop(ctx: Context, stopProjection: Boolean) {
         main.removeCallbacks(idle)
+        ProjH264.stopAll()
         val p: MediaProjection?
         synchronized(lock) {
             p = mp; mp = null
             runCatching { vd?.release() }; vd = null
             runCatching { reader?.close() }; reader = null
-            vw = 0; vh = 0; last = null; lastRawHash = 0L; lastKey = ""
+            runCatching { reuseBmp?.recycle() }; reuseBmp = null; packBuf = ByteArray(0)
+            vw = 0; vh = 0; last = null; lastStart = 0L; lastShot = 0L; lastRawHash = 0L; lastKey = ""
             if (state == "on" || state == "asking") state = "off"
         }
         if (stopProjection) runCatching { p?.stop() }

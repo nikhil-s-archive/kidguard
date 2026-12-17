@@ -379,7 +379,11 @@ class Relay(private val g: Guard) {
     @Volatile private var liveStop = false
     @Volatile private var liveAud = ""
     @Volatile private var liveSmooth = false
+    @Volatile private var liveQ = "auto"
+    @Volatile private var liveCodec = "jpeg"
     private val inputRun = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    fun wantsProj(): Boolean = liveOn.get() && liveSmooth
 
     private fun liveLoop(base: String, rid: String, token: String) {
         if (liveWs && ws.open && wsLiveLoop()) return
@@ -427,8 +431,71 @@ class Relay(private val g: Guard) {
      * live:false (the page left / Stop) or no live:true came for [LiveLogic.LIVE_OK_MS]. False = the socket dropped: HTTP loop.
      */
     private fun wsLiveLoop(): Boolean {
-        liveOk = System.currentTimeMillis(); liveStop = false
+        liveOk = System.currentTimeMillis(); liveStop = false; liveQ = "auto"; liveCodec = "jpeg"
         var activeAud = ""; var audThread: Thread? = null
+        val txLock = Object()
+        val txQueue = ArrayDeque<Pair<ByteArray, Boolean>>()
+        var txPendingJpeg: ByteArray? = null
+        var txAwaitingKey = true
+        var txQueuedBytes = 0L
+        @Volatile var txAlive = true
+        val h264Tag = "relay-ws"
+
+        fun queuedBytesNow(): Long = synchronized(txLock) { txQueuedBytes }
+
+        fun enqueueJpeg(pkt: ByteArray) {
+            synchronized(txLock) {
+                if (txQueue.isEmpty()) txQueuedBytes = (txPendingJpeg?.size ?: 0).toLong()
+                txPendingJpeg = pkt
+                txQueuedBytes = pkt.size.toLong()
+                txLock.notifyAll()
+            }
+        }
+
+        fun enqueueH264(pkt: ByteArray, key: Boolean) {
+            synchronized(txLock) {
+                if (txQueue.size >= 8) {
+                    txQueue.clear()
+                    txQueuedBytes = 0L
+                    txAwaitingKey = true
+                    ProjH264.requestKeyFrame(h264Tag)
+                }
+                if (txAwaitingKey) {
+                    if (!key) return
+                    txAwaitingKey = false
+                }
+                txPendingJpeg = null
+                txQueue.addLast(pkt to key)
+                txQueuedBytes += pkt.size
+                txLock.notifyAll()
+            }
+        }
+
+        val txThread = Thread({
+            while (txAlive && !liveStop && ws.open) {
+                val pkt: ByteArray = synchronized(txLock) {
+                    while (txAlive && !liveStop && txQueue.isEmpty() && txPendingJpeg == null) {
+                        txLock.wait(250)
+                    }
+                    if (!txAlive || liveStop) return@Thread
+                    val h = txQueue.removeFirstOrNull()
+                    if (h != null) {
+                        txQueuedBytes = (txQueuedBytes - h.first.size).coerceAtLeast(0L)
+                        h.first
+                    } else {
+                        val j = txPendingJpeg
+                        txPendingJpeg = null
+                        txQueuedBytes = 0L
+                        j ?: return@Thread
+                    }
+                }
+                if (!ws.sendBinary(pkt)) {
+                    liveStop = true
+                    break
+                }
+            }
+        }, "relay-scr-tx").apply { isDaemon = true; start() }
+
         fun syncAudio(want: String) {
             val w = if ((want == "app" || want == "mic" || want == "both") && !ScrCall.active) want else ""
             if (w == activeAud) return
@@ -447,16 +514,47 @@ class Relay(private val g: Guard) {
         fun syncSmooth(on: Boolean) {
             liveSmooth = on
             if (on && android.os.Build.VERSION.SDK_INT >= 30 && !Proj.isOn() && Proj.state != "denied") Proj.ensure(g)
-            else if (!on && android.os.Build.VERSION.SDK_INT >= 30 && Proj.isOn() && (!ScrAudio.active || ScrAudio.mode == "mic")) Proj.stop(g)
+            else if (!on && android.os.Build.VERSION.SDK_INT >= 30 && Proj.isOn() && (!ScrAudio.active || ScrAudio.mode == "mic")) {
+                ProjH264.stop(h264Tag)
+                Proj.stop(g)
+            }
         }
-        ws.onLive = { on, aud, sm ->
+        fun syncH264() {
+            val want = !liveStop && !ScrCall.active && liveCodec == "h264" && Proj.isOn() && !ProjH264.failed
+            if (want) {
+                if (!ProjH264.active) {
+                    synchronized(txLock) { txQueue.clear(); txPendingJpeg = null; txAwaitingKey = true; txQueuedBytes = 0L }
+                    ProjH264.start(g, h264Tag, liveQ) { pkt, key ->
+                        if (!liveStop && ws.open && liveCodec == "h264") enqueueH264(pkt, key)
+                    }
+                } else {
+                    ProjH264.update(h264Tag, liveQ, queuedBytesNow())
+                }
+            } else if (ProjH264.active) {
+                ProjH264.stop(h264Tag)
+                synchronized(txLock) { txQueue.clear(); txAwaitingKey = true }
+            }
+        }
+        ws.onLive = { on, aud, sm, q, codec, kf ->
             liveAud = aud
-            if (on) { liveOk = System.currentTimeMillis(); syncAudio(aud); syncSmooth(sm) }
-            else { liveStop = true; syncAudio(""); syncSmooth(false) }
+            if (q == "auto" || q == "hd" || q == "sd" || q == "low") liveQ = q
+            if (codec == "h264" || codec == "jpeg") {
+                val c = if (codec == "h264" && !ProjH264.failed) "h264" else "jpeg"
+                if (c != liveCodec) {
+                    liveCodec = c
+                    synchronized(txLock) { txAwaitingKey = true }
+                }
+            }
+            if (kf) {
+                synchronized(txLock) { txAwaitingKey = true }
+                ProjH264.requestKeyFrame(h264Tag)
+            }
+            if (on) { liveOk = System.currentTimeMillis(); syncAudio(aud); syncSmooth(sm); syncH264() }
+            else { liveStop = true; syncAudio(""); syncSmooth(false); ProjH264.stop(h264Tag) }
         }
         ws.onInputs = { a -> inputRun.execute { for (i in 0 until minOf(a.length(), 50)) runCatching { Acc.input(a.getJSONObject(i)) } } }
         val crc = java.util.zip.CRC32()
-        var lastSig = -1L; var lastAt = 0L; var lastErr = ""
+        var lastSig = -1L; var lastAt = 0L; var lastErr = ""; var lastQSent = ""
         var lastFrameRef: Acc.Frame? = null; var lastRawPkt: ByteArray = ByteArray(0)
         try {
             syncAudio(liveAud)
@@ -464,36 +562,51 @@ class Relay(private val g: Guard) {
                 val t0 = System.currentTimeMillis()
                 if (liveStop || t0 - liveOk > LiveLogic.LIVE_OK_MS) { Acc.stopViewing(g); return true }
                 if (!ws.open) return false
-                val f = Acc.captureCapped(720, 68, webp = false, 200_000)
+                syncH264()
                 var gap = 0L
-                if (f != null) {
-                    if (f === lastFrameRef) {
-                        if (LiveLogic.send(false, t0 - lastAt)) {
-                            if (!ws.sendBinary(lastRawPkt)) return false
-                            lastAt = t0
+                if (ProjH264.active) {
+                    gap = 80L
+                } else {
+                    val p = LiveLogic.scrProfile(liveQ, queuedBytesNow())
+                    val f = Acc.captureCapped(p.maxSide, p.quality, webp = false, p.maxBytes)
+                    if (f != null) {
+                        val qChanged = liveQ != lastQSent
+                        if (f === lastFrameRef && !qChanged) {
+                            if (LiveLogic.send(false, t0 - lastAt)) {
+                                enqueueJpeg(lastRawPkt)
+                                lastAt = t0
+                            }
+                        } else {
+                            crc.reset(); crc.update(f.jpeg); val sig = crc.value
+                            if (LiveLogic.send(sig != lastSig || qChanged, t0 - lastAt)) {
+                                val pkt = LiveLogic.wsFrame(f.w, f.h, "", f.jpeg)
+                                enqueueJpeg(pkt)
+                                lastSig = sig; lastAt = t0; lastErr = ""; lastQSent = liveQ
+                                lastFrameRef = f; lastRawPkt = pkt
+                            } else {
+                                lastFrameRef = f
+                            }
                         }
                     } else {
-                        crc.reset(); crc.update(f.jpeg); val sig = crc.value
-                        if (LiveLogic.send(sig != lastSig, t0 - lastAt)) {
-                            val pkt = LiveLogic.wsFrame(f.w, f.h, "", f.jpeg)
-                            if (!ws.sendBinary(pkt)) return false
-                            lastSig = sig; lastAt = t0; lastErr = ""; lastFrameRef = f; lastRawPkt = pkt
-                        } else {
-                            lastFrameRef = f
+                        val err = Acc.lastError
+                        gap = if (err == "busy") 45 else 1_000
+                        if (err != "busy" && LiveLogic.send(err != lastErr, t0 - lastAt)) {
+                            enqueueJpeg(LiveLogic.wsFrame(0, 0, err.take(60), null))
+                            lastErr = err; lastAt = t0; lastSig = -1; lastFrameRef = null; lastRawPkt = ByteArray(0)
                         }
                     }
-                } else {
-                    val err = Acc.lastError
-                    gap = if (err == "busy") 60 else 1_000
-                    if (err != "busy" && LiveLogic.send(err != lastErr, t0 - lastAt)) {
-                        if (!ws.sendBinary(LiveLogic.wsFrame(0, 0, err.take(60), null))) return false
-                        lastErr = err; lastAt = t0; lastSig = -1; lastFrameRef = null; lastRawPkt = ByteArray(0)
-                    }
                 }
-                val wait = maxOf(gap, if (gap == 60L) 0 else Acc.frameGapMs() - (System.currentTimeMillis() - t0))
+                val baseGap = if (ProjH264.active) gap else Acc.frameGapMs()
+                val wait = maxOf(gap, if (gap == 45L) 0 else baseGap - (System.currentTimeMillis() - t0))
                 if (wait > 0) Thread.sleep(wait)
             }
-        } finally { ws.onLive = null; ws.onInputs = null; liveAud = ""; syncAudio(""); syncSmooth(false) }
+        } finally {
+            txAlive = false
+            synchronized(txLock) { txLock.notifyAll() }
+            runCatching { txThread.interrupt() }
+            ProjH264.stop(h264Tag)
+            ws.onLive = null; ws.onInputs = null; liveAud = ""; syncAudio(""); syncSmooth(false)
+        }
     }
 
     companion object {

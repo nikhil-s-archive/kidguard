@@ -37,17 +37,18 @@ async function gather(p) {
 }
 async function pump(ch) {
   while (!over && ch.readyState === "open") {
-    if (ch.bufferedAmount > 180000) { await wait(16); continue; }
+    if (ch.bufferedAmount > 450000) { await wait(6); continue; }
     let r;
     try { r = await fetch("/frame?q=" + encodeURIComponent(qMode) + "&buf=" + (ch.bufferedAmount | 0), { cache: "no-store" }); } catch { break; }
     if (!r.ok) break;
     const busy = r.headers.get("X-KG-Busy") === "1";
+    const more = r.headers.get("X-KG-More") === "1";
     const sm = r.headers.get("X-KG-Smooth") || "";
     if (sm && sm !== lastSm) { lastSm = sm; sendJson({ t: "smoothSt", st: sm }); }
     const buf = await r.arrayBuffer();
     if (over || ch.readyState !== "open") break;
-    if (buf.byteLength > 2) { try { ch.send(buf); } catch { break; } await wait(2); }
-    else await wait(busy ? 10 : 12);
+    if (buf.byteLength > 2) { try { ch.send(buf); } catch { break; } if (!more) await wait(1); }
+    else await wait(busy ? 8 : 5);
   }
 }
 async function pumpAud(ch) {
@@ -97,6 +98,8 @@ async function pumpAud(ch) {
         let m; try { m = JSON.parse(ev.data); } catch { return; }
         if (m.t === "in" && m.i) KG.input(JSON.stringify(m.i));
         else if (m.t === "q" && m.v) qMode = String(m.v);
+        else if (m.t === "codec" && m.v && KG.setCodec) KG.setCodec(String(m.v));
+        else if (m.t === "kf" && KG.reqKeyFrame) KG.reqKeyFrame();
         else if (m.t === "smooth" && KG.setSmooth) {
           const sr = JSON.parse(KG.setSmooth(!!m.v) || "{}");
           if (sr.st) { lastSm = sr.st; sendJson({ t: "smoothSt", st: sr.st }); }
