@@ -37,7 +37,7 @@ if (-not $Apk) {
 }
 if (-not $Apk) {
     Write-Host "[..] Không thấy file kidguard.apk, tải bản mới nhất…"
-    $rel = "https://github.com/nikhil-s-archive/kidguard/releases"
+    $rel = "https://github.com/nikhil-s-archive/kidguard/releases/latest/download"
     $Apk = Join-Path $env:TEMP "kidguard.apk"
     Invoke-WebRequest -UseBasicParsing -Uri "$rel/kidguard.apk" -OutFile $Apk
     # Windows PowerShell 5.1 returns .Content as byte[] for this response: save to a file and read it as text

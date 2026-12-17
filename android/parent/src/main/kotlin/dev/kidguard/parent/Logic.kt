@@ -447,7 +447,7 @@ object Logic {
     }
 
     // --- app update (same rules as the child's UpdateLogic) ---
-    const val RELEASES = "https://github.com/nikhil-s-archive/kidguard/releases"
+    const val RELEASES = "https://github.com/nikhil-s-archive/kidguard/releases/latest"
     /** The fixed-name asset of that tag (the app saves it as kidguard-parent-<tag>.apk itself). */
     fun parentApk(tag: String) = "https://github.com/nikhil-s-archive/kidguard/releases/download/v$tag/kidguard-parent.apk"
     /** The release's checksum list (build.sh writes it: SHA-256 of every APK). */

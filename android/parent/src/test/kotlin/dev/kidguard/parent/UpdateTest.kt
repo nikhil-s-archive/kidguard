@@ -5,6 +5,7 @@ import org.junit.Test
 
 class UpdateTest {
     @Test fun tagAndOrder() {
+        assertEquals("https://github.com/nikhil-s-archive/kidguard/releases/latest", Logic.RELEASES)
         assertEquals("0.9.0", Logic.tagFromLocation("https://github.com/nikhil-s-archive/kidguard/releases/tag/v0.9.0"))
         assertNull(Logic.tagFromLocation("https://github.com/nikhil-s-archive/kidguard/releases"))
         assertNull(Logic.tagFromLocation("https://github.com/x/y/releases/tag/v1.0-rc1"))
