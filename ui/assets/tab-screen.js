@@ -477,7 +477,7 @@ function screenTab(b) {
     <div id="s-start" style="margin-top:10px"><p>${ic("eye")} ${t("scr.startP")}</p><button type="button" class="pri" id="s-go">${ic("play")} ${t("scr.start")}</button></div>
     <div id="s-live" hidden>
     <div class="row" style="margin-top:10px;gap:8px"><label class="row sp"><input type="checkbox" id="s-view" ${scr.view ? "checked" : ""}> ${ic("eye")} ${t("scr.view")}</label><button type="button" id="s-fs-open" class="sm">${ic("external-link")}</button><button type="button" id="s-stop" class="sm">${ic("square")} ${t("scr.stop")}</button></div>
-    <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
+    <div class="scr-live-bar">
       ${chipRow([chipBtn('data-sq="auto"', t("scr.q.auto"), scr.q === "auto"), chipBtn('data-sq="hd"', t("scr.q.hd"), scr.q === "hd"), chipBtn('data-sq="sd"', t("scr.q.sd"), scr.q === "sd"), chipBtn('data-sq="low"', t("scr.q.low"), scr.q === "low")], { id: "s-q", scroll: true, aria: t("scr.q.h") })}
       ${chipRow([chipBtn('data-sa="off"', `${ic("mic-off")} ${t("scr.a.off")}`, scr.aud === "off"), chipBtn('data-sa="app"', `${ic("music")} ${t("scr.a.app")}`, scr.aud === "app"), chipBtn('data-sa="mic"', `${ic("mic")} ${t("scr.a.mic")}`, scr.aud === "mic"), chipBtn('data-sa="both"', `${ic("sparkles")} ${t("scr.a.both")}`, scr.aud === "both")], { id: "s-aud-bar", scroll: true, aria: t("scr.a.h") })}
     </div>
@@ -493,17 +493,17 @@ function screenTab(b) {
       </div>
       <div class="scr ${scr.view ? "view" : ""}" id="s-box" style="margin-top:10px"><img id="s-img" alt="${esc(t("scr.h"))}" draggable="false"><div class="scr-msg" id="s-msg"></div><svg class="gst" id="s-gst" aria-hidden="true"></svg></div>
       <div class="fs-bar">
-        <span id="s-fs-nav" class="row" style="gap:6px"><button type="button" data-key="back" class="ic-only" aria-label="${esc(t("back"))}">${ic("arrow-left")}</button><button type="button" data-key="home" class="ic-only" aria-label="${esc(t("key.home"))}">${ic("circle")}</button><button type="button" data-key="recents" class="ic-only" aria-label="${esc(t("key.recents"))}">${ic("square")}</button></span>
+        <button type="button" id="s-rec-fs" class="ic-only" aria-pressed="false" hidden></button>
         <button type="button" id="s-fs-q" aria-label="${esc(t("scr.q.h"))}"></button>
         <button type="button" id="s-fs-aud" aria-pressed="false" aria-label="${esc(t("scr.a.h"))}"></button>
+        <span id="s-fs-nav" class="row" style="gap:6px;flex:none"><button type="button" data-key="back" class="ic-only" aria-label="${esc(t("back"))}">${ic("arrow-left")}</button><button type="button" data-key="home" class="ic-only" aria-label="${esc(t("key.home"))}">${ic("circle")}</button><button type="button" data-key="recents" class="ic-only" aria-label="${esc(t("key.recents"))}">${ic("square")}</button></span>
         <button type="button" id="s-fs-wake" hidden>${ic("sun")} ${t("wake.done").split(" ")[0]}</button>
-        <button type="button" id="s-rec-fs" class="ic-only" aria-pressed="false" hidden></button>
         <button type="button" id="s-save-fs" class="ic-only" aria-label="${esc(t("scr.save"))}" disabled>${ic("download")}</button>
-        <button type="button" id="s-fs-stop" class="bad">${ic("square")} ${t("scr.stop")}</button>
+        <button type="button" id="s-fs-stop" class="bad ic-only" aria-label="${esc(t("scr.stop"))}" title="${esc(t("scr.stop"))}">${ic("square")}</button>
       </div>
     </div>
     <div class="snav" id="s-nav" role="group" aria-label="${esc(t("key.nav"))}"><button data-key="back" aria-label="${esc(t("back"))}" title="${esc(t("back"))}">${ic("arrow-left")}</button><button data-key="home" aria-label="${esc(t("key.home"))}" title="${esc(t("key.home"))}">${ic("circle")}</button><button data-key="recents" aria-label="${esc(t("key.recents"))}" title="${esc(t("key.recents"))}">${ic("square")}</button></div>
-    <div class="row" style="margin:4px 0;flex-wrap:wrap;gap:6px"><span class="mute sp" id="s-stat" style="flex-basis:100%"></span><button type="button" id="s-rec" class="sm" aria-pressed="false" disabled hidden></button><button type="button" id="s-save" class="sm" disabled>${ic("download")} ${t("scr.save")}</button></div>
+    <div class="row" style="margin:6px 0;gap:6px"><span class="mute sp" id="s-stat"></span><button type="button" id="s-rec" class="sm" aria-pressed="false" disabled hidden></button><button type="button" id="s-save" class="sm" disabled>${ic("download")} ${t("scr.save")}</button></div>
     <div class="spad" id="s-btns">
       <div class="swp" role="group" aria-label="${esc(t("swp.h"))}"><span class="slab2">${t("swp.h")}</span>
         <button data-sw="up" class="u" aria-label="${esc(t("swp.up"))}" title="${esc(t("swp.up"))}">${ic("arrow-up")}</button>
