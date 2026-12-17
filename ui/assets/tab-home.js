@@ -82,7 +82,7 @@ function homeTab(b) {
     try { const k = await grant(15); toast("ok|" + grantToast(k, edit, 15)); render(); } catch (e) { toast("err|" + e.message); }
   };
   $("#hmScr").onclick = () => goTab("screen");
-  $("#hmCam").onclick = async () => { if (!(await snapGo.ensure())) return; CAM.start({ cam: snapOpts().cam, snd: true }); };
+  $("#hmCam").onclick = async () => { if (!(await snapGo.ensure())) return; const o = snapOpts(); const aud = o.aud && o.aud !== "off" ? o.aud : "mic"; CAM.start({ cam: o.cam, snd: true, aud }); };
   $("#ear1").onclick = () => earOn() ? micStop() : ringOn() ? toast("warn|" + t("act.noEar")) : earStart();
   $("#hmLoc").onclick = () => goTab("where");
   $("#hmSnap").onclick = () => snapOpen(false);

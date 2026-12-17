@@ -203,6 +203,19 @@ object LiveLogic {
             return true
         }
 
+        /** Sums two mono PCM16 frames with 16-bit saturation into [out] and returns mixed sample count. */
+        fun mixPcm(a: ShortArray, aLen: Int, b: ShortArray, bLen: Int, out: ShortArray): Int {
+            val na = minOf(aLen, a.size, out.size)
+            val nb = minOf(bLen, b.size, out.size)
+            val n = maxOf(na, nb)
+            for (i in 0 until n) {
+                val sa = if (i < na) a[i].toInt() else 0
+                val sb = if (i < nb) b[i].toInt() else 0
+                out[i] = (sa + sb).coerceIn(-32768, 32767).toShort()
+            }
+            return n
+        }
+
         /** Encodes [len] PCM16 samples -> [4-byte state header: pred LE16, stepIdx, 0][packed 4-bit nibbles]. [state] holds [pred, idx]. */
         fun encode(pcm: ShortArray, len: Int, state: IntArray): ByteArray {
             val n = minOf(len, pcm.size)

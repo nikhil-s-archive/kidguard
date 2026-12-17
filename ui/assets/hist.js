@@ -152,7 +152,7 @@ async function snapDelAsk(ids) {
 // ---- Listen around: the recording is made here, in the page (the phone only streams) ----
 const LH_ALWAYS = "kg.ear.always";
 const lhAlways = () => { try { return localStorage.getItem(LH_ALWAYS) === "1"; } catch { return false; } };
-const lh = { s: null, mr: null, chunks: [], want: false, rows: [], k: null, play: null };
+const lh = { s: null, mr: null, chunks: [], want: false, rows: [], k: null, play: null, recAt: 0, recMs: 0, tick: null };
 const lhDb = () => lhDb.p || (lhDb.p = new Promise(res => { try { const q = indexedDB.open("kglisten", 1); q.onupgradeneeded = () => { q.result.createObjectStore("s", { keyPath: "id" }); q.result.createObjectStore("b"); }; q.onsuccess = () => res(q.result); q.onerror = () => res(null); } catch { res(null); } }));
 async function lhTx(mode, fn) {
   const d = await lhDb(); if (!d) return null;
@@ -162,14 +162,17 @@ const lhAll = async kid => ((await lhTx("readonly", (s, b, set) => { const q = s
 const lhPut = (row, blob) => lhTx("readwrite", (s, b) => { s.put(row); if (blob) b.put(blob, row.id); });
 const lhDel = ids => lhTx("readwrite", (s, b) => { ids.forEach(i => { s.delete(i); b.delete(i); }); });
 const lhBlob = id => lhTx("readonly", (s, b, set) => { const q = b.get(id); q.onsuccess = () => set(q.result || false); });
-const lhCan = () => !!(window.MediaRecorder && window.HTMLMediaElement && (HTMLMediaElement.prototype.captureStream || HTMLMediaElement.prototype.mozCaptureStream));
+const lhCan = () => !!(window.MediaRecorder && (window.MediaStream || (window.HTMLMediaElement && (HTMLMediaElement.prototype.captureStream || HTMLMediaElement.prototype.mozCaptureStream))));
 const lhRecording = () => !!(lh.mr && lh.mr.state === "recording");
 function lhBtn() {
   const b = $("#earRec"); if (!b) return;
   b.hidden = !lhCan();
-  const on = lh.s ? lhRecording() : lh.want || lhAlways();
+  const rec = !!(lh.s && lhRecording()), on = rec || (!lh.s && (lh.want || lhAlways()));
   b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
-  b.innerHTML = `${ic("circle")} ${t(on ? "lh.recOn" : "lh.rec")}`;
+  const h = rec
+    ? `${ic("square")} ${t("rec.on", lhDur(Date.now() - (lh.recAt || lh.s.at)))}`
+    : `${ic("circle")} ${t(on ? "lh.recOn" : "lh.rec")}`;
+  if (b.innerHTML !== h) b.innerHTML = h;
 }
 // the audio started playing (live.js au.onplaying): this is the start of a listen session
 function lhPlaying(au) {
@@ -180,31 +183,43 @@ function lhPlaying(au) {
 }
 function lhRecStart(au) {
   if (lh.mr || !lh.s) return;
-  const cs = au.captureStream || au.mozCaptureStream; if (!cs || !window.MediaRecorder) return toast("warn|" + t("lh.unsup"));
+  const cs = au && (au.captureStream || au.mozCaptureStream);
+  const ms = au && au.srcObject instanceof MediaStream ? au.srcObject : (cs ? cs.call(au) : null);
+  if (!ms || !window.MediaRecorder) return toast("warn|" + t("lh.unsup"));
   try {
-    const ms = cs.call(au), mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(m => MediaRecorder.isTypeSupported(m)) || "";
+    const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(m => MediaRecorder.isTypeSupported(m)) || "";
     lh.mr = new MediaRecorder(ms, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
     lh.s.mime = lh.mr.mimeType || mime || "audio/webm";
     lh.mr.ondataavailable = e => { if (e.data && e.data.size) lh.chunks.push(e.data); };
-    lh.mr.start(2000); lh.s.rec = true;
+    lh.mr.start(250); lh.s.rec = true;
+    lh.recAt = Date.now();
+    clearInterval(lh.tick); lh.tick = setInterval(lhBtn, 1000);
   } catch { lh.mr = null; toast("warn|" + t("lh.unsup")); }
 }
 function lhToggle() {
   const au = $("#earAudio");
   if (!lh.s) { lh.want = !lh.want; return lhBtn(); }   // before the sound starts: armed for this session
-  if (lhRecording()) { try { lh.mr.stop(); } catch {} lh.mr = null; } else lhRecStart(au);
+  if (lhRecording()) {
+    clearInterval(lh.tick); lh.tick = null;
+    if (lh.recAt) { lh.recMs += Date.now() - lh.recAt; lh.recAt = 0; }
+    try { if (lh.mr.state === "recording") lh.mr.requestData(); lh.mr.stop(); } catch {}
+    lh.mr = null;
+  } else lhRecStart(au);
   lhBtn();
 }
 // the session ended (earStop): save the row (+ the recording) in this browser
 async function lhEnd() {
-  const s = lh.s; if (!s) return; lh.s = null; lh.want = false;
+  clearInterval(lh.tick); lh.tick = null;
+  if (lh.recAt) { lh.recMs += Date.now() - lh.recAt; lh.recAt = 0; }
+  const s = lh.s; if (!s) { lh.recMs = 0; return; } lh.s = null; lh.want = false;
   s.dur = Date.now() - s.at;
   const mr = lh.mr; lh.mr = null;
-  if (mr && mr.state !== "inactive") await new Promise(res => { mr.onstop = res; try { mr.stop(); } catch { res(); } });
+  if (mr && mr.state !== "inactive") await new Promise(res => { mr.onstop = res; if (mr.state === "recording") try { mr.requestData(); } catch {} try { mr.stop(); } catch { res(); } });
   const blob = lh.chunks.length ? new Blob(lh.chunks, { type: s.mime || "audio/webm" }) : null; lh.chunks = [];
+  const recDur = lh.recMs || (blob && blob.size ? s.dur : 0); lh.recMs = 0;
   lhBtn();
   if (s.dur < 1000) return;
-  const row = { id: s.id, kid: s.kid, at: s.at, dur: s.dur, via: s.via, rec: !!(blob && blob.size), mime: s.mime, size: blob ? blob.size : 0 };
+  const row = { id: s.id, kid: s.kid, at: s.at, dur: s.dur, via: s.via, rec: !!(blob && blob.size), recDur, mime: s.mime, size: blob ? blob.size : 0 };
   const ok = await lhPut(row, row.rec ? blob : null);
   if (row.rec) toast(ok ? "ok|" + t("lh.saved", fxSize(row.size)) : "err|" + t("lh.saveFail"));
   if (cur && cur.id === s.kid) lhLoad();
@@ -223,7 +238,7 @@ const lhDur = ms => fmtClock(ms);
 function lhRow(r) {
   const S = lhSel, id = String(r.id);
   return `<div class="fxrow${selCls(S, id)}" data-sid="${id}"><div class="sp fxm"><b class="fxn">${esc(hhmm(r.at))} · ${esc(lhDur(r.dur))}</b> <span class="tag">${t(r.via === "relay" ? "lh.relay" : "lh.lan")}</span>
-    <div class="mute">${r.rec ? esc(t("lh.rec1", fxSize(r.size || 0))) : esc(t("lh.none"))}</div></div>
+    <div class="mute">${r.rec ? esc(t("lh.rec1", (r.recDur ? lhDur(r.recDur) + " · " : "") + fxSize(r.size || 0))) : esc(t("lh.none"))}</div></div>
     <div class="fxb">${r.rec ? `<button type="button" class="pri" data-lh="play" data-id="${id}" aria-label="${esc(t("lh.play"))}">${ic("play")}</button><button type="button" data-lh="get" data-id="${id}" aria-label="${esc(t("chat.get"))}">${ic("download")}</button>` : ""}<button type="button" class="bad" data-lh="del" data-id="${id}" aria-label="${esc(t("sel.del"))}">${ic("trash-2")}</button></div></div>`;
 }
 function lhDraw() {

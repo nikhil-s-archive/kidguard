@@ -108,6 +108,9 @@ class LiveLogicTest {
         assertEquals(a.size, ((sp[0].toInt() and 0xff) shl 24) or ((sp[1].toInt() and 0xff) shl 16) or ((sp[2].toInt() and 0xff) shl 8) or (sp[3].toInt() and 0xff))
         val h1 = LiveLogic.FrameDiff.sampleGrid(100, 200) { x, y -> x * 31 + y }
         val h2 = LiveLogic.FrameDiff.sampleGrid(100, 200) { x, y -> if (x == 9 && y == 10) 999 else x * 31 + y }
+        val mixed = ShortArray(4)
+        assertEquals(3, LiveLogic.Adpcm.mixPcm(shortArrayOf(1000, -30000, 30000), 3, shortArrayOf(500, -5000, 5000), 3, mixed))
+        assertArrayEquals(shortArrayOf(1500, -32768, 32767, 0), mixed)
         assertEquals(h1, LiveLogic.FrameDiff.sampleGrid(100, 200) { x, y -> x * 31 + y })
         assertFalse(h1 == h2)
     }

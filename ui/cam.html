@@ -4,7 +4,7 @@
      https://appassets.androidplatform.net/cam.html. It answers the parent's offer with one camera (+ the mic when the parent
      asked for sound) and receives nothing. The child is told by CamCall.kt (ongoing notification + log; Android shows its
      camera dot). Not served by the LAN server or the relay. WebRTC in assets/rtc.js (shared with the call). Bridge: window.KG. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self'">
 <title>KidGuard</title></head><body>
 <script src="/assets/rtc.js"></script>
 <script>
@@ -21,9 +21,10 @@ function end(why, tell) {
 window.kgEnd = (why) => end(why || "hangup", false);   // the relay / rule off / release / the 10-minute cap
 (async () => {
   if (!O) return end("", false);
-  const cam = { back: O.face === "back", snd: !!O.snd, q: O.q || "auto" };
+  const aud = O.aud || (O.snd ? "mic" : "");
+  const cam = { back: O.face === "back", snd: !!aud, aud, q: O.q || "auto" };
   try {
-    c = await RTC.open({ ice: O.ice, offer: O.sdp, cam, q: cam.q,
+    c = await RTC.open({ ice: O.ice, offer: O.sdp, cam, aud, q: cam.q,
       onState: (s) => { if (s === "failed") end("failed", true); },
       onMsg: async (m) => {
         if (m.t === "bye") end("hangup", false);

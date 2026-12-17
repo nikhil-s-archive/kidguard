@@ -83,6 +83,26 @@ async function fxUp(job) {
   job.abort = null; fxPaint();
 }
 function fxSave(blob, name) {
+  if (typeof APP !== "undefined" && APP && window.KGApp && KGApp.dlBegin) {
+    const id = KGApp.dlBegin(name, blob.type || "application/octet-stream");
+    if (id) {
+      (async () => {
+        try {
+          const S = 786432;
+          for (let o = 0; o < blob.size; o += S) {
+            const d = await new Promise((ok, no) => {
+              const f = new FileReader();
+              f.onload = () => ok(f.result); f.onerror = () => no(f.error);
+              f.readAsDataURL(blob.slice(o, o + S));
+            });
+            if (!KGApp.dlChunk(id, d.slice(d.indexOf(",") + 1))) throw 0;
+          }
+          KGApp.dlEnd(id, "true");
+        } catch { try { KGApp.dlEnd(id, "false"); } catch {} }
+      })();
+      return;
+    }
+  }
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }

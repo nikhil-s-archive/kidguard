@@ -26,10 +26,11 @@ object ListenCall {
     @Volatile private var offer: JSONObject? = null
     @Volatile private var done = ""       // ids already handled: a later sync must not start them again
     @Volatile private var app: Context? = null
+    @Volatile private var audMode = "mic"
     private var web: WebView? = null
     private val main = Handler(Looper.getMainLooper())
     private val cap = Runnable { stop("timeout") }
-    private val ERR = setOf("no mic permission", "notice blocked", "mic blocked", "mic failed", "mic silenced", "mic stalled")
+    private val ERR = setOf("no mic permission", "notice blocked", "mic blocked", "mic failed", "mic silenced", "mic stalled", "unsupported", "audio failed", "need consent", "denied")
 
     val active get() = cur.isNotEmpty()
 
@@ -44,9 +45,11 @@ object ListenCall {
                 if (Flavor.HOME) return
                 if (cur.isNotEmpty() || MediaBusy.busy("listencall")) { Call.post(g, "end", id, "", "busy"); return }
                 cur = id; offer = c; app = g.applicationContext   // claimed now: a second sync must not start it again
+                val aud = c.optString("aud").takeIf { it == "app" || it == "both" || it == "mic" } ?: "mic"
+                audMode = aud
                 Thread({
                     // same refusals as the LAN stream; the parent's page shows the reason ("ear.<reason>")
-                    if (!Listen.openRtc(g)) { val why = Listen.lastError.ifEmpty { "mic failed" }; cur = ""; mark(id); Call.post(g, "end", id, "", why); return@Thread }
+                    if (!Listen.openRtc(g, aud)) { val why = Listen.lastError.ifEmpty { "mic failed" }; cur = ""; mark(id); Call.post(g, "end", id, "", why); return@Thread }
                     main.post { startWeb(g.applicationContext) }
                     main.postDelayed(cap, Listen.MAX_MS)
                 }, "listen-call").start()
@@ -90,6 +93,15 @@ object ListenCall {
                     override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
                         val u = r.url
                         if (u.scheme != "https" || u.host != "appassets.androidplatform.net") return WebResourceResponse("text/plain", "utf-8", 404, "no", emptyMap(), null)
+                        if (u.path == "/audio") {
+                            if (cur.isEmpty()) return WebResourceResponse("text/plain", "utf-8", 410, "gone", emptyMap(), null)
+                            val pkt = if (audMode != "mic") ScrAudio.pollNow() else ByteArray(0)
+                            val headers = HashMap<String, String>(2)
+                            headers["Cache-Control"] = "no-store"
+                            val aErr = ScrAudio.err
+                            if (aErr.isNotEmpty()) headers["X-KG-AErr"] = aErr
+                            return WebResourceResponse("application/octet-stream", null, 200, "OK", headers, java.io.ByteArrayInputStream(pkt))
+                        }
                         val file = when (u.path) { "/listen.html" -> "listen.html"; "/assets/rtc.js" -> "assets/rtc.js"; else -> return WebResourceResponse("text/plain", "utf-8", 404, "no", emptyMap(), null) }
                         val type = if (file.endsWith(".js")) "text/javascript" else "text/html"
                         return runCatching { WebResourceResponse(type, "utf-8", ctx.assets.open(file)) }.getOrNull()
@@ -98,8 +110,8 @@ object ListenCall {
                 }
                 webChromeClient = object : WebChromeClient() {
                     override fun onPermissionRequest(r: PermissionRequest) {
-                        // our own page, the microphone only, and only while a session the child was told about is running
-                        val ok = r.origin.toString().trimEnd('/') == Call.ORIGIN && cur.isNotEmpty() && Listen.active &&
+                        // our own page, the microphone only when mode == "mic", and only while a session is running
+                        val ok = r.origin.toString().trimEnd('/') == Call.ORIGIN && cur.isNotEmpty() && Listen.active && audMode == "mic" &&
                             r.resources.all { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
                         if (ok) r.grant(r.resources) else r.deny()
                     }
@@ -115,7 +127,18 @@ object ListenCall {
         /** {id, sdp, ice} of the offer, "" when none. */
         @JavascriptInterface fun offer(): String {
             val c = ListenCall.offer ?: return ""
-            return JSONObject().put("id", c.optString("id")).put("sdp", c.optString("sdp")).put("ice", c.optJSONArray("ice") ?: org.json.JSONArray()).toString()
+            return JSONObject().put("id", c.optString("id")).put("sdp", c.optString("sdp"))
+                .put("ice", c.optJSONArray("ice") ?: org.json.JSONArray()).put("aud", audMode).toString()
+        }
+        @JavascriptInterface fun setAudio(mode: String): String {
+            if (cur.isEmpty()) return """{"ok":false}"""
+            val m = mode.takeIf { it == "app" || it == "mic" || it == "both" } ?: return JSONObject().put("ok", false).toString()
+            if (audMode != m || !ScrAudio.active) {
+                audMode = m
+                ScrAudio.start(ctx, m, busyTag = "listencall")
+            }
+            val e = ScrAudio.err
+            return JSONObject().put("ok", e.isEmpty()).put("mode", audMode).put("err", e).toString()
         }
         /** op = answer | end. Blocks: called from the page's JS thread. */
         @JavascriptInterface fun signal(op: String, sdp: String, why: String): String {

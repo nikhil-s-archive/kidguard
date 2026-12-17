@@ -149,7 +149,7 @@ class Api(private val g: Guard) {
                 else Res(200, if (webp) "image/webp" else "image/jpeg", f.jpeg, mapOf("X-KG-W" to f.w.toString(), "X-KG-H" to f.h.toString()))
             }
             p == "/screen-audio" && r.method == "GET" -> {
-                val mode = if (r.query["mode"] == "mic") "mic" else "app"
+                val mode = r.query["mode"]?.takeIf { it == "mic" || it == "app" || it == "both" } ?: "app"
                 if (mode == "app" && android.os.Build.VERSION.SDK_INT < 29) Res.json("""{"error":"unsupported"}""", 400)
                 else if (Ring.active) Res.json("""{"error":"ringing"}""", 409)
                 else if (MediaBusy.busy("scr")) Res.json("""{"error":"busy"}""", 409)
@@ -172,11 +172,18 @@ class Api(private val g: Guard) {
             // Nhật ký: one local day of log lines + events from the 90-day history (docs/protocol.md "Log history")
             p == "/logday" -> HistDb.day(g, r.query["day"] ?: "")?.let { Res.json(it.toString()) } ?: Res.json("""{"error":"bad day"}""", 400)
             p == "/icon" -> icon(r.query["pkg"] ?: "")
-            // LAN / Tailscale only (the relay has no audio route): AAC stream of the mic; the child is always told
+            // LAN / Tailscale only: AAC mic stream (default), or chunked ADPCM (`mode=app|both`)
             p == "/listen" && r.method == "GET" -> {
-                val s = Listen.open(g)
-                if (s == null) Res.json(JSONObject().put("error", Listen.lastError).toString(), if (Listen.lastError == "busy") 409 else 503)
-                else Res(200, "audio/aac", ByteArray(0), stream = s::pump)
+                val mode = r.query["mode"]?.takeIf { it == "app" || it == "both" } ?: "mic"
+                if (mode == "mic") {
+                    val s = Listen.open(g)
+                    if (s == null) Res.json(JSONObject().put("error", Listen.lastError).toString(), if (Listen.lastError == "busy") 409 else 503)
+                    else Res(200, "audio/aac", ByteArray(0), stream = s::pump)
+                } else {
+                    val err = Listen.canAdpcm(g, mode)
+                    if (err != null) Res.json(JSONObject().put("error", err).toString(), if (err == "busy") 409 else 503)
+                    else Res(200, "application/octet-stream", ByteArray(0), mapOf("Cache-Control" to "no-store"), stream = { out -> Listen.pumpAdpcm(g, mode, out) })
+                }
             }
             // WebRTC signaling without the relay (LanCall, docs/protocol.md "Call over LAN"): video call, listen, live camera
             p == "/call" && r.method == "GET" -> Res.json(LanCall.get(g, r.query).toString())

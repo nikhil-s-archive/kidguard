@@ -22,7 +22,7 @@ import java.util.zip.CRC32
  * Reuses the `/call` signaling slot (relay or LAN) to open a direct DataChannel ("scr") from the phone's headless
  * WebView (ui/scr.html) to the parent's browser: adaptive HD/SD WebP frames go phone -> parent without waiting on
  * HTTP polls or relay hops, parent inputs return over the same channel, and optional audio streams alongside as
- * compact 24 kHz IMA-ADPCM packets via [ScrAudio] (`aud = "app"` playback + on-call fallback, or `aud = "mic"`).
+ * compact 24 kHz IMA-ADPCM packets via [ScrAudio] (`aud = "app"` playback + on-call fallback, `"mic"`, or `"both"` playback + mic).
  */
 object ScrCall {
     private const val MAX_MS = 10 * 60_000L
@@ -56,7 +56,7 @@ object ScrCall {
                     Thread({ Call.post(g, "end", id, "", "busy") }, "scr-busy").start()
                     return
                 }
-                val aud = c.optString("aud").takeIf { it == "mic" || it == "app" } ?: ""
+                val aud = c.optString("aud").takeIf { it == "mic" || it == "app" || it == "both" } ?: ""
                 cur = id; offer = c; app = g.applicationContext; audMode = aud; audErr = ""
                 synchronized(frameLock) { lastSig = -1L; lastAt = 0L; lastErr = ""; lastQ = "" }
                 main.postDelayed(cap, MAX_MS)
@@ -74,7 +74,7 @@ object ScrCall {
 
     private fun prepareAudio(ctx: Context, mode: String) {
         audErr = ""
-        if (mode != "app" && mode != "mic") { audMode = ""; ScrAudio.stop(); return }
+        if (mode != "app" && mode != "mic" && mode != "both") { audMode = ""; ScrAudio.stop(); return }
         ScrAudio.start(ctx, mode)
     }
 
@@ -152,7 +152,7 @@ object ScrCall {
                             }
                             "/audio" -> {
                                 if (cur.isEmpty()) return WebResourceResponse("text/plain", "utf-8", 410, "gone", emptyMap(), null)
-                                val pkt = if (audMode == "app" || audMode == "mic") ScrAudio.pollNow() else ByteArray(0)
+                                val pkt = if (audMode == "app" || audMode == "mic" || audMode == "both") ScrAudio.pollNow() else ByteArray(0)
                                 val aErr = audErr.ifEmpty { ScrAudio.err }
                                 val headers = HashMap<String, String>(2)
                                 headers["Cache-Control"] = "no-store"
@@ -190,7 +190,7 @@ object ScrCall {
                     audMode = ""; audErr = ""; ScrAudio.stop()
                     JSONObject().put("ok", true).put("mode", "off").toString()
                 }
-                "app", "mic" -> {
+                "app", "mic", "both" -> {
                     if (audMode != mode || !ScrAudio.active) {
                         audMode = mode; prepareAudio(ctx, mode)
                     }

@@ -87,10 +87,12 @@ const RTC = (() => {
    */
   async function open(o) {
     const L = !!o.listen, C = o.cam || null, ONE = L || !!C, q = o.q || (C && C.q) || "auto", pr = prof(!!C, q), vbps = pr.bps;
-    const stream = ONE ? (o.offer ? await navigator.mediaDevices.getUserMedia(C ? wantCam(C) : wantEar()) : null) : await media(o.video !== false, q);
+    let curAud = o.aud || (C && C.aud) || (C && C.snd ? "mic" : L ? "mic" : "");
+    const adpcmInit = ONE && (curAud === "app" || curAud === "both");
+    const stream = ONE ? (o.offer ? (L && adpcmInit ? null : await navigator.mediaDevices.getUserMedia(C ? wantCam({ ...C, snd: C.snd && !adpcmInit }) : wantEar())) : null) : await media(o.video !== false, q);
     const pc = new RTCPeerConnection({ iceServers: o.ice || [], bundlePolicy: "max-bundle", rtcpMuxPolicy: "require" });
     if (ONE) {   // the phone adds its tracks after it has our offer
-      if (!o.offer) { if (C) pc.addTransceiver("video", { direction: "recvonly" }); if (!C || C.snd) pc.addTransceiver("audio", { direction: "recvonly" }); }
+      if (!o.offer) { if (C) pc.addTransceiver("video", { direction: "recvonly" }); if (!adpcmInit && (!C || C.snd)) pc.addTransceiver("audio", { direction: "recvonly" }); }
     } else for (const t of stream.getTracks()) pc.addTrack(t, stream);
     if (o.local && stream) { o.local.muted = true; o.local.srcObject = stream; }
     let rs = null;   // one way: picture + sound in one stream (a replaceTrack sender may send no msid)
@@ -100,7 +102,54 @@ const RTC = (() => {
       if (o.remote && ms && o.remote.srcObject !== ms) { o.remote.srcObject = ms; if (ONE) { try { o.remote.play().catch(() => {}); } catch {} } }
     };
     let dc = null, closed = false, lowN = 0, autoOff = false, camOn = !!stream && stream.getVideoTracks().length > 0, net = { low: false, relay: false, kbps: 0, mb: 0 };
-    const wire = (ch) => { dc = ch; ch.onmessage = (e) => { try { o.onMsg && o.onMsg(JSON.parse(e.data)); } catch {} }; };
+    let audOn = false, lastAErr = "";
+    const hasRtcAud = () => !!(stream && stream.getAudioTracks().length);
+    const wantAud = () => ONE && !!o.offer && (curAud === "app" || curAud === "both" || (curAud === "mic" && !hasRtcAud()));
+    const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+    async function pumpAud(ch) {
+      if (audOn) return;
+      audOn = true;
+      try {
+        while (!closed && ch.readyState === "open" && wantAud()) {
+          let r;
+          try { r = await fetch("/audio", { cache: "no-store" }); } catch { break; }
+          if (!r.ok) break;
+          const aErr = r.headers.get("X-KG-AErr") || "";
+          if (aErr !== lastAErr) { lastAErr = aErr; try { ch.send(JSON.stringify({ t: "audSt", mode: curAud || "off", ok: !aErr, err: aErr })); } catch {} }
+          const buf = await r.arrayBuffer();
+          if (closed || ch.readyState !== "open" || !wantAud()) break;
+          if (buf.byteLength > 2) {
+            if (ch.bufferedAmount <= 196608) { try { ch.send(buf); } catch { break; } }
+            await sleepMs(2);
+          } else {
+            await sleepMs(15);
+          }
+        }
+      } finally { audOn = false; }
+    }
+    const wire = (ch) => {
+      dc = ch; ch.binaryType = "arraybuffer";
+      ch.onopen = () => {
+        if (ONE && o.offer && wantAud()) {
+          if (typeof KG === "object" && KG.setAudio) try { ch.send(JSON.stringify({ t: "caps", aud: ["app", "mic", "both"] })); } catch {}
+          pumpAud(ch);
+        }
+      };
+      ch.onmessage = (e) => {
+        if (typeof e.data !== "string") { o.onBin && o.onBin(e.data); return; }
+        let m; try { m = JSON.parse(e.data); } catch { return; }
+        if (m.t === "aud" && ONE && o.offer && !hasRtcAud() && typeof KG === "object" && KG.setAudio) {
+          const v = m.v === "app" || m.v === "mic" || m.v === "both" ? m.v : "off";
+          const res = JSON.parse(KG.setAudio(v) || "{}");
+          curAud = res.mode === "app" || res.mode === "mic" || res.mode === "both" ? res.mode : "";
+          lastAErr = res.err || "";
+          try { ch.send(JSON.stringify({ t: "audSt", mode: curAud || "off", ok: !lastAErr, err: lastAErr })); } catch {}
+          if (wantAud()) pumpAud(ch);
+          return;
+        }
+        o.onMsg && o.onMsg(m);
+      };
+    };
     if (o.offer) pc.ondatachannel = (e) => wire(e.channel); else wire(pc.createDataChannel("kg"));
     pc.onconnectionstatechange = () => o.onState && o.onState(pc.connectionState);
     if (o.offer) await pc.setRemoteDescription({ type: "offer", sdp: o.offer });
@@ -108,13 +157,13 @@ const RTC = (() => {
       // each m-line the parent offered gets our track of that kind; we receive nothing from the parent
       let sent = 0;
       for (const tr of pc.getTransceivers()) {
-        const k = tr.receiver && tr.receiver.track && tr.receiver.track.kind, tk = k && stream.getTracks().find(x => x.kind === k);
+        const k = tr.receiver && tr.receiver.track && tr.receiver.track.kind, tk = k && stream && stream.getTracks().find(x => x.kind === k);
         if (!tk) { tr.direction = "inactive"; continue; }
         await tr.sender.replaceTrack(tk);
         try { tr.sender.setStreams(stream); } catch {}
         tr.direction = "sendonly"; sent++;
       }
-      if (!sent) throw new Error(C ? "no video" : "no audio");
+      if (!sent && !(L && adpcmInit)) throw new Error(C ? "no video" : "no audio");
     }
     const d = o.offer ? await pc.createAnswer() : await pc.createOffer();
     await pc.setLocalDescription({ type: d.type, sdp: tune(d.sdp, vbps, pr.abps) });

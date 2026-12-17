@@ -51,7 +51,9 @@ object CamCall {
     @Volatile private var done = ""       // ids already handled: a later sync must not start them again
     @Volatile private var app: Context? = null
     @Volatile var snd = false; private set
+    @Volatile var aud = ""; private set
     @Volatile var back = false; private set
+    val needsMic get() = aud == "mic" || aud == "both"
     @Volatile private var since = 0L
     @Volatile private var svc = false     // CamService is in the foreground with the camera type
     private var web: WebView? = null
@@ -72,7 +74,8 @@ object CamCall {
                 if (Flavor.HOME) return
                 if (cur.isNotEmpty() || MediaBusy.busy("cam")) { mark(id); Thread({ Call.post(g, "end", id, "", "busy") }, "cam-busy").start(); return }
                 cur = id; offer = c; app = g.applicationContext   // claimed now: a second sync must not start it again
-                snd = c.optBoolean("snd"); back = c.optString("face") == "back"
+                val m = c.optString("aud").takeIf { it == "mic" || it == "app" || it == "both" } ?: if (c.optBoolean("snd")) "mic" else ""
+                aud = m; snd = m.isNotEmpty(); back = c.optString("face") == "back"
                 Thread({
                     val why = check(g)
                     if (why != null) { cur = ""; mark(id); Call.post(g, "end", id, "", why); return@Thread }
@@ -146,6 +149,8 @@ object CamCall {
     /** CamService is in the foreground with the camera type: open WebView camera, then dismiss [CamActivity]. */
     fun serviceUp() {
         svc = true
+        val ctx = app
+        if (ctx != null && (aud == "app" || aud == "both")) ScrAudio.start(ctx, aud, busyTag = "cam")
         main.post {
             startWeb()
             main.postDelayed({ CamActivity.finishActive() }, 800)
@@ -158,6 +163,9 @@ object CamCall {
         val id = synchronized(this) { val i = cur; cur = ""; i }
         if (id.isEmpty()) return
         mark(id)
+        aud = ""; snd = false
+        ScrAudio.stop()
+        if (Build.VERSION.SDK_INT >= 30 && Proj.isOn()) Proj.stop(ctx)
         main.removeCallbacks(cap)
         main.post {
             val w = web; web = null
@@ -209,6 +217,15 @@ object CamCall {
                     override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
                         val u = r.url
                         if (u.scheme != "https" || u.host != "appassets.androidplatform.net") return WebResourceResponse("text/plain", "utf-8", 404, "no", emptyMap(), null)
+                        if (u.path == "/audio") {
+                            if (cur.isEmpty()) return WebResourceResponse("text/plain", "utf-8", 410, "gone", emptyMap(), null)
+                            val pkt = if (aud == "app" || aud == "both" || (aud == "mic" && ScrAudio.active)) ScrAudio.pollNow() else ByteArray(0)
+                            val headers = HashMap<String, String>(2)
+                            headers["Cache-Control"] = "no-store"
+                            val aErr = ScrAudio.err
+                            if (aErr.isNotEmpty()) headers["X-KG-AErr"] = aErr
+                            return WebResourceResponse("application/octet-stream", null, 200, "OK", headers, java.io.ByteArrayInputStream(pkt))
+                        }
                         val file = when (u.path) { "/cam.html" -> "cam.html"; "/assets/rtc.js" -> "assets/rtc.js"; else -> return WebResourceResponse("text/plain", "utf-8", 404, "no", emptyMap(), null) }
                         val type = if (file.endsWith(".js")) "text/javascript" else "text/html"
                         return runCatching { WebResourceResponse(type, "utf-8", ctx.assets.open(file)) }.getOrNull()
@@ -217,8 +234,8 @@ object CamCall {
                 }
                 webChromeClient = object : WebChromeClient() {
                     override fun onPermissionRequest(r: PermissionRequest) {
-                        // our own page, the camera (+ the mic only when the parent asked for sound), only while a told session runs
-                        val allowed = if (snd) setOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE, PermissionRequest.RESOURCE_AUDIO_CAPTURE) else setOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                        // our own page, the camera (+ the mic only when mode == "mic"), only while a told session runs
+                        val allowed = if (aud == "mic") setOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE, PermissionRequest.RESOURCE_AUDIO_CAPTURE) else setOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
                         val ok = r.origin.toString().trimEnd('/') == Call.ORIGIN && cur.isNotEmpty() && svc && r.resources.all { it in allowed }
                         if (ok) r.grant(r.resources) else r.deny()
                     }
@@ -231,11 +248,22 @@ object CamCall {
     }
 
     private class Bridge(private val ctx: Context) {
-        /** {id, sdp, ice, face, snd} of the offer, "" when none. */
+        /** {id, sdp, ice, face, snd, aud} of the offer, "" when none. */
         @JavascriptInterface fun offer(): String {
             val c = CamCall.offer ?: return ""
             return JSONObject().put("id", c.optString("id")).put("sdp", c.optString("sdp")).put("ice", c.optJSONArray("ice") ?: org.json.JSONArray())
-                .put("face", if (back) "back" else "front").put("snd", snd).put("q", c.optString("q")).toString()
+                .put("face", if (back) "back" else "front").put("snd", snd).put("aud", aud).put("q", c.optString("q")).toString()
+        }
+        @JavascriptInterface fun setAudio(mode: String): String {
+            if (cur.isEmpty()) return """{"ok":false}"""
+            if (mode == "off" || mode.isEmpty()) { aud = ""; snd = false; ScrAudio.stop(); return """{"ok":true,"mode":"off"}""" }
+            val m = mode.takeIf { it == "app" || it == "mic" || it == "both" } ?: return JSONObject().put("ok", false).toString()
+            if (aud != m || !ScrAudio.active) {
+                aud = m; snd = true
+                ScrAudio.start(ctx, m, busyTag = "cam")
+            }
+            val e = ScrAudio.err
+            return JSONObject().put("ok", e.isEmpty()).put("mode", aud).put("err", e).toString()
         }
         /** op = answer | end. Blocks: called from the page's JS thread. */
         @JavascriptInterface fun signal(op: String, sdp: String, why: String): String {
@@ -259,7 +287,7 @@ class CamService : Service() {
         if (i?.getBooleanExtra("clip", false) == true) return clip()
         val ok = runCatching {
             val n = CamCall.notice(this)
-            if (Build.VERSION.SDK_INT >= 29) startForeground(CamCall.NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or (if (CamCall.snd) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0))
+            if (Build.VERSION.SDK_INT >= 29) startForeground(CamCall.NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or (if (CamCall.needsMic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0))
             else startForeground(CamCall.NID, n)
         }.onFailure { Log.w("KidGuard", "cam foreground", it) }.isSuccess   // Android 14: not allowed from the background without a visible moment
         if (!ok) {

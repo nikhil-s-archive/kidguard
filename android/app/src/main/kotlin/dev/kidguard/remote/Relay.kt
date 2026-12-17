@@ -429,7 +429,7 @@ class Relay(private val g: Guard) {
         liveOk = System.currentTimeMillis(); liveStop = false
         var activeAud = ""; var audThread: Thread? = null
         fun syncAudio(want: String) {
-            val w = if ((want == "app" || want == "mic") && !ScrCall.active) want else ""
+            val w = if ((want == "app" || want == "mic" || want == "both") && !ScrCall.active) want else ""
             if (w == activeAud) return
             activeAud = w
             ScrAudio.stop()

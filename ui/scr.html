@@ -11,7 +11,7 @@
 const O = JSON.parse(KG.offer() || "null");
 let pc = null, dc = null, over = false;
 let qMode = "auto", audMode = (O && O.aud) || "", audOn = false, lastAErr = (O && O.audErr) || "";
-const wantAud = () => audMode === "app" || audMode === "mic";
+const wantAud = () => audMode === "app" || audMode === "mic" || audMode === "both";
 const wait = ms => new Promise(r => setTimeout(r, ms));
 function sendJson(obj) { try { if (dc && dc.readyState === "open") dc.send(JSON.stringify(obj)); } catch {} }
 function reportAud(err) {
@@ -79,7 +79,7 @@ async function pumpAud(ch) {
     pc.ondatachannel = ev => {
       dc = ev.channel; dc.binaryType = "arraybuffer";
       dc.onopen = () => {
-        sendJson({ t: "caps", aud: ["app", "mic"] });
+        sendJson({ t: "caps", aud: ["app", "mic", "both"] });
         if (lastAErr) reportAud(lastAErr);
         else if (wantAud()) reportAud("");
         pump(dc);
@@ -92,9 +92,9 @@ async function pumpAud(ch) {
         if (m.t === "in" && m.i) KG.input(JSON.stringify(m.i));
         else if (m.t === "q" && m.v) qMode = String(m.v);
         else if (m.t === "aud") {
-          const v = m.v === "app" || m.v === "mic" ? m.v : "off";
+          const v = m.v === "app" || m.v === "mic" || m.v === "both" ? m.v : "off";
           const res = JSON.parse(KG.setAudio(v) || "{}");
-          audMode = res.mode === "app" || res.mode === "mic" ? res.mode : "";
+          audMode = res.mode === "app" || res.mode === "mic" || res.mode === "both" ? res.mode : "";
           reportAud(res.err || "");
           if (wantAud()) pumpAud(dc);
         } else if (m.t === "stop" || m.t === "bye") end("hangup", true);

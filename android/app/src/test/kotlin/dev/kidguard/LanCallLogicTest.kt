@@ -81,8 +81,12 @@ class LanCallLogicTest {
         assertEquals("scr", s.kind)
         // second screen session gets 409 busy, while a call/listen/cam supersedes active scr
         assertEquals(409, LanCallLogic.post(s, offer(id2, "scr"), false, "", false, 10).code)
-        val l = LanCallLogic.post(s, offer(id2, "listen"), false, "", false, 10)
+        val l = LanCallLogic.post(s, offer(id2, "listen").put("aud", "both"), false, "", false, 10)
         assertEquals(200, l.code)
         assertEquals("listen", l.slot!!.kind)
+        assertEquals("both", LanCallLogic.view(l.slot)!!.getString("aud"))
+        val c = LanCallLogic.post(null, offer(id2, "cam").put("aud", "both"), false, "", false, 20)
+        assertEquals("both", c.slot!!.aud); assertTrue(c.slot!!.snd)
+        assertEquals("both", LanCallLogic.post(null, offer(id2, "scr").put("aud", "both"), false, "", false, 30).slot!!.aud)
     }
 }

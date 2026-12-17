@@ -283,7 +283,7 @@ The first capture / first input of a session is logged in the phone log.
 ### LAN (phone HTTP server, token header `X-KG-Token`)
 - `GET /api/screen?max=720&q=50[&fmt=webp]` -> `200 image/jpeg` (or `image/webp` when `fmt=webp`; default `max=540`, `q=45`) with headers `X-KG-W`, `X-KG-H`; or `503 {"error": "<lastError>"}`.
 - `GET /api/screen?stop=1` (0.9.60) -> `{"ok":true}`: the parent stopped viewing; projection off now.
-- `GET /api/screen-audio?mode=app|mic` -> streams `[4-byte BE len][packet]` where each packet is `[2B len][{"a":24000}][IMA-ADPCM]`; holds a long-route slot like `/api/listen`.
+- `GET /api/screen-audio?mode=app|mic|both` -> streams `[4-byte BE len][packet]` where each packet is `[2B len][{"a":24000}][IMA-ADPCM]`; holds a long-route slot like `/api/listen`.
 - `POST /api/input` body = input object -> `{"result": "ok"}` or `{"result": "<error>"}` (`key` adds `volUp`, `volDown`, `volMute`, `paste` [+ optional `text`], `backspace`, `enter`).
 - Capacity: 16 worker threads + 32 queued connections; long-running routes (`/api/listen`, `/api/screen`, file bodies) share
   6 slots, so `/api/state` always finds a thread. Over the limit: `503` (`{"error":"busy"}` for a long route, empty body +
@@ -794,7 +794,8 @@ Steps 1-6 are identical on all four paths. `SelfSetup` omits steps 7-8 (`am star
 - Parent app: an SOS id not seen before and younger than 6 h is notified on channel `kg_sos` (high importance),
   also on the first look at a kid. The background check runs ~every 15 min; relay kids also get FCM (below, seconds).
 - **Listen around** (one way; LAN / Tailscale = the HTTP stream below, relay = WebRTC audio, see "Listen around over the relay" under "Video call"):
-  `GET /api/listen?k=<token>` -> `200 audio/aac` (ADTS, AAC-LC 16 kHz mono 32 kbit/s, ~14 MB/h), no Content-Length,
+  `GET /api/listen?k=<token>[&mode=mic|app|both]` -> `200 audio/aac` (ADTS, AAC-LC 16 kHz mono 32 kbit/s, ~14 MB/h) when `mode=mic` (default),
+  or chunked `[4B BE len][packet]` 24 kHz IMA-ADPCM (`ScrAudio`: internal playback or playback+mic) when `mode=app|both`, no Content-Length,
   streamed until the client closes or 10 min pass (the page can start again). v0.9.6: a new request **replaces** a running
   session (a parent whose Wi-Fi dropped can start again at once; `busy` is no longer answered). Errors: `503 {"error": "no mic permission" | "mic blocked" | "mic failed" | "notice blocked"}` (v0.6: refused when
   the child's notifications or the `kg_listen` channel are off, so listening can never be silent). Each session is logged
@@ -841,8 +842,8 @@ when no direct path works). Flow: `docs/flows/remote.md` §2.15.
   hidden for 60 s; the kid ends it when the call screen leaves the front.
 
 ### Listen around over the relay (after 0.9.27)
-Same `/call` slot and routes with `kind: "listen"` (so a video call and a listen exclude each other: 409 `busy`). The parent's
-offer has one `recvonly` audio m-line + the `kg` DataChannel (no camera, no mic prompt on the parent; a plain http page can do it).
+Same `/call` slot and routes with `kind: "listen"` (so a video call and a listen exclude each other: 409 `busy`; optional `aud: "mic"|"app"|"both"`). For `aud: "mic"` (default), the parent's
+offer has one `recvonly` audio m-line + the `kg` DataChannel; for `aud: "app"|"both"`, `ScrAudio` streams non-blocking `/audio` ADPCM packets over the `kg` DataChannel (mixing internal playback + mic concurrently for `"both"`). The parent page plays/records it via WebAudio.
 The phone does NOT ring and nobody taps Answer: `K/remote/ListenCall.kt` runs `Listen.openRtc` first (RECORD_AUDIO grant paths
 as the LAN stream, notice-visible check, microphone foreground service, **beep + ongoing notification + log line**, state
 `listen.on/since`), then a headless WebView (`ui/listen.html` + `assets/rtc.js` from the APK, no activity, nothing on screen)
@@ -853,7 +854,7 @@ phone (`ListenCall.cap`) and relay, `release`. LAN / Tailscale kids keep `GET /a
 
 ### Live camera over the relay (kid 0.9.71+)
 Same `/call` slot with `kind: "cam"` (excludes a call / listen: 409 `busy`). Offer body adds `face: "front"|"back"` (anything
-else -> `front`) and `snd: true|false` (the phone's mic too); the sync `call` and the page's long-poll view carry both.
+else -> `front`), `snd: true|false`, and optional `aud: "mic"|"app"|"both"` (`"mic"` uses the WebRTC Opus track; `"app"` / `"both"` streams `ScrAudio` ADPCM over the `kg` DataChannel without `getUserMedia` mic contention so internal playback + mic can run simultaneously). The sync `call` and the page's long-poll view carry these fields.
 The parent's offer: one `recvonly` video m-line (+ `recvonly` audio when `snd`) + the `kg` DataChannel. A kid whose last state
 `version` is older than `0.9.71` gets 409 `{error:"old", need:"0.9.71"}` (an old app would ring it as a video call).
 Gated by rule `watch.cam` (same switch as photo on request). No ring, no tap: `K/remote/CamCall.kt` checks, then starts
@@ -881,8 +882,8 @@ A plain-http LAN page can watch the camera (receive only); a video call needs th
 secure page (the parent app's `127.0.0.1`, or the relay's https page). Listen on a LAN kid keeps `GET /api/listen`.
 
 ### Direct P2P screen share (`kind: "scr"`, `state.scrRtc: true`, `state.scrAud: true`)
-Same `/call` slot (relay and LAN) with `kind: "scr"` (optional `aud: "mic" | "app"`) and `kind: "cam"`/`""` (optional `q: "auto" | "hd" | "sd"`) to stream live screen viewing via an unordered WebRTC `RTCDataChannel`
-(`"scr"`, `ordered: false, maxRetransmits: 0`, binary frames `[2-byte BE header len][JSON][WebP]`, binary audio `[2-byte BE header len][{"a":24000}][IMA-ADPCM]` for both `"app"` and `"mic"`, `{t:"in", i}` inputs, `{t:"q", v:"auto"|"hd"|"sd"|"low"}` quality, `{t:"aud", v:"off"|"app"|"mic"}`, `{t:"caps", aud}`, `{t:"audSt", mode, ok, err}` status).
+Same `/call` slot (relay and LAN) with `kind: "scr"` (optional `aud: "mic" | "app" | "both"`) and `kind: "cam"`/`""` (optional `q: "auto" | "hd" | "sd"`) to stream live screen viewing via an unordered WebRTC `RTCDataChannel`
+(`"scr"`, `ordered: false, maxRetransmits: 0`, binary frames `[2-byte BE header len][JSON][WebP]`, binary audio `[2-byte BE header len][{"a":24000}][IMA-ADPCM]` for `"app"`, `"mic"`, and `"both"`, `{t:"in", i}` inputs, `{t:"q", v:"auto"|"hd"|"sd"|"low"}` quality, `{t:"aud", v:"off"|"app"|"mic"|"both"}`, `{t:"caps", aud}`, `{t:"audSt", mode, ok, err}` status).
 Headless phone WebView `ui/scr.html` (`ScrCall.kt` + `ScrAudio.kt`) captures adaptive WebP frames (`LiveLogic.scrProfile`, up to `1080px`/`q=78` capped under 220 KB with `bufferedAmount` backpressure and pre-encode pixel/buffer hash skip) and streams non-blocking `/audio` ADPCM (playback capture of media/game/VoIP/alarm usages, falling back to call-safe `VOICE_RECOGNITION`->`MIC` concurrent capture while on an active call) without changing `AudioManager.mode`, while LAN HTTP (`Auto` adapts `600..960px` + `/screen-audio`) or Relay WS (`760px`, `q=64` + binary WS audio `{"a":24000}`) runs cleanly. Gated on `state.scrRtc === true` (`409 old` on older APKs). Any incoming `call` / `listen` / `cam` offer supersedes an active `kind: "scr"` slot cleanly.
 
 ## Instant push via FCM (v0.5, optional, relay kids only)

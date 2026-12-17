@@ -17,32 +17,46 @@ function screenStat() {
   const el = $("#s-stat"); if (!el) return;
   const now = performance.now(); scr.frames = scr.frames.filter(t => now - t < 5000);
   const fps = scr.frames.length > 1 ? (scr.frames.length - 1) / ((scr.frames[scr.frames.length - 1] - scr.frames[0]) / 1000) : 0;
-  el.textContent = scr.frames.length ? t("scr.watching") + " · " + (st => scr.lat < 0 ? st.split(" · ")[0] : st)(t("scr.stat", fps.toLocaleString(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 }), Math.round(scr.lat))) : "";
+  const recTxt = scr.rec ? " · " + t("rec.on", vrec.mm(Date.now() - scr.rec.t0)) : "";
+  el.textContent = (scr.frames.length ? t("scr.watching") + " · " + (st => scr.lat < 0 ? st.split(" · ")[0] : st)(t("scr.stat", fps.toLocaleString(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 }), Math.round(scr.lat))) : "") + recTxt;
   const fsEl = $("#s-stat-fs"); if (fsEl) fsEl.textContent = el.textContent || t("connecting");
 }
 function showFrame(blob, lat) {
   const old = scr.url; scr.url = URL.createObjectURL(blob);
   const img = $("#s-img"), box = $("#s-box");
   if (img) {
-    img.onload = () => { if (box && img.naturalWidth && img.naturalHeight) box.classList.toggle("land", img.naturalWidth > img.naturalHeight); };
+    img.onload = () => {
+      if (box && img.naturalWidth && img.naturalHeight) box.classList.toggle("land", img.naturalWidth > img.naturalHeight);
+      scr.recDraw();
+    };
     img.src = scr.url;
   }
   if (old) URL.revokeObjectURL(old);
   if (!scr.blob) { scr.blob = blob; screenCtl(); } else scr.blob = blob;
-  scr.recDraw();
   scr.lat = lat; scr.frames.push(performance.now()); screenMsg(""); screenStat(); if (scr.off) { scr.off = false; screenCtl(); }
 }
 // Record (vrec, call.js): each frame is drawn on a canvas, the canvas stream is recorded; stops with the viewing (file saved then)
-scr.recDraw = () => {   // from the <img> (already decoded for the screen), not the blob again
-  const r = scr.rec, img = $("#s-img"); if (!r || !img) return;
-  img.decode().then(() => { if (scr.rec === r && img.naturalWidth) r.cx.drawImage(img, 0, 0, r.cv.width, r.cv.height); }).catch(() => {});
+scr.recDraw = () => {   // draws current <img> directly onto the recording canvas (fast + even on static screen)
+  const r = scr.rec, img = $("#s-img"); if (!r || !img || !img.complete || !img.naturalWidth) return;
+  try {
+    r.cx.drawImage(img, 0, 0, r.cv.width, r.cv.height);
+    if (r.vt && r.vt.requestFrame) r.vt.requestFrame();
+  } catch {}
 }
 scr.recBtn = () => {
   const b = $("#s-rec"), fb = $("#s-rec-fs");
   const dis = !scr.rec && !(scr.blob && scr.on === cur && !scr.idle);
-  const h = `${ic(scr.rec ? "square" : "circle")} ${scr.rec ? t("rec.on", vrec.mm(Date.now() - scr.rec.t0)) : t("rec.start")}`;
+  const recMm = scr.rec ? vrec.mm(Date.now() - scr.rec.t0) : "";
+  const h = `${ic(scr.rec ? "square" : "circle")} ${scr.rec ? t("rec.on", recMm) : t("rec.start")}`;
   if (b) { b.hidden = !vrec.can(true); b.disabled = dis; b.setAttribute("aria-pressed", String(!!scr.rec)); if (b.innerHTML !== h) b.innerHTML = h; }
-  if (fb) { fb.hidden = !vrec.can(true); fb.disabled = dis; fb.setAttribute("aria-pressed", String(!!scr.rec)); fb.classList.toggle("bad", !!scr.rec); fb.innerHTML = ic(scr.rec ? "square" : "circle"); }
+  if (fb) {
+    fb.hidden = !vrec.can(true); fb.disabled = dis; fb.setAttribute("aria-pressed", String(!!scr.rec));
+    fb.classList.toggle("bad", !!scr.rec); fb.classList.toggle("ic-only", !scr.rec);
+    const fh = scr.rec ? `${ic("square")} <span>${recMm}</span>` : ic("circle");
+    if (fb.innerHTML !== fh) fb.innerHTML = fh;
+    fb.setAttribute("aria-label", scr.rec ? t("rec.on", recMm) : t("rec.start"));
+  }
+  screenStat();
 }
 scr.recToggle = async () => {
   if (scr.rec) return scr.rec.stop();
@@ -50,15 +64,27 @@ scr.recToggle = async () => {
   const img = $("#s-img"); if (!img) return;
   try { await img.decode(); } catch {}
   if (!img.naturalWidth || scr.rec) return;
-  const cv = document.createElement("canvas"); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
-  const cx = cv.getContext("2d"); cx.drawImage(img, 0, 0);
-  const vs = cv.captureStream(24);
-  const audTracks = scr.aud !== "off" && scr.aDest ? scr.aDest.stream.getAudioTracks() : scr.aud === "mic" && scr.aSt ? scr.aSt.getAudioTracks() : [];
+  if (scr.aud !== "off") scr.audUnlock();
+  const cv = document.createElement("canvas");
+  cv.width = Math.max(2, (img.naturalWidth + 1) & ~1);
+  cv.height = Math.max(2, (img.naturalHeight + 1) & ~1);
+  const cx = cv.getContext("2d"); cx.drawImage(img, 0, 0, cv.width, cv.height);
+  const vs = cv.captureStream(15), vt = vs.getVideoTracks()[0] || null;
+  const audTracks = scr.aud !== "off" && scr.aDest ? scr.aDest.stream.getAudioTracks().filter(t => t.readyState === "live")
+    : scr.aud === "mic" && scr.aSt ? scr.aSt.getAudioTracks().filter(t => t.readyState === "live") : [];
   const stream = audTracks.length ? new MediaStream([...vs.getVideoTracks(), ...audTracks]) : vs;
-  const r = vrec.start(stream, vrec.name(cur, "screen"), () => { if (scr.rec === o) scr.rec = null; clearInterval(o.tick); scr.recBtn(); });
+  const o = { cv, cx, vt, tick: 0, draw: 0 };
+  const r = vrec.start(stream, vrec.name(cur, "screen"), () => {
+    if (scr.rec === o) scr.rec = null;
+    clearInterval(o.tick); clearInterval(o.draw);
+    scr.recBtn();
+  });
   if (!r) return;
-  const o = Object.assign(r, { cv, cx, tick: setInterval(scr.recBtn, 1000) });
-  scr.rec = o; actAt = Date.now(); scr.recBtn();
+  Object.assign(o, r, {
+    tick: setInterval(scr.recBtn, 1000),
+    draw: setInterval(() => { if (scr.rec === o) scr.recDraw(); }, 200),
+  });
+  scr.rec = o; actAt = Date.now(); scr.recDraw(); scr.recBtn();
 }
 scr.blobOf = d => new Blob([d], { type: d[0] === 0x52 && d[1] === 0x49 ? "image/webp" : "image/jpeg" });
 scr.tuneSdp = sdp => {
@@ -71,27 +97,7 @@ scr.tuneSdp = sdp => {
     return `a=fmtp:${pt} ` + Object.entries(o).map(([k, v]) => k + "=" + v).join(";");
   });
 };
-scr.adpcm = d => {
-  if (d.length < 5) return null;
-  const IDX = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
-  const STEP = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767];
-  let pred = d[0] | (d[1] << 8); if (pred & 0x8000) pred -= 0x10000;
-  let idx = Math.max(0, Math.min(88, d[2]));
-  const n = (d.length - 4) * 2, out = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const code = (i & 1) === 0 ? d[4 + (i >> 1)] & 0x0f : (d[4 + (i >> 1)] >> 4) & 0x0f;
-    const step = STEP[idx];
-    let diff = step >> 3;
-    if (code & 4) diff += step;
-    if (code & 2) diff += step >> 1;
-    if (code & 1) diff += step >> 2;
-    pred += code & 8 ? -diff : diff;
-    if (pred > 32767) pred = 32767; else if (pred < -32768) pred = -32768;
-    idx = Math.max(0, Math.min(88, idx + IDX[code]));
-    out[i] = pred / 32768;
-  }
-  return out;
-};
+scr.adpcm = audAdpcm;
 scr.audUnlock = () => {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
@@ -102,7 +108,13 @@ scr.audUnlock = () => {
       gain.gain.value = 1;
       gain.connect(ctx.destination);
       let dest = null;
-      try { dest = ctx.createMediaStreamDestination(); gain.connect(dest); } catch {}
+      try {
+        dest = ctx.createMediaStreamDestination(); gain.connect(dest);
+        // keep a silent audio clock flowing into dest so MediaRecorder never stalls on silence
+        const sGain = ctx.createGain(); sGain.gain.value = 0; sGain.connect(dest);
+        const sSrc = ctx.createConstantSource ? ctx.createConstantSource() : ctx.createOscillator();
+        sSrc.connect(sGain); sSrc.start();
+      } catch {}
       scr.aCtx = ctx; scr.aGain = gain; scr.aDest = dest; scr.aNext = 0;
     } catch { return; }
   }
@@ -175,7 +187,6 @@ scr.setQ = q => {
 };
 scr.setAud = m => {
   if (m !== "off") scr.audUnlock();
-  const prev = scr.aud;
   scr.aud = m; scr.audErr = ""; actAt = Date.now();
   if (scr.aAc) { try { scr.aAc.abort(); } catch {} scr.aAc = null; }
   if (m === "off") scr.audStop();
@@ -185,15 +196,16 @@ scr.setAud = m => {
   }
   screenCtl();
   if (scr.on !== cur) return;
-  const needMicSwap = (m === "mic" || prev === "mic") && !scr.dcMic && !!(scr.aSt || (cur && kidOld("0.9.105")));
-  if (!needMicSwap && scr.dc && scr.dc.readyState === "open") {
+  const canDc = scr.dc && scr.dc.readyState === "open" && (m === "off" || (scr.dcAud ? scr.dcAud.includes(m) : m === "app"));
+  if (canDc) {
     try { scr.dc.send(JSON.stringify({ t: "aud", v: m })); return; } catch {}
   }
   if (scr.ws && scr.ws.readyState === 1 && !(scr.dc && scr.dc.readyState === "open")) {
     try { scr.ws.send(JSON.stringify({ t: "live", ...(m !== "off" ? { aud: m } : {}) })); return; } catch {}
   }
-  if (cur && cur.via === "lan" && !(scr.dc && scr.dc.readyState === "open") && (!needMicSwap || typeof vcOk !== "function" || !vcOk(cur) || scr.noP2p === cur.id)) {
-    scr.lanAudStart(cur, scr.gen); return;
+  if (cur && cur.via === "lan" && !(scr.dc && scr.dc.readyState === "open")) {
+    scr.lanAudStart(cur, scr.gen);
+    if (typeof vcOk !== "function" || !vcOk(cur) || scr.noP2p === cur.id) return;
   }
   if (typeof vcOk === "function" && vcOk(cur)) screenStart();
 };
@@ -208,7 +220,7 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
   if (scr.noP2p === k.id || !st || !st.scrRtc || typeof RTCPeerConnection !== "function" || typeof vcOk !== "function" || !vcOk(k)) return;
   if ((typeof vc !== "undefined" && vc) || (typeof earRtc !== "undefined" && earRtc) || (typeof CAM !== "undefined" && CAM.on())) return;
   const me = { k, via: vcOk.via(k), id: vcId() };
-  scr.p2p = me; scr.dcMic = false;
+  scr.p2p = me; scr.dcMic = false; scr.dcAud = null;
   let up = false, idleT = null;
   const fail = (mark) => {
     clearInterval(idleT);
@@ -235,7 +247,7 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
       if (!alive() || scr.p2p !== me) return scr.p2pStop(true);
       try {
         if (scr.q !== "auto") dc.send(JSON.stringify({ t: "q", v: scr.q }));
-        if (scr.aud === "app" || scr.aud === "mic") dc.send(JSON.stringify({ t: "aud", v: scr.aud }));
+        if (scr.aud === "app" || scr.aud === "mic" || scr.aud === "both") dc.send(JSON.stringify({ t: "aud", v: scr.aud }));
       } catch {}
       idleT = setInterval(() => { if (!alive() || idle()) scr.p2pStop(true); }, 5000);
     };
@@ -245,7 +257,7 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
         try {
           const m = JSON.parse(e.data);
           if (m.t === "bye") { clearInterval(idleT); scr.p2pStop(false); }
-          else if (m.t === "caps") { scr.dcMic = Array.isArray(m.aud) && m.aud.includes("mic"); }
+          else if (m.t === "caps") { scr.dcAud = Array.isArray(m.aud) ? m.aud : null; scr.dcMic = !!(scr.dcAud && scr.dcAud.includes("mic")); }
           else if (m.t === "audSt") { if (m.mode === "mic") scr.dcMic = true; scr.audErr = m.ok ? "" : (m.err || ""); screenCtl(); }
         } catch {}
         return;
@@ -271,7 +283,7 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
     });
     if (!alive() || scr.p2p !== me) return scr.p2pStop(false);
     const body = { op: "offer", id: me.id, kind: "scr", sdp: pc.localDescription.sdp };
-    if (scr.aud === "mic" || scr.aud === "app") body.aud = scr.aud;
+    if (scr.aud === "mic" || scr.aud === "app" || scr.aud === "both") body.aud = scr.aud;
     const r = await vcApi(me, "/call", "POST", body);
     let c = r.call, fails = 0;
     while (alive() && scr.p2p === me && !idle()) {
@@ -424,7 +436,7 @@ function screenCtl() {
   const fa = $("#s-fs-aud"), canAud = (!st || st.scrAud) && typeof vcOk === "function" && vcOk(cur);
   if (fa) {
     fa.hidden = !canAud;
-    const ai = scr.aud === "app" ? "music" : scr.aud === "mic" ? "mic" : "mic-off";
+    const ai = scr.aud === "both" ? "sparkles" : scr.aud === "app" ? "music" : scr.aud === "mic" ? "mic" : "mic-off";
     const h = `${ic(ai)} ${t("scr.a." + scr.aud)}`;
     if (fa.innerHTML !== h) fa.innerHTML = h;
     fa.classList.toggle("on", scr.aud !== "off");
@@ -435,7 +447,7 @@ function screenCtl() {
   if (ab) {
     ab.hidden = !canAud;
     ab.querySelectorAll("[data-sa]").forEach(x => {
-      if (x.dataset.sa === "app") x.hidden = !scr.hasAppAud();
+      if (x.dataset.sa === "app" || x.dataset.sa === "both") x.hidden = !scr.hasAppAud();
       const p = x.dataset.sa === scr.aud; x.classList.toggle("on", p); x.setAttribute("aria-pressed", String(p));
     });
   }
@@ -467,7 +479,7 @@ function screenTab(b) {
     <div class="row" style="margin-top:10px;gap:8px"><label class="row sp"><input type="checkbox" id="s-view" ${scr.view ? "checked" : ""}> ${ic("eye")} ${t("scr.view")}</label><button type="button" id="s-fs-open" class="sm">${ic("external-link")}</button><button type="button" id="s-stop" class="sm">${ic("square")} ${t("scr.stop")}</button></div>
     <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
       ${chipRow([chipBtn('data-sq="auto"', t("scr.q.auto"), scr.q === "auto"), chipBtn('data-sq="hd"', t("scr.q.hd"), scr.q === "hd"), chipBtn('data-sq="sd"', t("scr.q.sd"), scr.q === "sd"), chipBtn('data-sq="low"', t("scr.q.low"), scr.q === "low")], { id: "s-q", scroll: true, aria: t("scr.q.h") })}
-      ${chipRow([chipBtn('data-sa="off"', `${ic("mic-off")} ${t("scr.a.off")}`, scr.aud === "off"), chipBtn('data-sa="app"', `${ic("music")} ${t("scr.a.app")}`, scr.aud === "app"), chipBtn('data-sa="mic"', `${ic("mic")} ${t("scr.a.mic")}`, scr.aud === "mic")], { id: "s-aud-bar", scroll: true, aria: t("scr.a.h") })}
+      ${chipRow([chipBtn('data-sa="off"', `${ic("mic-off")} ${t("scr.a.off")}`, scr.aud === "off"), chipBtn('data-sa="app"', `${ic("music")} ${t("scr.a.app")}`, scr.aud === "app"), chipBtn('data-sa="mic"', `${ic("mic")} ${t("scr.a.mic")}`, scr.aud === "mic"), chipBtn('data-sa="both"', `${ic("sparkles")} ${t("scr.a.both")}`, scr.aud === "both")], { id: "s-aud-bar", scroll: true, aria: t("scr.a.h") })}
     </div>
     <div class="mute" id="s-aud-st" role="status" hidden style="margin-top:4px"></div>
     <audio id="s-aud" autoplay playsinline></audio>
@@ -517,7 +529,7 @@ function screenTab(b) {
   $("#s-fs-stop").onclick = scr.end;
   $("#s-fs-view").onclick = () => { scr.view = !scr.view; scr.hud = true; box.classList.toggle("view", scr.view); screenCtl(); };
   $("#s-fs-q").onclick = () => { const L = ["auto", "hd", "sd", "low"]; scr.setQ(L[(L.indexOf(scr.q) + 1) % L.length]); };
-  $("#s-fs-aud").onclick = () => { const L = scr.hasAppAud() ? ["off", "app", "mic"] : ["off", "mic"]; scr.setAud(L[(L.indexOf(scr.aud) + 1) % L.length]); };
+  $("#s-fs-aud").onclick = () => { const L = scr.hasAppAud() ? ["off", "app", "mic", "both"] : ["off", "mic"]; scr.setAud(L[(L.indexOf(scr.aud) + 1) % L.length]); };
   document.querySelectorAll("#s-q [data-sq]").forEach(x => { x.onclick = () => scr.setQ(x.dataset.sq); });
   document.querySelectorAll("#s-aud-bar [data-sa]").forEach(x => { x.onclick = () => scr.setAud(x.dataset.sa); });
   $("#s-rec-fs").onclick = scr.recToggle;

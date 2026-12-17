@@ -827,9 +827,11 @@ x=await (await C("POST",{op:"offer",id:"a4".repeat(8),sdp:"v=0",kind:"cam",face:
 await C("POST",{op:"end",id:"a4".repeat(8)});
 x=await C("POST",{op:"offer",id:"a5".repeat(8),sdp:"v=0",kind:"scr"});ck("scr offer without state.scrRtc 409 old",x.status==409&&(await x.json()).error==="old");
 await fetch(`${B}/c/${k3}/sync`,{method:"POST",headers:H(),body:JSON.stringify({state:{version:"0.9.78",scrRtc:true}})});
-x=await (await C("POST",{op:"offer",id:"a5".repeat(8),sdp:"v=0 scr",kind:"scr"})).json();ck("scr offer -> ring with kind scr",x.call&&x.call.st==="ring"&&x.call.kind==="scr");
-x=await (await C("POST",{op:"offer",id:"a6".repeat(8),sdp:"v=0 listen",kind:"listen"})).json();ck("listen supersedes active scr",x.call&&x.call.id==="a6".repeat(8)&&x.call.kind==="listen");
-await C("POST",{op:"end",id:"a6".repeat(8)});}
+x=await (await C("POST",{op:"offer",id:"a5".repeat(8),sdp:"v=0 scr",kind:"scr",aud:"both"})).json();ck("scr offer -> ring with kind scr + aud both",x.call&&x.call.st==="ring"&&x.call.kind==="scr"&&x.call.aud==="both");
+x=await (await C("POST",{op:"offer",id:"a6".repeat(8),sdp:"v=0 listen",kind:"listen",aud:"both"})).json();ck("listen supersedes active scr + keeps aud both",x.call&&x.call.id==="a6".repeat(8)&&x.call.kind==="listen"&&x.call.aud==="both");
+await C("POST",{op:"end",id:"a6".repeat(8)});
+x=await (await C("POST",{op:"offer",id:"a7".repeat(8),sdp:"v=0 cam",kind:"cam",aud:"both"})).json();ck("cam offer keeps aud both + snd true",x.call&&x.call.kind==="cam"&&x.call.aud==="both"&&x.call.snd===true);
+await C("POST",{op:"end",id:"a7".repeat(8)});}
 { // Parent accounts: register, login, sync kids, change password, logout
   const A=(p,m,b,u,t)=>fetch(`${B}/auth${p}`,{method:m,headers:{"content-type":"application/json",...(u?{"x-kg-user":u}:{}),...(t?{"x-kg-auth":t}:{})},body:b?JSON.stringify(b):undefined});
   const kid1={id:"0123456789abcdef",token:"ab".repeat(24),name:"An",via:"relay",target:B.replace("http://","https://")};

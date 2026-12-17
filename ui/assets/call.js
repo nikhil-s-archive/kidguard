@@ -7,17 +7,31 @@ let vc = null;   // the call on screen: { k, via, id, c (RTC call), st, t0, max,
 const vrec = {
   can: (canvas) => !!(window.MediaRecorder && (!canvas || HTMLCanvasElement.prototype.captureStream)),
   start(stream, name, onStop) {
-    const m = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find(x => MediaRecorder.isTypeSupported(x)) || "";
-    let mr; try { mr = new MediaRecorder(stream, m ? { mimeType: m, videoBitsPerSecond: 2500000 } : undefined); } catch { toast("warn|" + t("rec.unsup")); return null; }
-    const parts = [], r = { t0: Date.now(), stop: () => { if (mr.state !== "inactive") try { mr.stop(); } catch {} } };
+    const hasV = !!(stream && stream.getVideoTracks && stream.getVideoTracks().length);
+    const hasA = !!(stream && stream.getAudioTracks && stream.getAudioTracks().length);
+    const cands = hasV && hasA
+      ? ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm;codecs=h264,opus", "video/webm", "video/mp4"]
+      : hasV
+        ? ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm;codecs=h264", "video/webm", "video/mp4"]
+        : ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+    const m = cands.find(x => MediaRecorder.isTypeSupported(x)) || "";
+    let mr = null;
+    for (const opt of [m ? { mimeType: m, videoBitsPerSecond: 2500000 } : null, m ? { mimeType: m } : null, undefined]) {
+      if (opt === null) continue;
+      try { mr = opt ? new MediaRecorder(stream, opt) : new MediaRecorder(stream); break; } catch {}
+    }
+    if (!mr) { toast("warn|" + t("rec.unsup")); return null; }
+    const parts = [], r = { t0: Date.now(), stop: () => { if (mr.state !== "inactive") { if (mr.state === "recording") try { mr.requestData(); } catch {} try { mr.stop(); } catch {} } } };
     mr.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
+    mr.onerror = () => { if (mr.state !== "inactive") try { mr.stop(); } catch {} };
     mr.onstop = () => {
       if (onStop) onStop();
-      if (!parts.length) return;
       const type = mr.mimeType || m || "video/webm";
-      fxSave(new Blob(parts, { type }), name + "." + (/mp4/.test(type) ? "mp4" : "webm")); toast("ok|" + t("rec.saved"));
+      const blob = parts.length ? new Blob(parts, { type }) : null;
+      if (!blob || !blob.size) { toast("warn|" + t("rec.unsup")); return; }
+      fxSave(blob, name + "." + (/mp4/.test(type) ? "mp4" : "webm")); toast("ok|" + t("rec.saved"));
     };
-    try { mr.start(1000); } catch { toast("warn|" + t("rec.unsup")); return null; }
+    try { mr.start(250); } catch { toast("warn|" + t("rec.unsup")); return null; }
     return r;
   },
   name(k, what) {
@@ -148,10 +162,18 @@ window.addEventListener("pagehide", () => { if (vc) vcEnd("hangup", true); });
 // The bar / strip / Stop button are the ones of the LAN stream (live.js earBar / earStop); this file only does the signaling.
 const EAR_MAX = 10 * 60e3;
 let earRtc = null;   // { k, id, c (RTC call), st: prep | ring | on, tell?, why? }
-async function earStartRtc() {
+async function earStartRtc(aud = "mic") {
   const k = cur;
   if (earRtc || vc || CAM.on() || !k) return;
-  const e = earBar(), au = $("#earAudio"), me = earRtc = { k, via: vcOk.via(k), id: vcId(), c: null, st: "prep", t0: 0 };
+  const e = earBar(), au = $("#earAudio"), adpcm = aud === "app" || aud === "both";
+  const me = earRtc = { k, via: vcOk.via(k), id: vcId(), c: null, st: "prep", t0: 0, aud };
+  const tag = $("#earTag"); if (tag) { tag.textContent = t("scr.a." + aud); tag.hidden = aud === "mic"; }
+  if (adpcm) {
+    if (earPl) earPl.stop();
+    earPl = audPlayer({ direct: false });
+    earPl.unlock();
+    const ms = earPl.stream(); if (ms && au) { au.srcObject = ms; try { au.play().catch(() => {}); } catch {} }
+  }
   earT = 0; e.style.display = "flex"; $("#earTxt").textContent = t("connecting");
   clearInterval(earStart.i);
   earStart.i = setInterval(() => {
@@ -163,11 +185,25 @@ async function earStartRtc() {
   try {
     const j = await vcApi(me, "/call?ice=1");
     if (earRtc !== me) return;
-    me.c = await RTC.open({ listen: true, ice: j.ice || [], remote: au,
-      onState: s => { if (earRtc !== me) return; if (s === "connected") { me.t0 = me.t0 || Date.now(); earT = earT || Date.now(); actSt.ear1 = { s: "done", t: Date.now() }; actPaint(); } else if (s === "failed") earRtcEnd(me, "failed", true); },
-      onMsg: m => { if (m && m.t === "bye") earRtcEnd(me, "kidEnd", false); } });
+    me.c = await RTC.open({ listen: true, aud, ice: j.ice || [], remote: adpcm ? null : au,
+      onBin: buf => {
+        if (earRtc !== me || !earPl) return;
+        if (earPl.playPacket(buf) && !earT) {
+          earT = Date.now();
+          const ms = earPl.stream(); if (ms && au) { if (au.srcObject !== ms) au.srcObject = ms; try { au.play().catch(() => {}); } catch {} }
+          lhPlaying(au); actSt.ear1 = { s: "done", t: Date.now() }; actPaint();
+        }
+      },
+      onState: s => { if (earRtc !== me) return; if (s === "connected") { me.t0 = me.t0 || Date.now(); if (!adpcm) { earT = earT || Date.now(); actSt.ear1 = { s: "done", t: Date.now() }; actPaint(); } } else if (s === "failed") earRtcEnd(me, "failed", true); },
+      onMsg: m => {
+        if (!m) return;
+        if (m.t === "bye") earRtcEnd(me, "kidEnd", false);
+        else if (m.t === "audSt" && !m.ok && m.err && !earT) $("#earTxt").textContent = tc("scr.ae.", m.err.replace(/ /g, "_"), m.err);
+      } });
     if (earRtc !== me) return me.c.close();
-    const r = await vcApi(me, "/call", "POST", { op: "offer", id: me.id, kind: "listen", sdp: me.c.sdp });
+    const body = { op: "offer", id: me.id, kind: "listen", sdp: me.c.sdp };
+    if (aud !== "mic") body.aud = aud;
+    const r = await vcApi(me, "/call", "POST", body);
     me.st = "ring";
     earRtcWait(me, r.call);
   } catch (err) { earRtcEnd(me, /busy/.test(String(err && (err.message || err))) ? "busy" : "failed", false); }
@@ -211,15 +247,19 @@ const CAM = (() => {   // one global: CAM.start(o), CAM.on() (call / listen refu
     if (!(await onlineNow.gate("cam"))) return;
     if (camRtc || cur !== k) return;
     const q = (() => { try { return localStorage.getItem("kg_cam_q") || "auto"; } catch { return "auto"; } })();
-    const me = camRtc = { k, via: vcOk.via(k), id: vcId(), c: null, st: "prep", t0: 0, back: o.cam === "back", snd: !!o.snd, q, mute: false, flip: false, fit: false, hud: true };
+    const aud = o.aud ? o.aud : (o.snd ? "mic" : "");
+    const me = camRtc = { k, via: vcOk.via(k), id: vcId(), c: null, st: "prep", t0: 0, back: o.cam === "back", snd: !!aud, aud, q, mute: false, flip: false, fit: false, hud: true, pl: null, audErr: "" };
+    if (aud === "app" || aud === "both") { me.pl = audPlayer({ direct: true }); me.pl.unlock(); }
     camShow(me);
     try {
       const j = await vcApi(me, "/call?ice=1");
       if (camRtc !== me) return;
-      me.c = await RTC.open({ cam: { back: me.back, snd: me.snd, q: me.q }, q: me.q, ice: j.ice || [], remote: $("#camVideo"),
+      me.c = await RTC.open({ cam: { back: me.back, snd: me.snd, aud: me.aud, q: me.q }, aud: me.aud, q: me.q, ice: j.ice || [], remote: $("#camVideo"),
+        onBin: buf => { if (camRtc === me && me.pl) me.pl.playPacket(buf); },
         onState: s => camState(me, s), onMsg: m => camMsg(me, m) });
       if (camRtc !== me) return me.c.close();
       const body = { op: "offer", id: me.id, kind: "cam", face: me.back ? "back" : "front", snd: me.snd, sdp: me.c.sdp };
+      if (me.aud) body.aud = me.aud;
       if (me.q === "hd" || me.q === "sd") body.q = me.q;
       const r = await vcApi(me, "/call", "POST", body);
       me.st = "ring"; camPaint();
@@ -250,12 +290,14 @@ const CAM = (() => {   // one global: CAM.start(o), CAM.on() (call / listen refu
   function camMsg(me, m) {
     if (camRtc !== me || !m) return;
     if (m.t === "bye") camEnd(me, "kidEnd", false);
+    else if (m.t === "audSt") { me.audErr = m.ok ? "" : (m.err || ""); camPaint(); }
     else if (m.t === "face") { me.flip = false; me.back = !!m.back; if (m.ok === false) toast("warn|" + t("cam.flipFail")); camPaint(); }
   }
   // why: hangup (me) | timeout | kidEnd | hidden | lost | failed | busy | old | a phone refusal ("off", "screen off", "no camera permission", ...)
   function camEnd(me, why, tell) {
     if (camRtc !== me) return;
     camRtc = null;
+    if (me.pl) { me.pl.stop(); me.pl = null; }
     if (me.rec) me.rec.stop();   // the part recorded so far is saved
     if (me.c) me.c.close();
     clearInterval(me.tick); clearTimeout(me.hid);
@@ -290,13 +332,15 @@ const CAM = (() => {   // one global: CAM.start(o), CAM.on() (call / listen refu
     el.querySelector("#camFlip").onclick = () => { if (camRtc !== me || me.st !== "on" || me.flip || !me.c) return; me.flip = true; me.c.send({ t: "flip" }); camPaint(); setTimeout(() => { if (me.flip) { me.flip = false; camPaint(); } }, 8000); };
     el.querySelector("#camQ").onclick = () => { if (camRtc !== me) return; const L = ["auto", "hd", "sd"]; me.q = L[(L.indexOf(me.q) + 1) % L.length]; try { localStorage.setItem("kg_cam_q", me.q); } catch {} if (me.st === "on" && me.c) me.c.send({ t: "q", v: me.q }); camPaint(); };
     const fq = el.querySelector("#camQ"); if (fq) { fq.textContent = t("scr.q." + (me.q || "auto")); fq.classList.toggle("on", me.q === "hd"); }
-    const sb = el.querySelector("#camSnd"); if (sb) sb.onclick = () => { me.mute = !me.mute; v.muted = me.mute; camPaint(); };
+    const sb = el.querySelector("#camSnd"); if (sb) sb.onclick = () => { me.mute = !me.mute; v.muted = me.mute; if (me.pl) me.pl.setMute(me.mute); camPaint(); };
     const rb = el.querySelector("#camRec");
     if (rb) rb.onclick = () => {
       if (camRtc !== me) return;
       if (me.rec) return me.rec.stop();
       if (me.st !== "on" || !v.srcObject) return;
-      me.rec = vrec.start(v.srcObject, vrec.name(me.k, "camera"), () => { me.rec = null; camPaint(); });
+      const audTracks = me.pl && me.pl.stream() ? me.pl.stream().getAudioTracks() : [];
+      const recStream = audTracks.length && v.srcObject instanceof MediaStream ? new MediaStream([...v.srcObject.getVideoTracks(), ...audTracks]) : v.srcObject;
+      me.rec = vrec.start(recStream, vrec.name(me.k, "camera"), () => { me.rec = null; camPaint(); });
       camPaint();
     };
     me.tick = setInterval(camPaint, 1000);
@@ -309,11 +353,22 @@ const CAM = (() => {   // one global: CAM.start(o), CAM.on() (call / listen refu
     const mm = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
     const st = me.st === "prep" ? t("cam.prep") : me.st === "ring" ? t("cam.ring") : me.st === "conn" ? t("call.conn") : me.st === "weak" ? t("call.weak")
       : t("cam.live", t(me.back ? "cam.back" : "cam.front"), mm(Date.now() - me.t0), mm(left)) + (me.flip ? " · " + t("cam.flipping") : "")
+        + (me.audErr ? " · " + tc("scr.ae.", me.audErr.replace(/ /g, "_"), me.audErr) : "")
         + (me.rec ? " · " + t("rec.on", vrec.mm(Date.now() - me.rec.t0)) : "");
     const s = el.querySelector("#camSt"); if (s.textContent !== st) s.textContent = st;
     const f = el.querySelector("#camFlip"); if (f) f.disabled = me.st !== "on" || me.flip;
     const rb = el.querySelector("#camRec");
-    if (rb) { rb.disabled = me.st !== "on" && !me.rec; rb.setAttribute("aria-pressed", String(!!me.rec)); rb.setAttribute("aria-label", t(me.rec ? "rec.stop" : "rec.start")); rb.classList.toggle("rec", !!me.rec); }
+    if (rb) {
+      rb.disabled = me.st !== "on" && !me.rec;
+      rb.setAttribute("aria-pressed", String(!!me.rec));
+      rb.setAttribute("aria-label", me.rec ? t("rec.on", vrec.mm(Date.now() - me.rec.t0)) : t("rec.start"));
+      rb.classList.toggle("rec", !!me.rec);
+      const rh = me.rec ? `${ic("square")} <span style="font-size:12px;font-weight:700">${vrec.mm(Date.now() - me.rec.t0)}</span>` : ic("circle");
+      if (rb.innerHTML !== rh) rb.innerHTML = rh;
+      rb.style.width = me.rec ? "auto" : "";
+      rb.style.padding = me.rec ? "0 12px" : "";
+      rb.style.gap = me.rec ? "5px" : "";
+    }
     const fq = el.querySelector("#camQ"); if (fq) { fq.textContent = t("scr.q." + (me.q || "auto")); fq.classList.toggle("on", me.q === "hd"); }
     const sb = el.querySelector("#camSnd");
     if (sb) { const h = ic(me.mute ? "mic-off" : "mic"); if (sb.innerHTML !== h) sb.innerHTML = h; sb.setAttribute("aria-pressed", String(me.mute)); sb.setAttribute("aria-label", t(me.mute ? "cam.sndOn" : "cam.sndOff")); }

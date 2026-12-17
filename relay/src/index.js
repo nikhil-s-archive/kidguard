@@ -18,7 +18,7 @@ const ICON_KEY = /^[0-9a-f]{64}$/;
 // video call (docs/protocol.md "Call"): the relay passes the two SDPs; sound and picture go phone <-> parent directly
 // (TURN only when the networks need it). Ring 45 s, a call ends by itself after 1 h, an ended one is kept 60 s.
 const CALL_RING = 45e3, CALL_MAX = 60 * 60e3, CALL_KEEP = 60e3, CALL_SDP = 16000, CALL_ID = /^[0-9a-f]{16}$/;
-const CALL_WHY = ["hangup", "decline", "busy", "timeout", "failed", "noperm", "nocam", "missed", "no mic permission", "notice blocked", "mic blocked", "mic failed", "ringing"];
+const CALL_WHY = ["hangup", "decline", "busy", "timeout", "failed", "noperm", "nocam", "missed", "no mic permission", "notice blocked", "mic blocked", "mic failed", "ringing", "unsupported", "audio failed", "need consent", "denied"];
 // "listen around" over the relay = the same call slot with kind "listen": the phone sends its mic only, nobody taps Answer,
 // the child gets the beep + notification (Listen.kt). Capped at 10 min like the LAN stream.
 const LISTEN_MAX = 10 * 60e3 + 15e3;
@@ -1316,7 +1316,7 @@ export class Kid {
     if (files) out.files = files;   // the phone then fetches them from /file
     if (this.deviceWant && now - this.deviceWant < 120e3) out.device = true;
     const call = await this.callNow(now);
-    if (call) out.call = { id: call.id, st: call.st, by: call.by, ...(call.kind ? { kind: call.kind } : {}), ...(call.kind === "cam" ? { face: call.face, snd: !!call.snd, ...(call.q ? { q: call.q } : {}) } : {}), ...(call.kind === "scr" && call.aud ? { aud: call.aud } : {}), ...(call.kind === "" && call.q ? { q: call.q } : {}), ...(call.st === "ring" ? { sdp: call.offer, ice: await this.iceServers(now) } : {}) };
+    if (call) out.call = { id: call.id, st: call.st, by: call.by, ...(call.kind ? { kind: call.kind } : {}), ...(call.kind === "cam" ? { face: call.face, snd: !!(call.snd || call.aud), ...(call.aud ? { aud: call.aud } : {}), ...(call.q ? { q: call.q } : {}) } : {}), ...(call.kind === "listen" && call.aud ? { aud: call.aud } : {}), ...(call.kind === "scr" && call.aud ? { aud: call.aud } : {}), ...(call.kind === "" && call.q ? { q: call.q } : {}), ...(call.st === "ring" ? { sdp: call.offer, ice: await this.iceServers(now) } : {}) };
     for (const [d, at] of this.lgdWant) { if (now - at < 120e3) { out.logday = d; break; } this.lgdWant.delete(d); }   // one day per sync
     const known = state || (await this.getK("state"));   // the phone omits state when unchanged
     const have = known && known.rules ? +known.rules.rev || 0 : 0;
@@ -1374,7 +1374,7 @@ export class Kid {
   async callRoute(req, url, phone, who, now) {
     let c = await this.callNow(now);
     // ring: the parent's offer (the phone takes it); on: the phone's answer (the parent takes it). An old shared token is both sides.
-    const view = (c) => c && { id: c.id, st: c.st, by: c.by, at: c.at, ...(c.kind ? { kind: c.kind } : {}), ...(c.kind === "cam" ? { face: c.face, snd: !!c.snd, ...(c.q ? { q: c.q } : {}) } : {}), ...(c.kind === "scr" && c.aud ? { aud: c.aud } : {}), ...(c.kind === "" && c.q ? { q: c.q } : {}), ...(c.st === "ring" ? { sdp: c.offer } : c.st === "on" ? { sdp: c.answer } : {}), ...(c.why ? { why: c.why } : {}) };
+    const view = (c) => c && { id: c.id, st: c.st, by: c.by, at: c.at, ...(c.kind ? { kind: c.kind } : {}), ...(c.kind === "cam" ? { face: c.face, snd: !!(c.snd || c.aud), ...(c.aud ? { aud: c.aud } : {}), ...(c.q ? { q: c.q } : {}) } : {}), ...(c.kind === "listen" && c.aud ? { aud: c.aud } : {}), ...(c.kind === "scr" && c.aud ? { aud: c.aud } : {}), ...(c.kind === "" && c.q ? { q: c.q } : {}), ...(c.st === "ring" ? { sdp: c.offer } : c.st === "on" ? { sdp: c.answer } : {}), ...(c.why ? { why: c.why } : {}) };
     if (req.method === "GET") {
       const q = url.searchParams, id = q.get("id");
       if (id && c && c.id === id && c.st === (q.get("st") || "")) {
@@ -1403,10 +1403,12 @@ export class Kid {
       }
       const kind = b.kind === "listen" || b.kind === "cam" || b.kind === "scr" ? b.kind : "";
       const q = b.q === "hd" || b.q === "sd" ? b.q : "";
+      const aud = b.aud === "mic" || b.aud === "app" || b.aud === "both" ? b.aud : (kind === "cam" && b.snd === true ? "mic" : "");
       c = await this.callSet({ id, st: "ring", by: who || "", at: now, offer: sdp, ...(kind ? { kind } : {}),
-        ...(kind === "cam" ? { face: b.face === "back" ? "back" : "front", snd: b.snd === true, ...(q ? { q } : {}) } : {}),
+        ...(kind === "cam" ? { face: b.face === "back" ? "back" : "front", snd: b.snd === true || !!aud, ...(aud ? { aud } : {}), ...(q ? { q } : {}) } : {}),
         ...(kind === "" && q ? { q } : {}),
-        ...(kind === "scr" && (b.aud === "mic" || b.aud === "app") ? { aud: b.aud } : {}) });
+        ...(kind === "listen" && aud ? { aud } : {}),
+        ...(kind === "scr" && aud ? { aud } : {}) });
       this.kickPhone(now);
       if (!this.phoneWs().length) this.ctx.waitUntil(this.wakeKid(now, this.seenNow(await this.s.get("seen")), "parent").catch(() => {}));
       return json({ call: view(c) });
@@ -1484,7 +1486,7 @@ export class Kid {
     ws.serializeAttachment({ par: 1, at: now });
     if (b.t === "stop") { try { ws.close(1000, "stop"); } catch {} return this.parGone(ws); }
     if (b.t === "in") { const o = inputOf(b.i, now); if (o && this.inputs.length < 50) this.queueInput(o); return; }
-    if (b.t === "live") this.phoneSay({ t: "live", live: true, ...(b.aud === "app" || b.aud === "mic" ? { aud: b.aud } : {}) });   // every 15 s: the phone stops on its own after 45 s without one
+    if (b.t === "live") this.phoneSay({ t: "live", live: true, ...(b.aud === "app" || b.aud === "mic" || b.aud === "both" ? { aud: b.aud } : {}) });   // every 15 s: the phone stops on its own after 45 s without one
   }
   parGone(ws) {
     if (this.parWs(ws).length || this.liveUntil > Date.now()) return;

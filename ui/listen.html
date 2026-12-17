@@ -4,7 +4,7 @@
      https://appassets.androidplatform.net/listen.html. It answers the parent's offer with the microphone only and sends nothing
      else. The child is told by Listen.kt (beep + ongoing notification). Not served by the LAN server or the relay.
      WebRTC in assets/rtc.js (shared with the call). Bridge: window.KG (ListenCall.kt). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self'">
 <title>KidGuard</title></head><body>
 <script src="/assets/rtc.js"></script>
 <script>
@@ -22,7 +22,7 @@ window.kgEnd = (why) => end(why || "hangup", false);   // the relay / the phone'
 (async () => {
   if (!O) return end("", false);
   try {
-    c = await RTC.open({ ice: O.ice, offer: O.sdp, listen: true,
+    c = await RTC.open({ ice: O.ice, offer: O.sdp, listen: true, aud: O.aud || "mic",
       onState: (s) => { if (s === "failed") end("failed", true); },
       onMsg: (m) => { if (m.t === "bye") end("hangup", false); } });
     if (over) return c.close();

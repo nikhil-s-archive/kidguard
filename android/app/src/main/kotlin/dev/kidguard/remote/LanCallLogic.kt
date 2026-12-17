@@ -17,7 +17,8 @@ object LanCallLogic {
     private val ID = Regex("^[0-9a-f]{16}$")
     // relay CALL_WHY + CAM_WHY: anything else is "hangup"
     private val WHY = setOf("hangup", "decline", "busy", "timeout", "failed", "noperm", "nocam", "missed", "no mic permission", "notice blocked",
-        "mic blocked", "mic failed", "ringing", "off", "no camera permission", "no such camera", "screen off", "cam blocked", "cam failed")
+        "mic blocked", "mic failed", "ringing", "off", "no camera permission", "no such camera", "screen off", "cam blocked", "cam failed",
+        "unsupported", "audio failed", "need consent", "denied")
 
     data class Slot(val id: String, val st: String, val by: String, val at: Long, val kind: String = "", val face: String = "front",
                     val snd: Boolean = false, val offer: String = "", val answer: String = "", val on: Long = 0, val why: String = "",
@@ -44,7 +45,11 @@ object LanCallLogic {
     fun view(s: Slot?): JSONObject? = s?.let {
         JSONObject().put("id", it.id).put("st", it.st).put("by", it.by).put("at", it.at).apply {
             if (it.kind.isNotEmpty()) put("kind", it.kind)
-            if (it.kind == "cam") put("face", it.face).put("snd", it.snd).apply { if (it.q.isNotEmpty()) put("q", it.q) }
+            if (it.kind == "cam") put("face", it.face).put("snd", it.snd || it.aud.isNotEmpty()).apply {
+                if (it.q.isNotEmpty()) put("q", it.q)
+                if (it.aud.isNotEmpty()) put("aud", it.aud)
+            }
+            if (it.kind == "listen" && it.aud.isNotEmpty()) put("aud", it.aud)
             if (it.kind == "scr" && it.aud.isNotEmpty()) put("aud", it.aud)
             if (it.kind.isEmpty() && it.q.isNotEmpty()) put("q", it.q)
             if (it.st == "ring") put("sdp", it.offer) else if (it.st == "on") put("sdp", it.answer)
@@ -76,10 +81,15 @@ object LanCallLogic {
                 if (c != null && c.id == id) return ok(c)   // a retried offer: same slot
                 val kind = b.optString("kind").takeIf { it == "listen" || it == "cam" || it == "scr" } ?: ""
                 if ((c != null && c.st != "end" && (c.kind != "scr" || kind == "scr")) || busy) return Out(c, 409, JSONObject().put("error", "busy").put("by", c?.by ?: ""))
-                val aud = if (kind == "scr") b.optString("aud").takeIf { it == "mic" || it == "app" } ?: "" else ""
+                val aud = when (kind) {
+                    "scr" -> b.optString("aud").takeIf { it == "mic" || it == "app" || it == "both" } ?: ""
+                    "listen" -> b.optString("aud").takeIf { it == "mic" || it == "app" || it == "both" } ?: ""
+                    "cam" -> b.optString("aud").takeIf { it == "mic" || it == "app" || it == "both" } ?: if (b.optBoolean("snd")) "mic" else ""
+                    else -> ""
+                }
                 val q = if (kind == "cam" || kind.isEmpty()) b.optString("q").takeIf { it == "hd" || it == "sd" } ?: "" else ""
                 val n = Slot(id, "ring", who.take(40), now, kind, if (b.optString("face") == "back") "back" else "front",
-                    kind == "cam" && b.optBoolean("snd"), offer = sdp, aud = aud, q = q)
+                    kind == "cam" && (b.optBoolean("snd") || aud.isNotEmpty()), offer = sdp, aud = aud, q = q)
                 return ok(n, tell = true)
             }
             "answer" -> {
