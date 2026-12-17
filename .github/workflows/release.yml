@@ -66,8 +66,22 @@ jobs:
             build/kidguard-home.apk.sha256
             build/kidguard-parent.apk.sha256
           )
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
-          else
-            gh release create "$TAG" "${ASSETS[@]}" --title "$TAG" --notes-file scripts/release-files.md
-          fi
+          for try in 1 2 3 4; do
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              break
+            fi
+            if gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file scripts/release-files.md; then
+              break
+            fi
+            [ "$try" -eq 4 ] && exit 1
+            echo "gh release create failed (attempt $try), retrying..."
+            sleep $((try * 5))
+          done
+          for try in 1 2 3 4; do
+            if gh release upload "$TAG" "${ASSETS[@]}" --clobber; then
+              exit 0
+            fi
+            [ "$try" -eq 4 ] && exit 1
+            echo "gh release upload failed (attempt $try), retrying..."
+            sleep $((try * 5))
+          done
