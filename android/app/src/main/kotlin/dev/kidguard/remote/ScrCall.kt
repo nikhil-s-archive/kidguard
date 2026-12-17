@@ -1,16 +1,12 @@
 package dev.kidguard
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.webkit.JavascriptInterface
-import android.webkit.PermissionRequest
-import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -25,8 +21,8 @@ import java.util.zip.CRC32
  * Direct P2P WebRTC live screen stream (`call.kind == "scr"`).
  * Reuses the `/call` signaling slot (relay or LAN) to open a direct DataChannel ("scr") from the phone's headless
  * WebView (ui/scr.html) to the parent's browser: adaptive HD/SD WebP frames go phone -> parent without waiting on
- * HTTP polls or relay hops, parent inputs return over the same channel, and optional audio streams alongside as either
- * a WebRTC Opus mic track (`aud = "mic"`) or Android 10+ internal playback ADPCM packets (`aud = "app"`).
+ * HTTP polls or relay hops, parent inputs return over the same channel, and optional audio streams alongside as
+ * compact 24 kHz IMA-ADPCM packets via [ScrAudio] (`aud = "app"` playback + on-call fallback, or `aud = "mic"`).
  */
 object ScrCall {
     private const val MAX_MS = 10 * 60_000L
@@ -36,7 +32,6 @@ object ScrCall {
     @Volatile private var app: Context? = null
     @Volatile private var audMode = ""
     @Volatile private var audErr = ""
-    @Volatile private var micFg = false
     private var web: WebView? = null
     private val main = Handler(Looper.getMainLooper())
     private val cap = Runnable { stop("timeout") }
@@ -79,20 +74,8 @@ object ScrCall {
 
     private fun prepareAudio(ctx: Context, mode: String) {
         audErr = ""
-        if (mode == "mic") {
-            ScrAudio.stop()
-            if (Ring.active) { audErr = "ringing"; audMode = ""; return }
-            if (MediaBusy.busy("scr")) { audErr = "busy"; audMode = ""; return }
-            if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED && !AutoGrant.micNow(ctx)) {
-                audErr = "no mic permission"; audMode = ""; return
-            }
-            val g = Guard.running
-            if (g != null && g.micForeground(true)) micFg = true
-            else if (g != null) { audErr = "mic blocked"; audMode = "" }
-        } else if (mode == "app") {
-            if (Build.VERSION.SDK_INT < 29) { audErr = "unsupported"; audMode = ""; return }
-            ScrAudio.start(ctx)
-        }
+        if (mode != "app" && mode != "mic") { audMode = ""; ScrAudio.stop(); return }
+        ScrAudio.start(ctx, mode)
     }
 
     private fun mark(id: String) { done = (done.split(' ').takeLast(4) + id).joinToString(" ") }
@@ -105,10 +88,6 @@ object ScrCall {
         mark(id)
         audMode = ""; audErr = ""
         ScrAudio.stop()
-        if (micFg) {
-            micFg = false
-            if (!Listen.active && !ListenCall.active) Guard.running?.micForeground(false)
-        }
         if (Build.VERSION.SDK_INT >= 30 && Proj.isOn()) Proj.stop(ctx)
         main.removeCallbacks(cap)
         main.post {
@@ -173,7 +152,7 @@ object ScrCall {
                             }
                             "/audio" -> {
                                 if (cur.isEmpty()) return WebResourceResponse("text/plain", "utf-8", 410, "gone", emptyMap(), null)
-                                val pkt = if (audMode == "app") ScrAudio.poll(150L) else ByteArray(0)
+                                val pkt = if (audMode == "app" || audMode == "mic") ScrAudio.pollNow() else ByteArray(0)
                                 val aErr = audErr.ifEmpty { ScrAudio.err }
                                 val headers = HashMap<String, String>(2)
                                 headers["Cache-Control"] = "no-store"
@@ -184,13 +163,6 @@ object ScrCall {
                         }
                     }
                     override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true
-                }
-                webChromeClient = object : WebChromeClient() {
-                    override fun onPermissionRequest(r: PermissionRequest) {
-                        val ok = r.origin.toString().trimEnd('/') == Call.ORIGIN && cur.isNotEmpty() && audMode == "mic" &&
-                            r.resources.all { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
-                        if (ok) r.grant(r.resources) else r.deny()
-                    }
                 }
             }
             web = w
@@ -218,11 +190,12 @@ object ScrCall {
                     audMode = ""; audErr = ""; ScrAudio.stop()
                     JSONObject().put("ok", true).put("mode", "off").toString()
                 }
-                "app" -> {
-                    if (audMode != "app" || !ScrAudio.active) {
-                        audMode = "app"; prepareAudio(ctx, "app")
+                "app", "mic" -> {
+                    if (audMode != mode || !ScrAudio.active) {
+                        audMode = mode; prepareAudio(ctx, mode)
                     }
-                    JSONObject().put("ok", audErr.isEmpty()).put("mode", audMode).put("err", audErr).toString()
+                    val e = audErr.ifEmpty { ScrAudio.err }
+                    JSONObject().put("ok", e.isEmpty()).put("mode", audMode).put("err", e).toString()
                 }
                 else -> JSONObject().put("ok", false).toString()
             }

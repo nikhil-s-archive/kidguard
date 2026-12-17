@@ -198,7 +198,7 @@ object LiveLogic {
             12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
         )
 
-        fun isSilent(pcm: ShortArray, len: Int, threshold: Int = 48): Boolean {
+        fun isSilent(pcm: ShortArray, len: Int, threshold: Int = 8): Boolean {
             for (i in 0 until minOf(len, pcm.size)) if (kotlin.math.abs(pcm[i].toInt()) >= threshold) return false
             return true
         }

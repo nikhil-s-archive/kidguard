@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -19,8 +20,11 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Audio capture for screen sharing across P2P WebRTC (`ScrCall`), Relay WebSocket (`Relay`), and LAN HTTP (`/screen-audio`):
- * - `mode == "app"` (Android 10+ / API 29+): internal playback audio via [AudioPlaybackCaptureConfiguration] + [MediaProjection].
- * - `mode == "mic"`: device microphone via [AudioRecord] (`MediaRecorder.AudioSource.MIC`).
+ * - `mode == "app"` (Android 10+ / API 29+): internal playback audio via [AudioPlaybackCaptureConfiguration] + [MediaProjection]
+ *   (media, games, alarms, notifications, VoIP usages). While on an active cellular/VoIP call where Android blocks
+ *   playback capture or no projection is held, falls back to concurrent mic (`VOICE_RECOGNITION` -> `MIC`) without altering `AudioManager.mode`.
+ * - `mode == "mic"`: device microphone via [AudioRecord] (`VOICE_RECOGNITION` while on a call, `MIC` otherwise) without
+ *   touching `AudioManager.mode` so ongoing phone/VoIP calls remain uninterrupted.
  * Encodes 20 ms 24 kHz mono PCM16 chunks as compact 4:1 IMA-ADPCM (`~12.2 KB/s`, skipping silence).
  */
 object ScrAudio {
@@ -52,11 +56,11 @@ object ScrAudio {
         worker?.interrupt()
         worker = null
         queue.clear()
-        if (micFg) {
-            micFg = false
-            if (!Listen.active && !ListenCall.active) Guard.running?.micForeground(false)
-        }
+        dropMicFg()
     }
+
+    /** Returns the next queued ADPCM packet immediately without blocking, or an empty array. */
+    fun pollNow(): ByteArray = if (!active) ByteArray(0) else queue.poll() ?: ByteArray(0)
 
     /** Blocks briefly for the next ADPCM packet, or returns empty array on silence / waiting. */
     fun poll(waitMs: Long = 150L): ByteArray =
@@ -81,36 +85,78 @@ object ScrAudio {
         }
     }
 
+    private fun onCall(ctx: Context): Boolean {
+        val m = runCatching { ctx.getSystemService(AudioManager::class.java)?.mode }.getOrNull() ?: return false
+        return m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_IN_COMMUNICATION || m == AudioManager.MODE_RINGTONE
+    }
+
+    private fun ensureMicFg(): Boolean {
+        if (micFg) return true
+        val g = Guard.running ?: return true
+        return if (g.micForeground(true)) { micFg = true; true } else false
+    }
+
+    private fun dropMicFg() {
+        if (!micFg) return
+        micFg = false
+        if (!Listen.active && !ListenCall.active) Guard.running?.micForeground(false)
+    }
+
     private fun loop(ctx: Context, m: String) {
-        if (m == "app" && Build.VERSION.SDK_INT < 29) { err = "unsupported"; active = false; return }
+        if (m == "app" && Build.VERSION.SDK_INT < 29 && !onCall(ctx)) { err = "unsupported"; active = false; return }
         if (m == "mic" && Ring.active) { err = "ringing"; active = false; return }
         if (m == "mic" && MediaBusy.busy("scr")) { err = "busy"; active = false; return }
         if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED && !AutoGrant.micNow(ctx)) {
             err = "no mic permission"; active = false; return
         }
-        if (m == "mic") {
-            val g = Guard.running
-            if (g != null && g.micForeground(true)) micFg = true
-            else if (g != null) { err = "mic blocked"; active = false; return }
-        }
+        if (m == "mic" && !ensureMicFg()) { err = "mic blocked"; active = false; return }
         try {
             while (active) {
                 if (m == "app") {
-                    val mp = Proj.ensure(ctx)
-                    if (mp == null) {
-                        err = Proj.err.ifEmpty { "need consent" }
-                        Thread.sleep(350)
-                        continue
+                    val calling = onCall(ctx)
+                    if (!calling && Build.VERSION.SDK_INT < 29) { err = "unsupported"; active = false; return }
+                    if (!calling && Build.VERSION.SDK_INT >= 29) {
+                        dropMicFg()
+                        val mp = Proj.ensure(ctx)
+                        if (mp == null) {
+                            err = Proj.err.ifEmpty { "need consent" }
+                            Thread.sleep(350)
+                            continue
+                        }
+                        err = ""
+                        captureLoop(ctx, mp)
+                    } else {
+                        // On a call: try existing playback capture briefly if held, then fall back to concurrent mic without disrupting the call
+                        var capturedPlayback = false
+                        if (calling && Build.VERSION.SDK_INT >= 29 && Proj.isOn()) {
+                            val mp = Proj.projection()
+                            if (mp != null) {
+                                err = ""
+                                capturedPlayback = captureLoop(ctx, mp) == ReadEnd.STOPPED
+                            }
+                        }
+                        if (active && !capturedPlayback) {
+                            if (Ring.active) { err = "ringing"; Thread.sleep(350); continue }
+                            if (MediaBusy.busy("scr")) { err = "busy"; Thread.sleep(350); continue }
+                            if (!ensureMicFg()) { err = "mic blocked"; Thread.sleep(350); continue }
+                            err = ""
+                            captureMic(onCallNow = true) { onCall(ctx) && !Ring.active && !MediaBusy.busy("scr") }
+                            if (active && !onCall(ctx)) {
+                                dropMicFg()
+                                continue
+                            }
+                        }
                     }
-                    err = ""
-                    captureLoop(appProjection = mp)
                 } else {
+                    if (Ring.active) { err = "ringing"; Thread.sleep(350); continue }
+                    if (MediaBusy.busy("scr")) { err = "busy"; Thread.sleep(350); continue }
+                    if (!ensureMicFg()) { err = "mic blocked"; active = false; return }
                     err = ""
-                    captureMic()
+                    captureMic(onCallNow = onCall(ctx)) { !Ring.active && !MediaBusy.busy("scr") }
                 }
                 if (!active) break
-                err = "audio stalled"
-                Thread.sleep(400)
+                if (err.isEmpty()) err = "audio stalled"
+                Thread.sleep(300)
             }
         } catch (_: InterruptedException) {
         } catch (e: Throwable) {
@@ -118,20 +164,24 @@ object ScrAudio {
             err = if (m == "mic") "mic failed" else "audio failed"
         } finally {
             active = false
-            if (micFg) {
-                micFg = false
-                if (!Listen.active && !ListenCall.active) Guard.running?.micForeground(false)
-            }
+            dropMicFg()
         }
     }
 
+    private enum class ReadEnd { STOPPED, CALL_SILENT, ERROR }
+
     @SuppressLint("MissingPermission")
     @TargetApi(29)
-    private fun captureLoop(appProjection: MediaProjection) {
+    private fun captureLoop(ctx: Context, appProjection: MediaProjection): ReadEnd {
         val cfg = AudioPlaybackCaptureConfiguration.Builder(appProjection)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .addMatchingUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .addMatchingUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING)
+            .addMatchingUsage(AudioAttributes.USAGE_ALARM)
+            .addMatchingUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
             .build()
         val fmt = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -145,31 +195,59 @@ object ScrAudio {
             .setBufferSizeInBytes(minBuf * 2)
             .setAudioPlaybackCaptureConfig(cfg)
             .build()
-        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); err = "audio failed"; return }
-        pumpFromRecord(rec) { Proj.touch(); Proj.isOn() }
+        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); err = "audio failed"; return ReadEnd.ERROR }
+        return pumpFromRecord(rec, callSilenceLimit = { if (onCall(ctx)) 45 else 0 }) { Proj.touch(); Proj.isOn() }
     }
 
     @SuppressLint("MissingPermission")
-    private fun captureMic() {
+    private fun captureMic(onCallNow: Boolean, keepGoing: () -> Boolean) {
         val minBuf = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             .coerceAtLeast(SAMPLES * 4)
-        val rec = AudioRecord(MediaRecorder.AudioSource.MIC, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
-        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); err = "mic failed"; return }
-        pumpFromRecord(rec) { !Ring.active }
+        val sources = if (onCallNow) {
+            intArrayOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.CAMCORDER)
+        } else {
+            intArrayOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.CAMCORDER)
+        }
+        for (src in sources) {
+            if (!active || !keepGoing()) return
+            val rec = runCatching {
+                AudioRecord(src, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
+            }.getOrNull() ?: continue
+            if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); continue }
+            val end = pumpFromRecord(rec, callSilenceLimit = { 0 }, keepGoing = keepGoing)
+            if (end != ReadEnd.ERROR || !active || !keepGoing()) return
+        }
+        err = "mic failed"
     }
 
-    private fun pumpFromRecord(rec: AudioRecord, keepGoing: () -> Boolean) {
+    private fun pumpFromRecord(rec: AudioRecord, callSilenceLimit: () -> Int, keepGoing: () -> Boolean): ReadEnd {
         val pcm = ShortArray(SAMPLES)
         val adpcmState = IntArray(2)
+        var silentCallFrames = 0
+        var zeroReads = 0
         try {
             rec.startRecording()
             while (active && keepGoing()) {
                 val n = rec.read(pcm, 0, SAMPLES)
-                if (n <= 0) { if (n < 0) break; continue }
-                if (LiveLogic.Adpcm.isSilent(pcm, n)) continue
+                if (n < 0) return ReadEnd.ERROR
+                if (n == 0) {
+                    if (++zeroReads >= 25) return ReadEnd.ERROR
+                    continue
+                }
+                zeroReads = 0
+                if (LiveLogic.Adpcm.isSilent(pcm, n)) {
+                    val lim = callSilenceLimit()
+                    if (lim > 0 && ++silentCallFrames >= lim) return ReadEnd.CALL_SILENT
+                    continue
+                }
+                silentCallFrames = 0
+                if (err.isNotEmpty()) err = ""
                 val pkt = LiveLogic.audioFrame(RATE, LiveLogic.Adpcm.encode(pcm, n, adpcmState))
                 while (!queue.offer(pkt) && active) queue.poll()
             }
+            return ReadEnd.STOPPED
+        } catch (_: Throwable) {
+            return ReadEnd.ERROR
         } finally {
             runCatching { rec.stop() }
             runCatching { rec.release() }

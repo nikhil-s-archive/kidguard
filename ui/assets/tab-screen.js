@@ -53,7 +53,7 @@ scr.recToggle = async () => {
   const cv = document.createElement("canvas"); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
   const cx = cv.getContext("2d"); cx.drawImage(img, 0, 0);
   const vs = cv.captureStream(24);
-  const audTracks = scr.aud === "app" && scr.aDest ? scr.aDest.stream.getAudioTracks() : scr.aud === "mic" && scr.aSt ? scr.aSt.getAudioTracks() : [];
+  const audTracks = scr.aud !== "off" && scr.aDest ? scr.aDest.stream.getAudioTracks() : scr.aud === "mic" && scr.aSt ? scr.aSt.getAudioTracks() : [];
   const stream = audTracks.length ? new MediaStream([...vs.getVideoTracks(), ...audTracks]) : vs;
   const r = vrec.start(stream, vrec.name(cur, "screen"), () => { if (scr.rec === o) scr.rec = null; clearInterval(o.tick); scr.recBtn(); });
   if (!r) return;
@@ -97,26 +97,30 @@ scr.audUnlock = () => {
   if (!AC) return;
   if (!scr.aCtx) {
     try {
-      const ctx = new AC({ sampleRate: 24000 });
-      const gain = ctx.createGain(), dest = ctx.createMediaStreamDestination();
-      gain.connect(ctx.destination); gain.connect(dest);
+      const ctx = new AC();
+      const gain = ctx.createGain();
+      gain.gain.value = 1;
+      gain.connect(ctx.destination);
+      let dest = null;
+      try { dest = ctx.createMediaStreamDestination(); gain.connect(dest); } catch {}
       scr.aCtx = ctx; scr.aGain = gain; scr.aDest = dest; scr.aNext = 0;
     } catch { return; }
   }
   if (scr.aCtx && scr.aCtx.state === "suspended") try { scr.aCtx.resume().catch(() => {}); } catch {}
 };
 scr.audPlay = (rate, d) => {
-  if (scr.aud !== "app") return;
+  if (scr.aud === "off") return;
   scr.audUnlock();
   const ctx = scr.aCtx, pcm = scr.adpcm(d);
   if (!ctx || !pcm || !pcm.length) return;
   try {
     const ab = ctx.createBuffer(1, pcm.length, rate || 24000);
-    ab.copyToChannel(pcm, 0);
+    if (ab.copyToChannel) ab.copyToChannel(pcm, 0);
+    else ab.getChannelData(0).set(pcm);
     const src = ctx.createBufferSource();
     src.buffer = ab; src.connect(scr.aGain);
     const now = ctx.currentTime;
-    if (!scr.aNext || scr.aNext < now || scr.aNext - now > 0.25) scr.aNext = now + 0.045;
+    if (!scr.aNext || scr.aNext < now || scr.aNext - now > 0.25) scr.aNext = now + 0.04;
     src.start(scr.aNext);
     scr.aNext += ab.duration;
   } catch {}
@@ -175,15 +179,13 @@ scr.setAud = m => {
   scr.aud = m; scr.audErr = ""; actAt = Date.now();
   if (scr.aAc) { try { scr.aAc.abort(); } catch {} scr.aAc = null; }
   if (m === "off") scr.audStop();
-  else if (m === "mic") {
-    if (scr.aCtx && (!scr.dc || scr.dc.readyState === "open") && cur && cur.via !== "lan") { try { scr.aCtx.close(); } catch {} scr.aCtx = null; scr.aGain = null; scr.aDest = null; }
-  } else {
+  else if (m !== "mic") {
     scr.aSt = null;
     const au = $("#s-aud"); if (au) { try { au.pause(); } catch {} au.srcObject = null; }
   }
   screenCtl();
   if (scr.on !== cur) return;
-  const needMicSwap = m === "mic" || prev === "mic";
+  const needMicSwap = (m === "mic" || prev === "mic") && !scr.dcMic && !!(scr.aSt || (cur && kidOld("0.9.105")));
   if (!needMicSwap && scr.dc && scr.dc.readyState === "open") {
     try { scr.dc.send(JSON.stringify({ t: "aud", v: m })); return; } catch {}
   }
@@ -206,7 +208,7 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
   if (scr.noP2p === k.id || !st || !st.scrRtc || typeof RTCPeerConnection !== "function" || typeof vcOk !== "function" || !vcOk(k)) return;
   if ((typeof vc !== "undefined" && vc) || (typeof earRtc !== "undefined" && earRtc) || (typeof CAM !== "undefined" && CAM.on())) return;
   const me = { k, via: vcOk.via(k), id: vcId() };
-  scr.p2p = me;
+  scr.p2p = me; scr.dcMic = false;
   let up = false, idleT = null;
   const fail = (mark) => {
     clearInterval(idleT);
@@ -233,7 +235,7 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
       if (!alive() || scr.p2p !== me) return scr.p2pStop(true);
       try {
         if (scr.q !== "auto") dc.send(JSON.stringify({ t: "q", v: scr.q }));
-        if (scr.aud === "app") dc.send(JSON.stringify({ t: "aud", v: "app" }));
+        if (scr.aud === "app" || scr.aud === "mic") dc.send(JSON.stringify({ t: "aud", v: scr.aud }));
       } catch {}
       idleT = setInterval(() => { if (!alive() || idle()) scr.p2pStop(true); }, 5000);
     };
@@ -243,7 +245,8 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
         try {
           const m = JSON.parse(e.data);
           if (m.t === "bye") { clearInterval(idleT); scr.p2pStop(false); }
-          else if (m.t === "audSt") { scr.audErr = m.ok ? "" : (m.err || ""); screenCtl(); }
+          else if (m.t === "caps") { scr.dcMic = Array.isArray(m.aud) && m.aud.includes("mic"); }
+          else if (m.t === "audSt") { if (m.mode === "mic") scr.dcMic = true; scr.audErr = m.ok ? "" : (m.err || ""); screenCtl(); }
         } catch {}
         return;
       }
@@ -322,6 +325,7 @@ scr.sock = (k, gen, alive, idle) => {
 };
 function screenStart() {
   if (!cur || document.hidden || scr.on !== cur) return screenCtl();
+  if (scr.aud !== "off") scr.audUnlock();
   const gen = ++scr.gen, k = cur; clearInterval(scr.liveT);
   scr.p2pStop(true);
   // a redraw of the tab (state changed) is not somebody watching: stay paused until a tap / key (they move actAt)
