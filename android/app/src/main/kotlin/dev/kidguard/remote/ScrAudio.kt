@@ -17,6 +17,7 @@ import android.util.Log
 import java.io.OutputStream
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Shared ADPCM audio capture for screen cast, listen-around, and live camera:
@@ -223,12 +224,12 @@ object ScrAudio {
     /** Mixes concurrent internal playback PCM into mic capture when API >= 29 and [MediaProjection] is available. */
     private fun captureBoth(ctx: Context, busyTag: String) {
         val mixQueue = ArrayBlockingQueue<ShortArray>(8)
-        @Volatile var mixOn = false
+        val mixOn = AtomicBoolean(false)
         var mixThread: Thread? = null
         var lastEnsure = 0L
 
         fun ensurePlaybackMix() {
-            if (Build.VERSION.SDK_INT < 29 || mixOn || !active) return
+            if (Build.VERSION.SDK_INT < 29 || mixOn.get() || !active) return
             val calling = onCall(ctx)
             val mp = if (Proj.isOn()) Proj.projection() else if (!calling && Proj.state != "denied") {
                 val now = System.currentTimeMillis()
@@ -236,14 +237,14 @@ object ScrAudio {
             } else null
             if (mp == null) return
             val appRec = openPlaybackRecord(mp) ?: return
-            mixOn = true
+            mixOn.set(true)
             mixThread = Thread({
                 val pcm = ShortArray(SAMPLES)
                 var silentCall = 0
                 var zeroReads = 0
                 try {
                     appRec.startRecording()
-                    while (active && mixOn && Proj.isOn() && !Ring.active) {
+                    while (active && mixOn.get() && Proj.isOn() && !Ring.active) {
                         val n = appRec.read(pcm, 0, SAMPLES)
                         if (n < 0) break
                         if (n == 0) { if (++zeroReads >= 25) break; continue }
@@ -255,11 +256,11 @@ object ScrAudio {
                         }
                         silentCall = 0
                         val copy = pcm.copyOf(n)
-                        while (!mixQueue.offer(copy) && active && mixOn) mixQueue.poll()
+                        while (!mixQueue.offer(copy) && active && mixOn.get()) mixQueue.poll()
                     }
                 } catch (_: Throwable) {
                 } finally {
-                    mixOn = false
+                    mixOn.set(false)
                     mixQueue.clear()
                     runCatching { appRec.stop() }
                     runCatching { appRec.release() }
@@ -273,7 +274,7 @@ object ScrAudio {
                 !Ring.active && !MediaBusy.busy(busyTag)
             }
         } finally {
-            mixOn = false
+            mixOn.set(false)
             mixThread?.interrupt()
             mixQueue.clear()
         }
