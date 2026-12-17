@@ -19,7 +19,6 @@ class NotifGateTest {
         val ONE_SHOT = mapOf(
             "HomeWidgetsTimer.notifyDone" to "timer alarm: one per finished timer (TimerReceiver checks endAt)",
             "Files.notifyKid" to "one per received file (own id)",
-            "Snap.tell" to "one per photo the parent takes: only shown when showWatching is on",
         )
     }
 
