@@ -117,7 +117,7 @@ L.en = {
   "fx.cancel": "Cancel", "fx.retry": "Retry", "fx.dismiss": "Remove from the list", "fx.get": "Download", "fx.getting": "Downloading {0}%", "fx.getWait": "Waiting for the phone to upload…", "fx.got": "Downloaded",
   "fx.del": "Delete", "fx.delInAsk": "Delete \"{0}\" from the kid's phone?", "fx.delOutAsk": "Delete \"{0}\" from the shared folder?", "fx.deleted": "Deleted", "fx.delQueued": "Delete sent",
   "fx.inst": "Install / Update", "fx.instAsk": "Install or update \"{0}\" on the kid's phone?", "fx.instSent": "Install sent",
-  "app.hide": "Hide on phone", "unhide": "Unhide", "f.hidden": "Hidden",
+  "app.hide": "Hide on phone", "unhide": "Unhide",
   "bulk.hide": "Hide {0} apps on the phone?", "bulk.hideDone": "Hidden {0} apps",
   "bulk.unhide": "Show {0} apps on the phone?", "bulk.unhideDone": "Shown {0} apps",
   "hm.camAudio": "Camera + Audio", "hm.notifN": "{0} notifications",

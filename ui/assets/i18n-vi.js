@@ -121,7 +121,7 @@ L.vi = {
   "fx.cancel": "Huỷ", "fx.retry": "Thử lại", "fx.dismiss": "Bỏ khỏi danh sách", "fx.get": "Tải về", "fx.getting": "Đang tải {0}%", "fx.getWait": "Chờ máy con gửi lên relay…", "fx.got": "Đã tải",
   "fx.del": "Xoá", "fx.delInAsk": "Xoá \"{0}\" khỏi máy con?", "fx.delOutAsk": "Xoá \"{0}\" khỏi thư mục chung?", "fx.deleted": "Đã xoá", "fx.delQueued": "Đã gửi lệnh xoá",
   "fx.inst": "Cài / Cập nhật", "fx.instAsk": "Cài hoặc cập nhật \"{0}\" trên máy con?", "fx.instSent": "Đã gửi lệnh cài đặt",
-  "app.hide": "Ẩn khỏi máy", "unhide": "Hiện lại", "f.hidden": "Đang ẩn",
+  "app.hide": "Ẩn khỏi máy", "unhide": "Hiện lại",
   "bulk.hide": "Ẩn {0} ứng dụng khỏi máy con?", "bulk.hideDone": "Đã ẩn {0} ứng dụng",
   "bulk.unhide": "Hiện lại {0} ứng dụng trên máy con?", "bulk.unhideDone": "Đã hiện lại {0} ứng dụng",
   "hm.camAudio": "Camera + Âm thanh", "hm.notifN": "{0} thông báo",
