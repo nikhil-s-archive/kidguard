@@ -383,8 +383,6 @@ class Relay(private val g: Guard) {
     @Volatile private var liveCodec = "jpeg"
     private val inputRun = java.util.concurrent.Executors.newSingleThreadExecutor()
 
-    fun wantsProj(): Boolean = liveOn.get() && liveSmooth
-
     private fun liveLoop(base: String, rid: String, token: String) {
         if (liveWs && ws.open && wsLiveLoop()) return
         val end = System.currentTimeMillis() + 10 * 60_000L
@@ -438,7 +436,7 @@ class Relay(private val g: Guard) {
         var txPendingJpeg: ByteArray? = null
         var txAwaitingKey = true
         var txQueuedBytes = 0L
-        @Volatile var txAlive = true
+        val txAlive = java.util.concurrent.atomic.AtomicBoolean(true)
         val h264Tag = "relay-ws"
 
         fun queuedBytesNow(): Long = synchronized(txLock) { txQueuedBytes }
@@ -472,12 +470,12 @@ class Relay(private val g: Guard) {
         }
 
         val txThread = Thread({
-            while (txAlive && !liveStop && ws.open) {
+            while (txAlive.get() && !liveStop && ws.open) {
                 val pkt: ByteArray = synchronized(txLock) {
-                    while (txAlive && !liveStop && txQueue.isEmpty() && txPendingJpeg == null) {
+                    while (txAlive.get() && !liveStop && txQueue.isEmpty() && txPendingJpeg == null) {
                         txLock.wait(250)
                     }
-                    if (!txAlive || liveStop) return@Thread
+                    if (!txAlive.get() || liveStop) return@Thread
                     val h = txQueue.removeFirstOrNull()
                     if (h != null) {
                         txQueuedBytes = (txQueuedBytes - h.first.size).coerceAtLeast(0L)
@@ -513,6 +511,7 @@ class Relay(private val g: Guard) {
         }
         fun syncSmooth(on: Boolean) {
             liveSmooth = on
+            liveProjWanted = on && !liveStop
             if (on && android.os.Build.VERSION.SDK_INT >= 30 && !Proj.isOn() && Proj.state != "denied") Proj.ensure(g)
             else if (!on && android.os.Build.VERSION.SDK_INT >= 30 && Proj.isOn() && (!ScrAudio.active || ScrAudio.mode == "mic")) {
                 ProjH264.stop(h264Tag)
@@ -601,7 +600,8 @@ class Relay(private val g: Guard) {
                 if (wait > 0) Thread.sleep(wait)
             }
         } finally {
-            txAlive = false
+            txAlive.set(false)
+            liveProjWanted = false
             synchronized(txLock) { txLock.notifyAll() }
             runCatching { txThread.interrupt() }
             ProjH264.stop(h264Tag)
@@ -610,6 +610,8 @@ class Relay(private val g: Guard) {
     }
 
     companion object {
+        @Volatile private var liveProjWanted = false
+        fun wantsProj(): Boolean = liveProjWanted
         /** Wakelock cap for one sync (HTTP 10 s connect + 15 s read, socket connect): released as soon as the sync ends. */
         private const val WAKE_MS = 60_000L
         /** Release (C8): asks the worker to delete everything it keeps for [rid] (`POST /c/<id>/forget`, kid token). Blocking, short timeouts; false = not done. */
