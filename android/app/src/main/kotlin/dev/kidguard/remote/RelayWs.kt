@@ -25,8 +25,8 @@ import javax.net.ssl.SSLSocketFactory
  * Any failure closes the socket; Relay.kt then falls back to HTTP polling and reconnects later.
  */
 class RelayWs(private val onKick: () -> Unit) {
-    /** Screen view over the socket (0.9.61): {"t":"live","live":bool,"aud":...} from the worker / {"t":"in","inputs":[...]} (parent taps). */
-    @Volatile var onLive: ((Boolean, String) -> Unit)? = null
+    /** Screen view over the socket (0.9.61): {"t":"live","live":bool,"aud":...,"smooth":bool} from the worker / {"t":"in","inputs":[...]} (parent taps). */
+    @Volatile var onLive: ((Boolean, String, Boolean) -> Unit)? = null
     @Volatile var onInputs: ((org.json.JSONArray) -> Unit)? = null
     @Volatile private var sock: Socket? = null
     @Volatile private var out: OutputStream? = null
@@ -118,7 +118,7 @@ class RelayWs(private val onKick: () -> Unit) {
                         when (j.optString("t")) {
                             "kick" -> onKick()
                             "sync" -> if (j.optInt("n") == waiting) replies.offer(j)
-                            "live" -> onLive?.invoke(j.optBoolean("live"), j.optString("aud"))
+                            "live" -> onLive?.invoke(j.optBoolean("live"), j.optString("aud"), j.optBoolean("smooth"))
                             "in" -> j.optJSONArray("inputs")?.let { a -> onInputs?.invoke(a) }
                         }
                     }

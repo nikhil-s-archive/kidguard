@@ -87,6 +87,8 @@ class LanCallLogicTest {
         assertEquals("both", LanCallLogic.view(l.slot)!!.getString("aud"))
         val c = LanCallLogic.post(null, offer(id2, "cam").put("aud", "both"), false, "", false, 20)
         assertEquals("both", c.slot!!.aud); assertTrue(c.slot!!.snd)
-        assertEquals("both", LanCallLogic.post(null, offer(id2, "scr").put("aud", "both"), false, "", false, 30).slot!!.aud)
+        val sOff = LanCallLogic.post(null, offer(id2, "scr").put("aud", "both").put("smooth", true), false, "", false, 30).slot!!
+        assertEquals("both", sOff.aud); assertTrue(sOff.smooth)
+        assertTrue(LanCallLogic.view(sOff)!!.getBoolean("smooth"))
     }
 }

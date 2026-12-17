@@ -20,9 +20,9 @@ import java.util.zip.CRC32
 /**
  * Direct P2P WebRTC live screen stream (`call.kind == "scr"`).
  * Reuses the `/call` signaling slot (relay or LAN) to open a direct DataChannel ("scr") from the phone's headless
- * WebView (ui/scr.html) to the parent's browser: adaptive HD/SD WebP frames go phone -> parent without waiting on
- * HTTP polls or relay hops, parent inputs return over the same channel, and optional audio streams alongside as
- * compact 24 kHz IMA-ADPCM packets via [ScrAudio] (`aud = "app"` playback + on-call fallback, `"mic"`, or `"both"` playback + mic).
+ * WebView (ui/scr.html) to the parent's browser: adaptive HD/SD JPEG frames go phone -> parent from a background
+ * capture worker (non-blocking `/frame`), parent inputs return over the same channel, optional audio streams via
+ * [ScrAudio], and optional `smooth` mode requests `MediaProjection` (~30 FPS) on Android 11+.
  */
 object ScrCall {
     private const val MAX_MS = 10 * 60_000L
@@ -32,17 +32,28 @@ object ScrCall {
     @Volatile private var app: Context? = null
     @Volatile private var audMode = ""
     @Volatile private var audErr = ""
+    @Volatile private var smooth = false
+    @Volatile private var curQ = "auto"
+    @Volatile private var curBuf = 0L
+    @Volatile private var capThread: Thread? = null
+    private var lastEnsureSmooth = 0L
     private var web: WebView? = null
     private val main = Handler(Looper.getMainLooper())
     private val cap = Runnable { stop("timeout") }
     private val inputRun = Executors.newSingleThreadExecutor { Thread(it, "scr-in").apply { isDaemon = true } }
     private val frameLock = Object()
+    private val pktLock = Object()
+    private var pendingPkt: ByteArray? = null
+    private var pendingBusy = false
     private var lastSig = -1L
     private var lastAt = 0L
     private var lastErr = ""
     private var lastQ = ""
+    private var lastFrameRef: Acc.Frame? = null
+    private var lastRawPkt: ByteArray = ByteArray(0)
 
     val active get() = cur.isNotEmpty()
+    fun wantsProj(): Boolean = cur.isNotEmpty() && smooth
 
     /** From [Call.fromRelay] when `call.kind == "scr"`. */
     fun fromRelay(g: Guard, c: JSONObject, base: String, rid: String, token: String) {
@@ -58,8 +69,12 @@ object ScrCall {
                 }
                 val aud = c.optString("aud").takeIf { it == "mic" || it == "app" || it == "both" } ?: ""
                 cur = id; offer = c; app = g.applicationContext; audMode = aud; audErr = ""
-                synchronized(frameLock) { lastSig = -1L; lastAt = 0L; lastErr = ""; lastQ = "" }
+                smooth = c.optBoolean("smooth")
+                curQ = "auto"; curBuf = 0L; lastEnsureSmooth = 0L
+                synchronized(frameLock) { lastSig = -1L; lastAt = 0L; lastErr = ""; lastQ = ""; lastFrameRef = null; lastRawPkt = ByteArray(0) }
+                synchronized(pktLock) { pendingPkt = null; pendingBusy = false }
                 main.postDelayed(cap, MAX_MS)
+                startCapLoop(g.applicationContext, id)
                 if (aud.isEmpty()) main.post { startWeb(g.applicationContext) }
                 else Thread({
                     if (id == cur) {
@@ -86,7 +101,10 @@ object ScrCall {
         val id = synchronized(this) { val i = cur; cur = ""; i }
         if (id.isEmpty()) return
         mark(id)
-        audMode = ""; audErr = ""
+        audMode = ""; audErr = ""; smooth = false
+        capThread?.interrupt(); capThread = null
+        synchronized(pktLock) { pendingPkt = null; pendingBusy = false }
+        synchronized(frameLock) { lastFrameRef = null; lastRawPkt = ByteArray(0) }
         ScrAudio.stop()
         if (Build.VERSION.SDK_INT >= 30 && Proj.isOn()) Proj.stop(ctx)
         main.removeCallbacks(cap)
@@ -101,26 +119,57 @@ object ScrCall {
         Acc.stopViewing(ctx)
     }
 
-    /** Captures one adaptive WebP frame for the P2P DataChannel, skipping unchanged frames until [LiveLogic.RESEND_MS]. */
+    /** Captures one adaptive JPEG frame for the P2P DataChannel, skipping unchanged references without re-hashing CRC32. */
     private fun nextPacket(qMode: String, bufBytes: Long): ByteArray {
         val p = LiveLogic.scrProfile(qMode, bufBytes)
-        val f = Acc.captureCapped(p.maxSide, p.quality, webp = true, p.maxBytes)
+        val f = Acc.captureCapped(p.maxSide, p.quality, webp = false, p.maxBytes)
         val now = System.currentTimeMillis()
         synchronized(frameLock) {
             if (f != null) {
+                if (f === lastFrameRef && qMode == lastQ) {
+                    if (!LiveLogic.send(false, now - lastAt)) return ByteArray(0)
+                    lastAt = now
+                    return lastRawPkt
+                }
                 val crc = CRC32().apply { update(f.jpeg) }.value
                 val qChanged = qMode != lastQ
-                if (!LiveLogic.send(crc != lastSig || qChanged, now - lastAt)) return ByteArray(0)
+                if (!LiveLogic.send(crc != lastSig || qChanged, now - lastAt)) {
+                    lastFrameRef = f
+                    return ByteArray(0)
+                }
+                val pkt = LiveLogic.wsFrame(f.w, f.h, "", f.jpeg)
                 lastSig = crc; lastAt = now; lastErr = ""; lastQ = qMode
-                return LiveLogic.wsFrame(f.w, f.h, "", f.jpeg)
+                lastFrameRef = f; lastRawPkt = pkt
+                return pkt
             }
             val err = Acc.lastError
             if (err != "busy" && LiveLogic.send(err != lastErr, now - lastAt)) {
-                lastErr = err; lastAt = now; lastSig = -1L
+                lastErr = err; lastAt = now; lastSig = -1L; lastFrameRef = null; lastRawPkt = ByteArray(0)
                 return LiveLogic.wsFrame(0, 0, err.take(60), null)
             }
             return ByteArray(0)
         }
+    }
+
+    private fun startCapLoop(ctx: Context, id: String) {
+        capThread?.interrupt()
+        capThread = Thread({
+            while (cur == id) {
+                val t0 = System.currentTimeMillis()
+                if (smooth && !Proj.isOn() && Build.VERSION.SDK_INT >= 30 && Proj.state != "denied" && t0 - lastEnsureSmooth > 1500L) {
+                    lastEnsureSmooth = t0
+                    Proj.ensure(ctx)
+                }
+                val pkt = nextPacket(curQ, curBuf)
+                if (pkt.isNotEmpty()) {
+                    synchronized(pktLock) { pendingPkt = pkt; pendingBusy = false }
+                } else if (Acc.lastError == "busy") {
+                    synchronized(pktLock) { if (pendingPkt == null) pendingBusy = true }
+                }
+                val wait = (Acc.frameGapMs() - (System.currentTimeMillis() - t0)).coerceAtLeast(8L)
+                try { Thread.sleep(wait) } catch (_: InterruptedException) { break }
+            }
+        }, "scr-cap").apply { isDaemon = true; start() }
     }
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -142,12 +191,20 @@ object ScrCall {
                             "/scr.html" -> runCatching { WebResourceResponse("text/html", "utf-8", ctx.assets.open("scr.html")) }.getOrNull()
                             "/frame" -> {
                                 if (cur.isEmpty()) return WebResourceResponse("text/plain", "utf-8", 410, "gone", emptyMap(), null)
-                                val q = u.getQueryParameter("q") ?: "auto"
-                                val buf = u.getQueryParameter("buf")?.toLongOrNull() ?: 0L
-                                val pkt = nextPacket(q, buf)
-                                val headers = HashMap<String, String>(2)
+                                curQ = u.getQueryParameter("q") ?: "auto"
+                                curBuf = u.getQueryParameter("buf")?.toLongOrNull() ?: 0L
+                                val (pkt, busy) = synchronized(pktLock) {
+                                    val p = pendingPkt ?: ByteArray(0)
+                                    pendingPkt = null
+                                    val b = pendingBusy
+                                    pendingBusy = false
+                                    p to b
+                                }
+                                val sm = if (Proj.isOn()) "on" else if (smooth) Proj.state else "off"
+                                val headers = HashMap<String, String>(3)
                                 headers["Cache-Control"] = "no-store"
-                                if (pkt.isEmpty() && Acc.lastError == "busy") headers["X-KG-Busy"] = "1"
+                                headers["X-KG-Smooth"] = sm
+                                if (pkt.isEmpty() && busy) headers["X-KG-Busy"] = "1"
                                 WebResourceResponse("application/octet-stream", null, 200, "OK", headers, ByteArrayInputStream(pkt))
                             }
                             "/audio" -> {
@@ -176,7 +233,7 @@ object ScrCall {
             val c = ScrCall.offer ?: return ""
             return JSONObject().put("id", c.optString("id")).put("sdp", c.optString("sdp"))
                 .put("ice", c.optJSONArray("ice") ?: JSONArray())
-                .put("aud", audMode).put("audErr", audErr).toString()
+                .put("aud", audMode).put("audErr", audErr).put("smooth", smooth).toString()
         }
         @JavascriptInterface fun signal(op: String, sdp: String, why: String): String {
             val i = cur; if (i.isEmpty()) return """{"error":"no session"}"""
@@ -199,6 +256,18 @@ object ScrCall {
                 }
                 else -> JSONObject().put("ok", false).toString()
             }
+        }
+        @JavascriptInterface fun setSmooth(on: Boolean): String {
+            if (cur.isEmpty()) return """{"ok":false}"""
+            smooth = on
+            if (!on && Build.VERSION.SDK_INT >= 30 && (!ScrAudio.active || ScrAudio.mode == "mic")) {
+                Proj.stop(ctx)
+            } else if (on && !Proj.isOn() && Build.VERSION.SDK_INT >= 30) {
+                lastEnsureSmooth = System.currentTimeMillis()
+                inputRun.execute { runCatching { Proj.ensure(ctx) } }
+            }
+            val sm = if (Proj.isOn()) "on" else if (smooth) Proj.state else "off"
+            return JSONObject().put("ok", true).put("st", sm).toString()
         }
         @JavascriptInterface fun audioStatus(): String =
             JSONObject().put("mode", audMode).put("active", ScrAudio.active).put("err", audErr.ifEmpty { ScrAudio.err }).toString()

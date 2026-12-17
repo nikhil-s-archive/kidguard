@@ -378,6 +378,7 @@ class Relay(private val g: Guard) {
     @Volatile private var liveOk = 0L           // last {"t":"live","live":true} on the socket (the page says it every 15 s)
     @Volatile private var liveStop = false
     @Volatile private var liveAud = ""
+    @Volatile private var liveSmooth = false
     private val inputRun = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private fun liveLoop(base: String, rid: String, token: String) {
@@ -389,10 +390,10 @@ class Relay(private val g: Guard) {
             var live = false
             var gap = 0L
             try {
-                val f = Acc.captureCapped(760, 64, webp = true, 220_000)
+                val f = Acc.captureCapped(720, 68, webp = false, 200_000)
                 val c = open("$base/c/$rid/frame", token).apply {
                     if (f != null) {
-                        setRequestProperty("Content-Type", "image/webp")
+                        setRequestProperty("Content-Type", "image/jpeg")
                         setRequestProperty("X-KG-W", f.w.toString()); setRequestProperty("X-KG-H", f.h.toString())
                     } else {
                         val err = Acc.lastError
@@ -443,40 +444,56 @@ class Relay(private val g: Guard) {
                 }
             }, "relay-scr-aud").apply { isDaemon = true; start() }
         }
-        ws.onLive = { on, aud ->
+        fun syncSmooth(on: Boolean) {
+            liveSmooth = on
+            if (on && android.os.Build.VERSION.SDK_INT >= 30 && !Proj.isOn() && Proj.state != "denied") Proj.ensure(g)
+            else if (!on && android.os.Build.VERSION.SDK_INT >= 30 && Proj.isOn() && (!ScrAudio.active || ScrAudio.mode == "mic")) Proj.stop(g)
+        }
+        ws.onLive = { on, aud, sm ->
             liveAud = aud
-            if (on) { liveOk = System.currentTimeMillis(); syncAudio(aud) }
-            else { liveStop = true; syncAudio("") }
+            if (on) { liveOk = System.currentTimeMillis(); syncAudio(aud); syncSmooth(sm) }
+            else { liveStop = true; syncAudio(""); syncSmooth(false) }
         }
         ws.onInputs = { a -> inputRun.execute { for (i in 0 until minOf(a.length(), 50)) runCatching { Acc.input(a.getJSONObject(i)) } } }
         val crc = java.util.zip.CRC32()
         var lastSig = -1L; var lastAt = 0L; var lastErr = ""
+        var lastFrameRef: Acc.Frame? = null; var lastRawPkt: ByteArray = ByteArray(0)
         try {
             syncAudio(liveAud)
             while (true) {
                 val t0 = System.currentTimeMillis()
                 if (liveStop || t0 - liveOk > LiveLogic.LIVE_OK_MS) { Acc.stopViewing(g); return true }
                 if (!ws.open) return false
-                val f = Acc.captureCapped(760, 64, webp = true, 220_000)
+                val f = Acc.captureCapped(720, 68, webp = false, 200_000)
                 var gap = 0L
                 if (f != null) {
-                    crc.reset(); crc.update(f.jpeg); val sig = crc.value
-                    if (LiveLogic.send(sig != lastSig, t0 - lastAt)) {
-                        if (!ws.sendBinary(LiveLogic.wsFrame(f.w, f.h, "", f.jpeg))) return false
-                        lastSig = sig; lastAt = t0; lastErr = ""
+                    if (f === lastFrameRef) {
+                        if (LiveLogic.send(false, t0 - lastAt)) {
+                            if (!ws.sendBinary(lastRawPkt)) return false
+                            lastAt = t0
+                        }
+                    } else {
+                        crc.reset(); crc.update(f.jpeg); val sig = crc.value
+                        if (LiveLogic.send(sig != lastSig, t0 - lastAt)) {
+                            val pkt = LiveLogic.wsFrame(f.w, f.h, "", f.jpeg)
+                            if (!ws.sendBinary(pkt)) return false
+                            lastSig = sig; lastAt = t0; lastErr = ""; lastFrameRef = f; lastRawPkt = pkt
+                        } else {
+                            lastFrameRef = f
+                        }
                     }
                 } else {
                     val err = Acc.lastError
                     gap = if (err == "busy") 60 else 1_000
                     if (err != "busy" && LiveLogic.send(err != lastErr, t0 - lastAt)) {
                         if (!ws.sendBinary(LiveLogic.wsFrame(0, 0, err.take(60), null))) return false
-                        lastErr = err; lastAt = t0; lastSig = -1
+                        lastErr = err; lastAt = t0; lastSig = -1; lastFrameRef = null; lastRawPkt = ByteArray(0)
                     }
                 }
                 val wait = maxOf(gap, if (gap == 60L) 0 else Acc.frameGapMs() - (System.currentTimeMillis() - t0))
                 if (wait > 0) Thread.sleep(wait)
             }
-        } finally { ws.onLive = null; ws.onInputs = null; liveAud = ""; syncAudio("") }
+        } finally { ws.onLive = null; ws.onInputs = null; liveAud = ""; syncAudio(""); syncSmooth(false) }
     }
 
     companion object {

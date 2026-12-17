@@ -111,12 +111,12 @@ object LiveLogic {
     /** Resolves parent quality mode ("auto"|"hd"|"sd"|"low") + current send queue depth into capture settings. */
     fun scrProfile(mode: String, bufferedBytes: Long = 0L): ScrProfile = when (mode) {
         "hd" -> ScrProfile(1080, 78, 220_000)
-        "sd" -> ScrProfile(720, 62, 180_000)
+        "sd" -> ScrProfile(640, 60, 150_000)
         "low" -> ScrProfile(540, 48, 120_000)
         else -> when {
-            bufferedBytes <= 0L -> ScrProfile(960, 74, 200_000)
-            bufferedBytes <= 65_536L -> ScrProfile(780, 65, 175_000)
-            bufferedBytes <= 140_000L -> ScrProfile(640, 56, 130_000)
+            bufferedBytes <= 0L -> ScrProfile(720, 74, 180_000)
+            bufferedBytes <= 65_536L -> ScrProfile(640, 65, 150_000)
+            bufferedBytes <= 140_000L -> ScrProfile(540, 56, 120_000)
             else -> ScrProfile(480, 44, 90_000)
         }
     }

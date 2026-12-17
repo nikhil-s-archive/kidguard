@@ -2,7 +2,7 @@
 <html><head><meta charset="utf-8">
 <!-- Direct WebRTC DataChannel live screen stream (child phone side): headless WebView (ScrCall.kt)
      loads https://appassets.androidplatform.net/scr.html, opens a peer connection from KG.offer(),
-     streams adaptive HD/SD WebP frames via same-origin /frame and compact 24 kHz IMA-ADPCM audio
+     streams adaptive HD/SD JPEG frames via same-origin /frame and compact 24 kHz IMA-ADPCM audio
      via same-origin /audio (both internal playback and call-safe mic), and forwards parent inputs to KG.input(). -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self'">
 <title>KidGuard</title></head><body>
@@ -10,7 +10,7 @@
 "use strict";
 const O = JSON.parse(KG.offer() || "null");
 let pc = null, dc = null, over = false;
-let qMode = "auto", audMode = (O && O.aud) || "", audOn = false, lastAErr = (O && O.audErr) || "";
+let qMode = "auto", audMode = (O && O.aud) || "", audOn = false, lastAErr = (O && O.audErr) || "", lastSm = "";
 const wantAud = () => audMode === "app" || audMode === "mic" || audMode === "both";
 const wait = ms => new Promise(r => setTimeout(r, ms));
 function sendJson(obj) { try { if (dc && dc.readyState === "open") dc.send(JSON.stringify(obj)); } catch {} }
@@ -42,10 +42,12 @@ async function pump(ch) {
     try { r = await fetch("/frame?q=" + encodeURIComponent(qMode) + "&buf=" + (ch.bufferedAmount | 0), { cache: "no-store" }); } catch { break; }
     if (!r.ok) break;
     const busy = r.headers.get("X-KG-Busy") === "1";
+    const sm = r.headers.get("X-KG-Smooth") || "";
+    if (sm && sm !== lastSm) { lastSm = sm; sendJson({ t: "smoothSt", st: sm }); }
     const buf = await r.arrayBuffer();
     if (over || ch.readyState !== "open") break;
     if (buf.byteLength > 2) { try { ch.send(buf); } catch { break; } await wait(2); }
-    else await wait(busy ? 12 : 25);
+    else await wait(busy ? 10 : 12);
   }
 }
 async function pumpAud(ch) {
@@ -79,9 +81,13 @@ async function pumpAud(ch) {
     pc.ondatachannel = ev => {
       dc = ev.channel; dc.binaryType = "arraybuffer";
       dc.onopen = () => {
-        sendJson({ t: "caps", aud: ["app", "mic", "both"] });
+        sendJson({ t: "caps", aud: ["app", "mic", "both"], smooth: true });
         if (lastAErr) reportAud(lastAErr);
         else if (wantAud()) reportAud("");
+        if (O && O.smooth && KG.setSmooth) {
+          const sr = JSON.parse(KG.setSmooth(true) || "{}");
+          if (sr.st) { lastSm = sr.st; sendJson({ t: "smoothSt", st: sr.st }); }
+        }
         pump(dc);
         if (wantAud()) pumpAud(dc);
       };
@@ -91,6 +97,10 @@ async function pumpAud(ch) {
         let m; try { m = JSON.parse(ev.data); } catch { return; }
         if (m.t === "in" && m.i) KG.input(JSON.stringify(m.i));
         else if (m.t === "q" && m.v) qMode = String(m.v);
+        else if (m.t === "smooth" && KG.setSmooth) {
+          const sr = JSON.parse(KG.setSmooth(!!m.v) || "{}");
+          if (sr.st) { lastSm = sr.st; sendJson({ t: "smoothSt", st: sr.st }); }
+        }
         else if (m.t === "aud") {
           const v = m.v === "app" || m.v === "mic" || m.v === "both" ? m.v : "off";
           const res = JSON.parse(KG.setAudio(v) || "{}");

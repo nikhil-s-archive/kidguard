@@ -22,7 +22,7 @@ object LanCallLogic {
 
     data class Slot(val id: String, val st: String, val by: String, val at: Long, val kind: String = "", val face: String = "front",
                     val snd: Boolean = false, val offer: String = "", val answer: String = "", val on: Long = 0, val why: String = "",
-                    val endAt: Long = 0, val endBy: String = "", val aud: String = "", val q: String = "")
+                    val endAt: Long = 0, val endBy: String = "", val aud: String = "", val q: String = "", val smooth: Boolean = false)
 
     /** The slot at [now]: a ring nobody took ends "missed", a session past its cap "timeout", an end older than [KEEP_MS] is gone. */
     fun at(s: Slot?, now: Long): Slot? = when {
@@ -50,7 +50,10 @@ object LanCallLogic {
                 if (it.aud.isNotEmpty()) put("aud", it.aud)
             }
             if (it.kind == "listen" && it.aud.isNotEmpty()) put("aud", it.aud)
-            if (it.kind == "scr" && it.aud.isNotEmpty()) put("aud", it.aud)
+            if (it.kind == "scr") {
+                if (it.aud.isNotEmpty()) put("aud", it.aud)
+                if (it.smooth) put("smooth", true)
+            }
             if (it.kind.isEmpty() && it.q.isNotEmpty()) put("q", it.q)
             if (it.st == "ring") put("sdp", it.offer) else if (it.st == "on") put("sdp", it.answer)
             if (it.why.isNotEmpty()) put("why", it.why)
@@ -89,7 +92,8 @@ object LanCallLogic {
                 }
                 val q = if (kind == "cam" || kind.isEmpty()) b.optString("q").takeIf { it == "hd" || it == "sd" } ?: "" else ""
                 val n = Slot(id, "ring", who.take(40), now, kind, if (b.optString("face") == "back") "back" else "front",
-                    kind == "cam" && (b.optBoolean("snd") || aud.isNotEmpty()), offer = sdp, aud = aud, q = q)
+                    kind == "cam" && (b.optBoolean("snd") || aud.isNotEmpty()), offer = sdp, aud = aud, q = q,
+                    smooth = kind == "scr" && b.optBoolean("smooth"))
                 return ok(n, tell = true)
             }
             "answer" -> {

@@ -612,39 +612,51 @@ class Acc : AccessibilityService() {
             return out.toByteArray()
         }
 
+        /** Encodes an already-scaled [s] bitmap, stepping down quality/size in memory if [maxBytes] is exceeded. */
+        fun encodeCapped(s: Bitmap, w: Int, h: Int, maxSide: Int, quality: Int, webp: Boolean, maxBytes: Int): Frame {
+            var data = encode(s, quality, webp)
+            if (maxBytes <= 0 || data.size <= maxBytes) return Frame(data, w, h)
+            val q2 = (quality - 18).coerceAtLeast(36)
+            data = encode(s, q2, webp)
+            if (data.size <= maxBytes) return Frame(data, w, h)
+            val s2Side = (maxSide * 3 / 4).coerceAtLeast(480)
+            if (maxOf(s.width, s.height) > s2Side) {
+                val k = s2Side.toFloat() / maxOf(s.width, s.height)
+                val scaled = Bitmap.createScaledBitmap(s, (s.width * k).toInt().coerceAtLeast(1), (s.height * k).toInt().coerceAtLeast(1), true)
+                try {
+                    val d2 = encode(scaled, (q2 - 8).coerceAtLeast(32), webp)
+                    if (d2.size < data.size) data = d2
+                } finally { if (scaled !== s) scaled.recycle() }
+            }
+            return Frame(data, w, h)
+        }
+
         /** One frame of the screen (JPEG or WebP), longest side <= [maxSide]. Blocks up to 3 s. Null + [lastError] when it cannot. */
-        fun capture(maxSide: Int = 720, quality: Int = 50, webp: Boolean = false): Frame? {
+        fun capture(maxSide: Int = 720, quality: Int = 50, webp: Boolean = false, maxBytes: Int = 0): Frame? {
             val svc = running ?: run { lastError = "acc off"; return null }
             if (Looper.myLooper() == Looper.getMainLooper()) { lastError = "busy"; return null }
             if (!(svc.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive) { lastError = "screen off"; return null }
-            // Android 8-10 (or when MediaProjection is already active for screen+audio): VirtualDisplay frames without Accessibility throttle
+            // Android 8-10 (or when MediaProjection is active): VirtualDisplay frames without Accessibility throttle
             if (ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) {
-                val f = Proj.capture(svc, maxSide, quality, webp)
+                val f = Proj.capture(svc, maxSide, quality, webp, maxBytes)
                 if (f == null) lastError = Proj.err else { lastError = ""; noteViewing(svc) }
                 return f
             }
             synchronized(lock) {
-                val key = "$maxSide/$quality/$webp"
+                val key = "$maxSide/$quality/$webp/$maxBytes"
                 val now = System.currentTimeMillis()
                 lastFrame?.let { if (now - lastFrameAt < 25 && key == lastFrameKey) { noteViewing(svc); return it } }
-                val f = shoot(svc, maxSide, quality, webp)
+                val f = shoot(svc, maxSide, quality, webp, maxBytes)
                 if (f != null) { lastFrame = f; lastFrameAt = System.currentTimeMillis(); lastFrameKey = key; lastError = ""; noteViewing(svc) }
                 return f
             }
         }
 
-        /** Like [capture], stepping down quality/size once if an unusually detailed frame exceeds [maxBytes]. */
-        fun captureCapped(maxSide: Int, quality: Int, webp: Boolean, maxBytes: Int): Frame? {
-            val f = capture(maxSide, quality, webp) ?: return null
-            if (maxBytes <= 0 || f.jpeg.size <= maxBytes) return f
-            val q2 = (quality - 18).coerceAtLeast(36)
-            val f2 = capture(maxSide, q2, webp)
-            if (f2 != null && f2.jpeg.size <= maxBytes) return f2
-            val s2 = (maxSide * 3 / 4).coerceAtLeast(480)
-            return capture(s2, (q2 - 8).coerceAtLeast(32), webp) ?: f2 ?: f
-        }
+        /** Captures once and enforces [maxBytes] by re-encoding/downscaling in memory instead of re-capturing. */
+        fun captureCapped(maxSide: Int, quality: Int, webp: Boolean, maxBytes: Int): Frame? =
+            capture(maxSide, quality, webp, maxBytes)
 
-        private fun shoot(svc: Acc, maxSide: Int, quality: Int, webp: Boolean): Frame? {
+        private fun shoot(svc: Acc, maxSide: Int, quality: Int, webp: Boolean, maxBytes: Int): Frame? {
             var bmp: Bitmap? = null
             var err = ""
             val latch = CountDownLatch(1)
@@ -669,7 +681,7 @@ class Acc : AccessibilityService() {
             val b = bmp ?: run { lastError = err.ifEmpty { "capture failed" }; return null }
             try {
                 val now = System.currentTimeMillis()
-                val key = "$maxSide/$quality/$webp"
+                val key = "$maxSide/$quality/$webp/$maxBytes"
                 val rawHash = LiveLogic.FrameDiff.sampleGrid(b.width, b.height) { x, y -> b.getPixel(x, y) }
                 synchronized(lock) {
                     if (rawHash == lastRawHash && key == lastFrameKey && lastFrame != null && now - lastFrameAt < LiveLogic.RESEND_MS)
@@ -678,9 +690,9 @@ class Acc : AccessibilityService() {
                 val (w, h) = realSize(svc)
                 val k = maxSide.toFloat() / maxOf(b.width, b.height)
                 val s = if (k < 1f) Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true) else b
-                val data = try { encode(s, quality, webp) } finally { if (s !== b) s.recycle() }
+                val frame = try { encodeCapped(s, w, h, maxSide, quality, webp, maxBytes) } finally { if (s !== b) s.recycle() }
                 lastRawHash = rawHash
-                return Frame(data, w, h)
+                return frame
             } catch (e: Throwable) { lastError = "capture failed"; return null } finally { b.recycle() }
         }
 

@@ -91,7 +91,7 @@ class LiveLogicTest {
 
     @Test fun scrProfilesAndAudioPacket() {
         assertEquals(1080, LiveLogic.scrProfile("hd").maxSide)
-        assertEquals(960, LiveLogic.scrProfile("auto", 0).maxSide)
+        assertEquals(720, LiveLogic.scrProfile("auto", 0).maxSide)
         assertEquals(480, LiveLogic.scrProfile("auto", 200_000).maxSide)
         val a = LiveLogic.audioFrame(24000, byteArrayOf(7, 8))
         val n = ((a[0].toInt() and 0xff) shl 8) or (a[1].toInt() and 0xff)

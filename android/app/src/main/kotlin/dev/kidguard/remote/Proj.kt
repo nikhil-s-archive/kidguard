@@ -54,7 +54,7 @@ object Proj {
 
     private val idle = object : Runnable {
         override fun run() {
-            if (System.currentTimeMillis() - lastUse > ProjLogic.IDLE_MS && !ScrAudio.active) app?.let { stop(it) }
+            if (System.currentTimeMillis() - lastUse > ProjLogic.IDLE_MS && !ScrAudio.active && !ScrCall.wantsProj()) app?.let { stop(it) }
             else main.postDelayed(this, 5_000)
         }
     }
@@ -83,7 +83,7 @@ object Proj {
     }
 
     /** One frame of the screen (JPEG or WebP), longest side <= [maxSide]; null + [err]. Not on the main thread. */
-    fun capture(ctx: Context, maxSide: Int, quality: Int, webp: Boolean = false): Acc.Frame? {
+    fun capture(ctx: Context, maxSide: Int, quality: Int, webp: Boolean = false, maxBytes: Int = 0): Acc.Frame? {
         app = ctx.applicationContext
         lastUse = System.currentTimeMillis()
         val p = mp
@@ -109,10 +109,10 @@ object Proj {
             val now = System.currentTimeMillis()
             last?.let { if (now - lastShot < ProjLogic.GAP_MS) return it }
             // nothing new from the reader = the screen did not change: the last frame is still right
-            val key = "$maxSide/$quality/$webp"
+            val key = "$maxSide/$quality/$webp/$maxBytes"
             var tries = if (last == null) 25 else 1
             while (tries-- > 0) {
-                val f = grab(w, h, maxSide, quality, webp, key)
+                val f = grab(w, h, maxSide, quality, webp, maxBytes, key)
                 if (f != null) { last = f; err = ""; return f }
                 if (tries > 0) Thread.sleep(30)
             }
@@ -120,7 +120,7 @@ object Proj {
         }
     }
 
-    private fun grab(w: Int, h: Int, maxSide: Int, quality: Int, webp: Boolean, key: String): Acc.Frame? {
+    private fun grab(w: Int, h: Int, maxSide: Int, quality: Int, webp: Boolean, maxBytes: Int, key: String): Acc.Frame? {
         val img = runCatching { reader?.acquireLatestImage() }.getOrNull() ?: return null
         try {
             val pl = img.planes[0]
@@ -136,7 +136,7 @@ object Proj {
                 full.copyPixelsFromBuffer(pl.buffer)
                 val b = if (full.width != img.width) Bitmap.createBitmap(full, 0, 0, img.width, img.height) else full
                 try {
-                    val out = Acc.Frame(Acc.encode(b, quality, webp), w, h)
+                    val out = Acc.encodeCapped(b, w, h, maxSide, quality, webp, maxBytes)
                     lastRawHash = rawHash; lastKey = key; lastShot = now
                     return out
                 } finally { if (b !== full) b.recycle() }
