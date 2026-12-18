@@ -411,8 +411,6 @@ L.en = {
   "scr.tip": "Tap the picture to tap, hold to long-press. Drag to swipe: an arrow shows it first, it is sent when you let go and the phone replays that line at that speed; drag off the picture and let go to cancel. The log always records when a parent views or controls the screen.",
   "scr.q.h": "Picture quality", "scr.q.auto": "Auto", "scr.q.hd": "HD", "scr.q.sd": "SD", "scr.q.low": "Saver",
   "scr.a.h": "Sound", "scr.a.off": "Silent", "scr.a.app": "Phone sound", "scr.a.mic": "Mic", "scr.a.both": "Phone + Mic",
-  "scr.smooth": "30 fps", "scr.smoothTitle": "Smooth (screen cast permission for ~30 fps)",
-  "scr.se.asking": "Tap Start now on the kid's phone for 30 fps.", "scr.se.denied": "30 fps casting was cancelled on the kid's phone.",
   "scr.ae.need_consent": "Tap Allow on the kid's phone to share internal audio.",
   "scr.ae.denied": "Audio sharing was cancelled on the kid's phone (asks again in 1 minute).",
   "scr.ae.no_mic_permission": "Allow Microphone permission on the kid's phone first.",

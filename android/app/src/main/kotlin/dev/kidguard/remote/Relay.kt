@@ -495,7 +495,7 @@ class Relay(private val g: Guard) {
         }, "relay-scr-tx").apply { isDaemon = true; start() }
 
         fun syncAudio(want: String) {
-            val w = if ((want == "app" || want == "mic" || want == "both") && !ScrCall.active) want else ""
+            val w = if (want == "mic" && !ScrCall.active) "mic" else ""
             if (w == activeAud) return
             activeAud = w
             ScrAudio.stop()
@@ -510,13 +510,8 @@ class Relay(private val g: Guard) {
             }, "relay-scr-aud").apply { isDaemon = true; start() }
         }
         fun syncSmooth(on: Boolean) {
-            liveSmooth = on
-            liveProjWanted = on && !liveStop
-            if (on && android.os.Build.VERSION.SDK_INT >= 30 && !Proj.isOn() && Proj.state != "denied") Proj.ensure(g)
-            else if (!on && android.os.Build.VERSION.SDK_INT >= 30 && Proj.isOn() && (!ScrAudio.active || ScrAudio.mode == "mic")) {
-                ProjH264.stop(h264Tag)
-                Proj.stop(g)
-            }
+            liveSmooth = false
+            liveProjWanted = false
         }
         fun syncH264() {
             val want = !liveStop && !ScrCall.active && liveCodec == "h264" && Proj.isOn() && !ProjH264.failed

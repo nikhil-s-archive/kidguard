@@ -56,7 +56,7 @@ object ScrCall {
     private var lastRawPkt: ByteArray = ByteArray(0)
 
     val active get() = cur.isNotEmpty()
-    fun wantsProj(): Boolean = cur.isNotEmpty() && smooth
+    fun wantsProj(): Boolean = false
 
     /** From [Call.fromRelay] when `call.kind == "scr"`. */
     fun fromRelay(g: Guard, c: JSONObject, base: String, rid: String, token: String) {
@@ -70,9 +70,9 @@ object ScrCall {
                     Thread({ Call.post(g, "end", id, "", "busy") }, "scr-busy").start()
                     return
                 }
-                val aud = c.optString("aud").takeIf { it == "mic" || it == "app" || it == "both" } ?: ""
+                val aud = c.optString("aud").takeIf { it == "mic" } ?: ""
                 cur = id; offer = c; app = g.applicationContext; audMode = aud; audErr = ""
-                smooth = c.optBoolean("smooth")
+                smooth = false
                 codec = "jpeg"
                 curQ = "auto"; curBuf = 0L; lastEnsureSmooth = 0L
                 synchronized(frameLock) { lastSig = -1L; lastAt = 0L; lastErr = ""; lastQ = ""; lastFrameRef = null; lastRawPkt = ByteArray(0) }
@@ -93,8 +93,8 @@ object ScrCall {
 
     private fun prepareAudio(ctx: Context, mode: String) {
         audErr = ""
-        if (mode != "app" && mode != "mic" && mode != "both") { audMode = ""; ScrAudio.stop(); return }
-        ScrAudio.start(ctx, mode)
+        if (mode != "mic") { audMode = ""; ScrAudio.stop(); return }
+        ScrAudio.start(ctx, "mic")
     }
 
     private fun mark(id: String) { done = (done.split(' ').takeLast(4) + id).joinToString(" ") }
@@ -193,10 +193,6 @@ object ScrCall {
         capThread = Thread({
             while (cur == id) {
                 val t0 = System.currentTimeMillis()
-                if (smooth && !Proj.isOn() && Build.VERSION.SDK_INT >= 30 && Proj.state != "denied" && t0 - lastEnsureSmooth > 1500L) {
-                    lastEnsureSmooth = t0
-                    Proj.ensure(ctx)
-                }
                 syncEncoder(ctx, id)
                 val busy: Boolean
                 if (ProjH264.active) {
@@ -263,7 +259,7 @@ object ScrCall {
                             }
                             "/audio" -> {
                                 if (cur.isEmpty()) return WebResourceResponse("text/plain", "utf-8", 410, "gone", emptyMap(), null)
-                                val pkt = if (audMode == "app" || audMode == "mic" || audMode == "both") ScrAudio.pollNow() else ByteArray(0)
+                                val pkt = if (audMode == "mic") ScrAudio.pollNow() else ByteArray(0)
                                 val aErr = audErr.ifEmpty { ScrAudio.err }
                                 val headers = HashMap<String, String>(2)
                                 headers["Cache-Control"] = "no-store"
@@ -301,9 +297,9 @@ object ScrCall {
                     audMode = ""; audErr = ""; ScrAudio.stop()
                     JSONObject().put("ok", true).put("mode", "off").toString()
                 }
-                "app", "mic", "both" -> {
-                    if (audMode != mode || !ScrAudio.active) {
-                        audMode = mode; prepareAudio(ctx, mode)
+                "mic" -> {
+                    if (audMode != "mic" || !ScrAudio.active) {
+                        audMode = "mic"; prepareAudio(ctx, "mic")
                     }
                     val e = audErr.ifEmpty { ScrAudio.err }
                     JSONObject().put("ok", e.isEmpty()).put("mode", audMode).put("err", e).toString()
@@ -312,16 +308,8 @@ object ScrCall {
             }
         }
         @JavascriptInterface fun setSmooth(on: Boolean): String {
-            if (cur.isEmpty()) return """{"ok":false}"""
-            smooth = on
-            if (!on && Build.VERSION.SDK_INT >= 30 && (!ScrAudio.active || ScrAudio.mode == "mic")) {
-                Proj.stop(ctx)
-            } else if (on && !Proj.isOn() && Build.VERSION.SDK_INT >= 30) {
-                lastEnsureSmooth = System.currentTimeMillis()
-                inputRun.execute { runCatching { Proj.ensure(ctx) } }
-            }
-            val sm = if (Proj.isOn()) "on" else if (smooth) Proj.state else "off"
-            return JSONObject().put("ok", true).put("st", sm).toString()
+            smooth = false
+            return """{"ok":false,"st":"off"}"""
         }
         @JavascriptInterface fun setCodec(c: String) {
             val id = cur; if (id.isEmpty()) return

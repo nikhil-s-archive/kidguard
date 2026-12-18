@@ -182,7 +182,7 @@ function render(tabClick) {
   ${headHtml()}
   ${viewDay ? `<div class="ban t-warn" style="position:sticky;top:8px;z-index:15;margin-bottom:12px"><span class="bi">${ic("history")}</span><div class="x">${t("hist.viewing", esc(dm(viewDay)))}</div><button id="goLive" class="pri pill">${ic("zap")} ${t("hist.live")}</button></div>` : ""}
   ${btm ? (tab === "home" ? "" : '<div id="strip"></div>') : pinWarn + '<div id="live"></div>'}
-  <div id="body"${render._dir ? ` class="swipe-${render._dir}"` : ""}></div>
+  <div id="body"${render._dir ? ` class="swipe-${render._dir}"` : tabClick ? ' class="tab-in"' : ""}></div>
   ${btm && tab !== "home" ? '<div id="live" style="margin-top:14px"></div>' + pinWarn : ""}</div></div>${bnavHtml()}</div>`;
   render._dir = "";
   a.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => goTab(b.dataset.tab));

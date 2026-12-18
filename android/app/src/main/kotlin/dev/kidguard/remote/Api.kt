@@ -144,15 +144,13 @@ class Api(private val g: Guard) {
             p == "/screen" && r.query["stop"] == "1" -> { Acc.stopViewing(g); Res.json("""{"ok":true}""") }   // 0.9.60: parent pressed Stop
             p == "/screen" -> {
                 val webp = r.query["fmt"] == "webp"
-                if (r.query["smooth"] == "1" && android.os.Build.VERSION.SDK_INT >= 30 && !Proj.isOn() && Proj.state != "denied") Proj.ensure(g)
                 val f = Acc.capture((r.query["max"]?.toIntOrNull() ?: 540).coerceIn(320, 1600), (r.query["q"]?.toIntOrNull() ?: 45).coerceIn(20, 90), webp)
                 if (f == null) Res.json(JSONObject().put("error", Acc.lastError).toString(), 503)
                 else Res(200, if (webp) "image/webp" else "image/jpeg", f.jpeg, mapOf("X-KG-W" to f.w.toString(), "X-KG-H" to f.h.toString()))
             }
             p == "/screen-audio" && r.method == "GET" -> {
-                val mode = r.query["mode"]?.takeIf { it == "mic" || it == "app" || it == "both" } ?: "app"
-                if (mode == "app" && android.os.Build.VERSION.SDK_INT < 29) Res.json("""{"error":"unsupported"}""", 400)
-                else if (Ring.active) Res.json("""{"error":"ringing"}""", 409)
+                val mode = "mic"
+                if (Ring.active) Res.json("""{"error":"ringing"}""", 409)
                 else if (MediaBusy.busy("scr")) Res.json("""{"error":"busy"}""", 409)
                 else Res(200, "application/octet-stream", ByteArray(0), mapOf("Cache-Control" to "no-store"), stream = { out -> ScrAudio.pumpStream(g, mode, out) })
             }

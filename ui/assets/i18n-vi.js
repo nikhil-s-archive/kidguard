@@ -412,8 +412,6 @@ L.vi = {
   "scr.tip": "Chạm vào ảnh để bấm, giữ lâu để nhấn giữ. Kéo để vuốt: mũi tên hiện trước, thả tay mới gửi, máy con vuốt lại đúng đường và tốc độ đó; kéo ra ngoài ảnh rồi thả để huỷ. Nhật ký luôn ghi lại lúc bố mẹ xem và điều khiển.",
   "scr.q.h": "Chất lượng hình", "scr.q.auto": "Tự động", "scr.q.hd": "HD", "scr.q.sd": "Vừa", "scr.q.low": "Tiết kiệm",
   "scr.a.h": "Âm thanh", "scr.a.off": "Im lặng", "scr.a.app": "Tiếng máy", "scr.a.mic": "Micro", "scr.a.both": "Máy + Mic",
-  "scr.smooth": "30 fps", "scr.smoothTitle": "Mượt (dùng quyền quay màn hình ~30 fps)",
-  "scr.se.asking": "Cần con bấm Bắt đầu ngay trên máy để mượt 30 fps.", "scr.se.denied": "Con đã huỷ chế độ mượt 30 fps.",
   "scr.ae.need_consent": "Cần con bấm Cho phép trên máy để nghe âm thanh trong máy.",
   "scr.ae.denied": "Con đã huỷ chia sẻ âm thanh trên máy (sẽ hỏi lại sau 1 phút).",
   "scr.ae.no_mic_permission": "Cần cấp quyền Micro cho máy con trước.",
