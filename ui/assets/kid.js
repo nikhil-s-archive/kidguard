@@ -147,15 +147,6 @@ function putRules(k, e) {
   return run.finally(() => { saveBusy--; });
 }
 async function putRules1(k, e) {
-  // Preview (phone never paired, no parent PIN yet): the first save sets the parent PIN. It is the same PIN the parent
-  // later enters to pair their own phone, and from then on it guards "Bố mẹ quản lý trên máy này".
-  if (!e.pinSet && !e.pin && st && st.caps && st.caps.paired === false) {
-    let pin = "";
-    const inp = (id, ph) => `<input id="${id}" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="${esc(ph)}" aria-label="${esc(ph)}" style="width:100%;margin-bottom:10px">`;
-    const collect = () => { const x = $("#askP1").value, y = $("#askP2").value; if (/^\d{4,8}$/.test(x) && x === y) { pin = x; return true; } return false; };
-    if (!(await ask(t("pinFirst.p"), t("pinGate.go"), false, "", inp("askP1", t("pair.pin1")) + inp("askP2", t("pair.pin2")), collect))) throw new Error(t("pinFirst.need"));
-    e.pin = pin;
-  }
   saveBusy++;
   try {
     if (k === cur && e === edit && mergeNewer(e)) lastSig = "";   // redraw with the merged values
@@ -332,10 +323,9 @@ function needRules(e) {
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-needupd]"); if (b) { e.preventDefault(); needUpdate(); } });
 document.addEventListener("click", confirmGate, true);
 const askOf = c => hasT("ask." + c) ? [t("ask." + c), t("askOk." + c), !!ASK_BAD[c]] : null;
-// Commands the phone runs only with the parent PIN (or an Authenticator code) inside: guard/CmdGate.kt, protocol
-// "PIN-gated commands". Phones before 0.9.13 have no gate (no state.pinResetAt): nothing asked there.
-const GATED_OFF_FREE = c => (c.type === "adbTcp" || c.type === "selfOpen") && !c.on;   // closing the adb port needs no PIN (phone: CmdGate.needs)
-const GATED = new Set(["release", "unpairAll", "unpair", "clearData", "reboot", "relay", "tailscaleOff", "openPairing", "totpSet", "tgSet", "tgCode", "tgOff", "pinSet", "pinResetCancel", "adbShell", "appRemove", "apkInstall", "adbTcp", "aiToken", "selfOpen"]);
+// PIN-gated commands (changing PIN or removing/releasing pairing): guard/CmdGate.kt, protocol "PIN-gated commands".
+const GATED_OFF_FREE = () => false;
+const GATED = new Set(["release", "unpairAll", "unpair", "pinSet", "pinResetCancel"]);
 const gateOn = () => !!(st && "pinResetAt" in st && ((edit && edit.pinSet) || st.totpOn));
 let pinMem = null;   // {token, pin, at}: the PIN typed for this kid in the last 5 min, sliding (a "Dọn máy" run sends clearData per app)
 const pinField = () => `<input id="askPin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="${esc(t("pin.cmdPh"))}" aria-label="${esc(t("pin.cmdPh"))}" style="width:100%;margin-bottom:6px">

@@ -238,8 +238,8 @@ v0.9.7:
   `out` ≤ 6000 chars for the newest two, 300 for older ones (state stays < ~14 KB for the relay); `err` = `adb` (no answer / timeout) or an `adbWhy` code (`sdk key wss blocked wifi`).
 
 ### PIN-gated commands (v0.9.13, `guard/CmdGate.kt`)
-`release unpairAll unpair clearData reboot relay tailscaleOff openPairing totpSet tgSet tgCode tgOff pinSet pinResetCancel adbShell adbTcp aiToken selfOpen`
-(`adbTcp` / `selfOpen` only with `on:true`; `on:false` = closing needs no PIN, 2026-11-15 / 2026-11-16) carry `pin`: the parent PIN or a current Authenticator code (its backup, also while the PIN is locked; an admin open by code raises a `tamper` event). The PHONE checks it (LAN and relay alike), sharing the lockout
+`release unpairAll unpair pinSet pinResetCancel`
+carry `pin`: the parent PIN or a current Authenticator code (its backup, also while the PIN is locked; an admin open by code raises a `tamper` event). Other commands (`reboot`, `clearData`, `relay`, `tailscaleOff`, `openPairing`, `totpSet`, `tgSet`, `tgCode`, `tgOff`, `adbShell`, `appRemove`, `apkInstall`, `adbTcp`, `aiToken`, `selfOpen`) do not ask for the PIN after setup. The PHONE checks it (LAN and relay alike), sharing the lockout
 of the on-device admin (5 free tries, then 5, 10, 20, 30 min, then 30 min per try; PIN and Authenticator locks are separate; lockouts run on the monotonic clock, a reboot falls back to the wall clock capped at the original length).
 `relay {url}` with the URL the phone already has is not gated (the page re-reads the relay link with it); `renew:true` always is. No PIN and no
 Authenticator set = nothing to check. Results: `failed: pin needed` (no `pin`, not counted), `failed: pin` (wrong, a
@@ -520,8 +520,7 @@ cookies), `OPTIONS` = `204`. Command `type`s are codes ("Command codes" above).
   scanning one invite: the Durable Object runs one request at a time, the first one wins.
 - `GET /c/<id>/parents` -> `{parents:[{id (12 hex), name, kind, at, seen, me, dev?}], pinKnown}` (`dev` = a watch's last `X-KG-Name`, e.g. "Zepp - Amazfit Bip Max", "Wear OS - Pixel Watch 2"; 2026-11-19); `POST parents {revoke:id}`
   (any parent, the token stops at once) | `{name}` (rename self) | `{rename:id, name}` (2026-11-19: rename a watch, kind "watch" only, else 403).
-- Browser tokens (`kind:"web"`) open for 12 h after a join / `POST /c/<id>/unlock {pin}` -> `{until}`; else every route
-  but `unlock` / `GET parents` answers `423 {"error":"locked","name"}` (2026-11-20: no `POST parents` / `invite` while locked). 2026-11-21: with no PIN known on the relay and another parent already unlocked, a phone-minted token's `unlock` = `403 {"error":"invite needed"}` (like `join`). App tokens (the parent app has its own biometric lock)
+- Browser tokens (`kind:"web"`) stay unlocked after a join / `POST /c/<id>/unlock {pin}` -> `{until}` (and `POST /c/<id>/unlock` remains supported). Only phone-minted LAN backup tokens (`lk: true`) answer `423 {"error":"locked","name"}` until unlocked once (no `POST parents` / `invite` while locked). App tokens (the parent app has its own biometric lock)
   and watch tokens never lock. `kind` is the page's own claim: the PIN or an invite was needed to get any token.
 - Remote pairing (`/p/<key>/result`, "Pair over relay") and watch connect (`POST /c/<id>/watch`) hand out a NEW parent
   token (named as typed, `?kind=app` on the result from the parent app), never the phone's token.

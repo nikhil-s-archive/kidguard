@@ -9,22 +9,18 @@ package dev.kidguard
  */
 object CmdGate {
     val GATED = setOf(
-        "release", "unpairAll", "unpair", "clearData", "reboot", "relay", "tailscaleOff", "openPairing",
-        "totpSet", "tgSet", "tgCode", "tgOff", "pinSet", "pinResetCancel", "adbShell", "appRemove", "apkInstall", "adbTcp", "aiToken", "selfOpen",
+        "release", "unpairAll", "unpair", "pinSet", "pinResetCancel",
     )
 
     /** "Forgot the PIN": a new PIN set without the old one applies after this, with an alert to every parent at once. */
     const val RESET_MS = 24 * 3_600_000L
 
-    private fun norm(u: String) = u.trim().trimEnd('/')
-
     /**
-     * True when [type] needs the PIN. `relay` with the URL it already has only hands out the existing relay link
-     * (the page learns it on LAN: `core.js` learnAddrs), so only a change of URL (incl. "" = off) is gated, and `renew` (new id + token: cuts every old link) always.
-     * `adbTcp` needs it only with [on] = true (owner 2026-11-15: closing the port only reduces risk).
+     * True when [type] needs the PIN: only PIN changes (`pinSet`, `pinResetCancel`) and removing/releasing pairing
+     * (`unpair`, `unpairAll`, `release`) require it.
      */
     fun needs(type: String, url: String? = null, relayUrl: String = "", renew: Boolean = false, on: Boolean = true): Boolean =
-        type in GATED && !((type == "adbTcp" || type == "selfOpen") && !on) && (renew || !(type == "relay" && url != null && norm(url) == norm(relayUrl) && relayUrl.isNotBlank()))
+        type in GATED
 
     /** A valid new PIN (4–8 digits) or null. */
     fun newPin(s: String?): String? = s?.filter { it.isDigit() }?.takeIf { it.length in 4..8 && it.length == s.trim().length }

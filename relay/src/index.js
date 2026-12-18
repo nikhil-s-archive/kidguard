@@ -384,8 +384,8 @@ const MAX_PARENTS = 12, INV_TTL = 10 * 60e3, MAX_INVS = 5, UNLOCK_MS = 12 * 3600
 const phoneRoute = (action, m) => action === "sync" || action === "ws" || action === "file" || action === "forget" || action === "join" || action === "call"
   || ((action === "mint" || action === "rekey") && m === "POST")
   || (action === "icons" && m === "POST") || (action === "frame" && m === "POST") || ((action === "device" || action === "logday") && m === "PUT");
-/** A parent row that must open with the family PIN first: a browser past its 12 h, or a token the phone minted (lk). */
-const parLocked = (p, now) => !!p.lk || (p.k === "web" && !(p.ul > now));
+/** A parent row that must open with the family PIN first: only a phone-minted token (`lk`) before first unlock. */
+const parLocked = p => !!p.lk;
 const KM_PENDING = 3;
 // secAlert texts (English: older pages show `text`; newer ones translate `rk`, i18n "rev.<rk>")
 const PV_PREV = 3, SEC_THROTTLE = 10 * 60_000;   // old PIN hashes kept as proof; one security alert per kind per 10 min
@@ -544,7 +544,7 @@ export class Kid {
         // watch list so two watches of one parent can be told apart
         const dv = me.k === "watch" ? (req.headers.get("x-kg-name") || "").replace(/[\u0000-\u001f]/g, "").slice(0, 40) : "";
         if (now0 - (me.seen || 0) > PAR_SEEN_EVERY || (dv && me.d !== dv)) { me.seen = now0; if (dv) me.d = dv; await this.s.put("par", par); }
-        // a browser opens with the family PIN (12 h); a token the phone minted for a LAN page (`lk`) opens once with it
+        // a token the phone minted for a LAN page (`lk`) opens once with the family PIN
         // locked = unlock + GET parents (the page shows who it is) only: no invite, rename or revoke (audit 2026-11-20)
         if (parLocked(me, now0) && action !== "unlock" && !(action === "parents" && req.method === "GET"))
           return json({ error: "locked", name: me.n }, 423);

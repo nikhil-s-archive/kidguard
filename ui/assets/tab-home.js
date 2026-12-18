@@ -57,7 +57,7 @@ function homeTab(b) {
   const topHtml = `<div class="list" style="margin-top:12px"><div class="lhead"><h2>${ic("puzzle")} ${t("hm.appUses")}</h2></div>${topApps.length
     ? topApps.map(x => `<button type="button" class="app hm-app" data-ha="${esc(x.pkg)}">${icon(x)}<div class="nm"><b>${esc(x.label)}</b><span class="mute">${fmt(x.ms)}${x.suspended || x.blocked ? `<span class="tag bad">${reason(x.blocked)}</span>` : ""}</span></div>${ic("chevron-right")}</button>`).join("")
     : `<div class="empty">${t("none")}</div>`}<button type="button" id="hmAllApps" class="lfoot">${t("tab.apps")} ${ic("chevron-right")}</button></div>`;
-  const pinWarn = edit && !viewDay && !edit.pinSet ? `<div class="ban t-warn" style="margin-bottom:10px"><span class="bi">${ic("key-round")}</span><div class="x">${t("pin.warn")}</div><button id="goPin" class="pri pill">${t("pin.setNow")}</button></div>` : "";
+  const pinWarn = "";
   b.innerHTML = hero + grid3
     + `<div class="card" id="phoneCard" style="padding:0;margin-top:12px"></div>`
     + topHtml

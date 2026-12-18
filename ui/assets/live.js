@@ -400,7 +400,7 @@ function earBar() {
   let e = $("#ear");
   if (!e) {
     e = document.createElement("div"); e.id = "ear"; e.setAttribute("role", "status");
-    e.innerHTML = `<span style="color:var(--warn)">${ic("ear")}</span><span id="earTxt" class="sp">${t("connecting")}</span><span id="earTag" class="tag" hidden></span><button id="earRec" type="button" class="rec2" hidden></button><button id="earStop" class="bad">${ic("square")} ${t("stop")}</button><audio id="earAudio" autoplay playsinline preload="none"></audio>`;
+    e.innerHTML = `<div class="ear-top"><span class="ear-ic">${ic("ear")}</span><span id="earTxt" class="sp">${t("connecting")}</span><span id="earTag" class="tag" hidden></span></div><div class="ear-act"><button id="earRec" type="button" class="rec2" hidden></button><button id="earStop" class="bad">${ic("square")} ${t("stop")}</button></div><audio id="earAudio" autoplay playsinline preload="none"></audio>`;
     document.body.appendChild(e);
     $("#earStop").onclick = () => earStop();
     $("#earRec").onclick = () => lhToggle();

@@ -8,41 +8,26 @@ import org.junit.Test
 
 class CmdGateTest {
     @Test fun dangerousNeedPin() {
-        for (t in listOf("release", "unpairAll", "unpair", "clearData", "reboot", "tailscaleOff", "openPairing", "totpSet", "tgSet", "tgCode", "tgOff", "pinSet", "pinResetCancel"))
+        for (t in listOf("release", "unpairAll", "unpair", "pinSet", "pinResetCancel"))
             assertTrue(t, CmdGate.needs(t))
     }
 
     @Test fun everydayCommandsDoNot() {
-        for (t in listOf("lock", "ring", "message", "locate", "answer", "wake", "pinReset", "update", "setting", "sosAck"))
+        for (t in listOf("lock", "ring", "message", "locate", "answer", "wake", "pinReset", "update", "setting", "sosAck",
+            "clearData", "reboot", "relay", "tailscaleOff", "openPairing", "totpSet", "tgSet", "tgCode", "tgOff",
+            "adbShell", "appRemove", "apkInstall", "adbTcp", "aiToken", "selfOpen"))
             assertFalse(t, CmdGate.needs(t))
+        assertFalse(CmdGate.needs("relay", "https://other.example.dev", "https://r.example.dev", renew = true))
+        assertFalse(CmdGate.needs("selfOpen", on = true))
+        assertFalse(CmdGate.needs("adbTcp", on = true))
     }
 
-    @Test fun relaySameUrlIsFreeChangeIsNot() {
-        assertFalse(CmdGate.needs("relay", "https://r.example.dev/", "https://r.example.dev"))
-        assertTrue(CmdGate.needs("relay", "https://other.example.dev", "https://r.example.dev"))
-        assertTrue(CmdGate.needs("relay", "", "https://r.example.dev"))           // turning it off
-        assertTrue(CmdGate.needs("relay", "https://r.example.dev", ""))           // turning it on
-        assertTrue(CmdGate.needs("relay", "", ""))                                // "off" when already off: still gated (no free probe)
-    }
-
-    @Test fun selfOpenOnlyOpeningNeedsPinAndLasts5Min() {
-        assertTrue(CmdGate.needs("selfOpen", on = true))
-        assertFalse(CmdGate.needs("selfOpen", on = false))
+    @Test fun selfOpenLasts5Min() {
         val now = 1_000_000_000L
         assertTrue(CmdGate.selfOpen(now + CmdGate.SELF_OPEN_MS, now))
         assertFalse(CmdGate.selfOpen(now, now))                                   // ended
         assertFalse(CmdGate.selfOpen(0L, now))                                    // never opened
         assertFalse(CmdGate.selfOpen(now + CmdGate.SELF_OPEN_MS + 1, now))        // clock moved back: never longer than 5 min
-    }
-
-    @Test fun adbTcpOnlyOpeningNeedsPin() {
-        assertTrue(CmdGate.needs("adbTcp", on = true))
-        assertFalse(CmdGate.needs("adbTcp", on = false))
-        assertTrue(CmdGate.needs("adbShell", on = false))
-    }
-
-    @Test fun relayRenewIsAlwaysGated() {
-        assertTrue(CmdGate.needs("relay", "https://r.example.dev", "https://r.example.dev", renew = true))
     }
 
     @Test fun newPinShape() {

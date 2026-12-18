@@ -12,8 +12,7 @@ const wizWin = w => /^\d\d:\d\d-\d\d:\d\d$/.test(w.bedtime.start + "-" + w.bedti
 // replaces the old one-dialog levelsOffer: called by refresh1() once per kid when the rules are first loaded
 function wizAuto(k) {
   if (wiz || k.lv || !edit) return;
-  if (!rulesUntouched(edit)) return wizMark(k);   // rules already set: never offer, never overwrite
-  wizOpen(k, wizGet(k), false);
+  wizMark(k);
 }
 function wizOpen(k, step, again) {
   if (!k || !edit || wiz) return;

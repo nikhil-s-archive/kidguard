@@ -413,8 +413,8 @@ async function relayMigrate(k) {
     const j = await r.json().catch(() => null);
     if (!j || !Array.isArray(j.parents)) return;
     const me = j.parents.find(p => p.me);
-    // a relay token the phone minted for this LAN page: opens once with the family PIN (then like a joined one)
-    if (me) { if (me.lk && await relayGate(cred, b, "unlock", {})) { lastSig = ""; if (k === cur) refresh(); } return; }
+    // a relay token the phone minted for this LAN page: opens once with the family PIN when connecting over relay
+    if (me) { if (me.lk && k.via !== "lan" && await relayGate(cred, b, "unlock", {})) { lastSig = ""; if (k === cur) refresh(); } return; }
     if (cred.own) return;
     if (await relayGate(cred, b, "join", { pinOptional: j.pinKnown === false })) { lastSig = ""; if (k === cur) refresh(); }
   } catch {}

@@ -173,11 +173,8 @@ function render(tabClick) {
   const focus = document.activeElement && document.activeElement.id;   // keep the field being typed in
   if (focus && /^(f-|msg|relay|bk-)/.test(focus)) { updateLive(); return; }
   if (tab !== "screen") { scr.on = null; screenStop(); }   // leaving the tab ends viewing; coming back shows Start again
-  if (st && edit && !viewDay && !edit.pinSet && !(st.caps && st.caps.paired === false)) return pinGate(a);   // preview: the PIN is asked on the first save (putRules)   // paired before PINs were required: nothing else until one is set
   const btm = tab === "home" || tab === "where" || tab === "apps" || tab === "rules";
-  const pinWarn = tab !== "home" && st && edit && !viewDay && !edit.pinSet && tab !== "set"
-    ? `<div class="ban t-warn"><span class="bi">${ic("key-round")}</span><div class="x">${t("pin.warn")}</div><button id="goPin" class="pri pill">${t("pin.setNow")}</button></div>`
-    : "";
+  const pinWarn = "";
   a.className = ""; a.innerHTML = `<div class="shell">${sideHtml()}<div class="mainc"><div class="wrap">${localBar()}
   ${headHtml()}
   ${viewDay ? `<div class="ban t-warn" style="position:sticky;top:8px;z-index:15;margin-bottom:12px"><span class="bi">${ic("history")}</span><div class="x">${t("hist.viewing", esc(dm(viewDay)))}</div><button id="goLive" class="pri pill">${ic("zap")} ${t("hist.live")}</button></div>` : ""}

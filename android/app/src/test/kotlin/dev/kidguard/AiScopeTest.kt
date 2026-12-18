@@ -16,7 +16,7 @@ class AiScopeTest {
 
     @Test fun allowedCommandsNeedNoPin() {
         for (t in AiScope.CMDS) assertFalse(t, CmdGate.needs(t))
-        assertTrue(CmdGate.needs("aiToken"))
+        assertTrue(CmdGate.needs("release"))
     }
 
     @Test fun routes() {
