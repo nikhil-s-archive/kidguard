@@ -7,6 +7,12 @@ on:
       tag:
         description: "Release tag (defaults to v<kg.version> from android/gradle.properties)"
         required: false
+      version:
+        description: "App versionName to set in android/gradle.properties (optional, defaults to tag without leading v)"
+        required: false
+      code:
+        description: "App versionCode to set in android/gradle.properties (optional, auto-increments if version changed)"
+        required: false
 
 permissions:
   contents: write
@@ -32,6 +38,37 @@ jobs:
             echo "::warning::SIGNING_JKS_BASE64 secret not set; generating a temporary release keystore (updates over previous builds require uninstalling first until SIGNING_JKS_BASE64 is configured)"
             keytool -genkeypair -keystore android/app/signing.jks -storepass kidguard -keypass kidguard -alias kidguard               -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=GameBoost"
           fi
+      - name: Update app version in android/gradle.properties
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CODE: ${{ inputs.code }}
+        run: |
+          CUR_V=$(sed -n 's/^kg\.version=//p' android/gradle.properties)
+          CUR_C=$(sed -n 's/^kg\.code=//p' android/gradle.properties)
+          RAW_TAG="${GITHUB_REF_NAME}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW_TAG="${INPUT_TAG:-}"
+          fi
+          TARGET_V="${INPUT_VERSION:-${RAW_TAG#[vV]}}"
+          NEW_V="$CUR_V"
+          NEW_C="$CUR_C"
+          if echo "$TARGET_V" | grep -Eq '^[0-9]+(\.[0-9]+){1,3}$'; then
+            NEW_V="$TARGET_V"
+            if [ "$NEW_V" != "$CUR_V" ]; then
+              NEW_C=$((CUR_C + 1))
+            fi
+          fi
+          if [ -n "$INPUT_CODE" ]; then
+            if ! echo "$INPUT_CODE" | grep -Eq '^[0-9]+$'; then
+              echo "Invalid code input: $INPUT_CODE" >&2
+              exit 1
+            fi
+            NEW_C="$INPUT_CODE"
+          fi
+          sed -i "s/^kg\.version=.*/kg.version=$NEW_V/" android/gradle.properties
+          sed -i "s/^kg\.code=.*/kg.code=$NEW_C/" android/gradle.properties
+          echo "Using version: kg.version=$NEW_V (was $CUR_V), kg.code=$NEW_C (was $CUR_C)"
       - name: Build APKs
         working-directory: android
         run: ./gradlew --no-daemon assembleKidRelease assembleHomeRelease :parent:assembleRelease

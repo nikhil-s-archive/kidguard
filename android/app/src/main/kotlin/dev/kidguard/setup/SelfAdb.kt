@@ -198,7 +198,7 @@ object SelfAdb {
         fun close() { runCatching { closeFn() } }
     }
 
-    fun canStream(ctx: Context): Boolean = Build.VERSION.SDK_INT >= 30 && hasKey(ctx) && (Sys.wss(ctx) || viaTcp)
+    fun canStream(ctx: Context): Boolean = android.os.Build.VERSION.SDK_INT >= 30 && hasKey(ctx) && (Sys.wss(ctx) || viaTcp)
 
     /** Opens a long-lived shell stream (e.g. `screenrecord --output-format=h264 -`) without holding [lock] during reads. */
     fun openStream(ctx: Context, cmd: String): RawStream? {
