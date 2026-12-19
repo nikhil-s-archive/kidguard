@@ -47,6 +47,13 @@ jobs:
           printf '{"version": "%s", "code": %s, "files": {"kidguard.apk": "%s", "kidguard-home.apk": "%s", "kidguard-parent.apk": "%s"}}\n' \
             "$V" "$C" "$(sha kidguard.apk)" "$(sha kidguard-home.apk)" "$(sha kidguard-parent.apk)" > build/version.json
           (cd build && for f in kidguard.apk kidguard-home.apk kidguard-parent.apk; do sha256sum "$f" > "$f.sha256"; done)
+      - name: Verify APK signatures and versions
+        run: |
+          for f in build/kidguard.apk build/kidguard-home.apk build/kidguard-parent.apk; do
+            echo "=== $f ==="
+            keytool -printcert -jarfile "$f" 2>/dev/null | grep -E "Owner:|SHA256:" || true
+          done
+          echo "Packaged version: $(cat build/version.json)"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1832,19 +1832,61 @@ async function tgHook(req, env, key) {
   return ok();
 }
 
-// --- Parent accounts: cross-browser login + synced kids list ---
+// --- Parent accounts: cross-browser login + full recovery vault (parent tokens, keys, kid hex codes) ---
 const AUTH_PER_DAY = 20, AUTH_TTL = 30 * 86400e3, AUTH_SESS = 10, AUTH_KIDS = 30;
 const AUTH_USER = /^[a-z0-9][a-z0-9._@-]{2,63}$/;
 const hashPw = (pw, salt) => scryptSync(String(pw), String(salt), 32).toString("hex");
 const eqHex = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
+const isHexId = v => /^[0-9a-f]{8,64}$/i.test(String(v || ""));
+const isTokHex = v => /^[0-9a-f]{32,128}$/i.test(String(v || ""));
+const isHttpUrl = v => { const s = String(v || ""); return s.length <= 160 && /^http:\/\/[A-Za-z0-9.:[\]-]+(\/[^#?\s]*)?$/.test(s); };
+const isHttpsOrg = v => { const s = String(v || ""); return s.length <= 160 && /^https:\/\/[^/#?\s]+$/.test(s); };
+const cleanStr = (v, n) => String(v || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, n);
+const cleanAlt = a => Array.isArray(a) ? a.filter(isHttpUrl).slice(0, 4) : [];
+const cleanMeta = (m, prev) => {
+  const out = isObj(prev) ? { ...prev } : {};
+  if (!isObj(m)) return out;
+  if (typeof m.pname === "string") out.pname = cleanStr(m.pname, 30);
+  if (typeof m.relay === "string") { if (!m.relay) delete out.relay; else if (isHttpsOrg(m.relay)) out.relay = m.relay; }
+  return out;
+};
 const cleanKids = (list) => {
   if (!Array.isArray(list)) return null;
   const out = [];
   for (const x of list.slice(0, AUTH_KIDS)) {
-    if (!isObj(x) || !/^[0-9a-f]{16}$/.test(String(x.id || "")) || !/^[0-9a-f]{48}$/.test(String(x.token || ""))) continue;
-    const t = String(x.target || "");
-    if (t && !/^https:\/\/[^/#?\s]+$/.test(t)) continue;
-    out.push({ id: x.id, token: x.token, name: String(x.name || "").replace(/[\u0000-\u001f]/g, "").slice(0, 30) || "Kid", via: "relay", ...(t ? { target: t } : {}), ...(x.own ? { own: 1 } : {}) });
+    if (!isObj(x) || !isHexId(x.id) || !isTokHex(x.token)) continue;
+    const via = x.via === "lan" ? "lan" : "relay";
+    const t = String(x.target || "").trim();
+    if (t && !(via === "lan" ? isHttpUrl(t) : isHttpsOrg(t))) continue;
+    const row = {
+      id: String(x.id).toLowerCase(),
+      token: String(x.token).toLowerCase(),
+      name: cleanStr(x.name, 30) || "Kid",
+      via,
+      ...(t ? { target: t } : {}),
+      ...(x.own ? { own: 1 } : {}),
+      savedAt: Number.isFinite(+x.savedAt) && +x.savedAt > 0 ? Math.floor(+x.savedAt) : Date.now(),
+    };
+    if (isObj(x.relay) && isHttpsOrg(x.relay.url) && isHexId(x.relay.id) && isTokHex(x.relay.token)) {
+      row.relay = {
+        url: String(x.relay.url).trim(),
+        id: String(x.relay.id).toLowerCase(),
+        token: String(x.relay.token).toLowerCase(),
+        ...(x.relay.own ? { own: 1 } : {}),
+      };
+    }
+    if (isObj(x.lan) && isHttpUrl(x.lan.target) && isHexId(x.lan.id) && isTokHex(x.lan.token)) {
+      const la = cleanAlt(x.lan.alt);
+      row.lan = {
+        target: String(x.lan.target).trim(),
+        id: String(x.lan.id).toLowerCase(),
+        token: String(x.lan.token).toLowerCase(),
+        ...(la.length ? { alt: la } : {}),
+      };
+    }
+    const alt = cleanAlt(x.alt);
+    if (alt.length) row.alt = alt;
+    out.push(row);
   }
   return out;
 };
@@ -1854,7 +1896,7 @@ async function authRoute(req, env, url) {
   const op = url.pathname.slice(6);
   const needGet = op === "kids" && req.method === "GET", needPut = op === "kids" && req.method === "PUT", needPost = op !== "kids" && req.method === "POST";
   if (!needGet && !needPut && !needPost) return json({ error: "method" }, 405);
-  if (+(req.headers.get("content-length") || 0) > 32768) return json({ error: "too big" }, 413);
+  if (+(req.headers.get("content-length") || 0) > 65536) return json({ error: "too big" }, 413);
   let body = null;
   if (req.method !== "GET") {
     try { body = await req.json(); } catch { return json({ error: "bad json" }, 400); }
@@ -1885,9 +1927,9 @@ export class Account {
       const pw = String(b.password || "");
       if (pw.length < 6 || pw.length > 128) return json({ error: "bad password" }, 400);
       const salt = hexRand(16), hash = hashPw(pw, salt), token = hexRand(24), th = await sha256(token);
-      const kids = cleanKids(b.kids) || [];
-      await this.s.put({ user: b.username, pw: { salt, hash }, kids, sessions: [{ h: th, at: now, exp: now + AUTH_TTL }] });
-      return json({ token, username: b.username, kids });
+      const kids = cleanKids(b.kids) || [], meta = cleanMeta(b.meta, {});
+      await this.s.put({ user: b.username, pw: { salt, hash }, kids, meta, kidsAt: now, sessions: [{ h: th, at: now, exp: now + AUTH_TTL }] });
+      return json({ token, username: b.username, kids, meta, updatedAt: now });
     }
     const pwRec = await this.s.get("pw");
     if (op === "login") {
@@ -1906,7 +1948,8 @@ export class Account {
       const sess = ((await this.s.get("sessions")) || []).filter(s => s.exp > now).slice(-(AUTH_SESS - 1));
       sess.push({ h: th, at: now, exp: now + AUTH_TTL });
       await this.s.put("sessions", sess);
-      return json({ token, username: (await this.s.get("user")) || b.username, kids: (await this.s.get("kids")) || [] });
+      const [user, kids, meta, kidsAt] = await Promise.all(["user", "kids", "meta", "kidsAt"].map(k => this.s.get(k)));
+      return json({ token, username: user || b.username, kids: kids || [], meta: meta || {}, updatedAt: kidsAt || 0 });
     }
     const raw = req.headers.get("x-kg-auth") || "";
     if (!/^[0-9a-f]{48}$/.test(raw)) return json({ error: "unauthorized" }, 401);
@@ -1918,11 +1961,16 @@ export class Account {
       return json({ ok: true });
     }
     if (op === "kids") {
-      if (req.method === "GET") return json({ username: (await this.s.get("user")) || "", kids: (await this.s.get("kids")) || [] });
+      if (req.method === "GET") {
+        const [user, kids, meta, kidsAt] = await Promise.all(["user", "kids", "meta", "kidsAt"].map(k => this.s.get(k)));
+        return json({ username: user || "", kids: kids || [], meta: meta || {}, updatedAt: kidsAt || 0 });
+      }
       const kids = cleanKids(b.kids);
       if (!kids) return json({ error: "bad kids" }, 400);
-      await this.s.put("kids", kids);
-      return json({ ok: true, kids });
+      const prevMeta = await this.s.get("meta");
+      const meta = cleanMeta(b.meta, prevMeta);
+      await this.s.put({ kids, meta, kidsAt: now });
+      return json({ ok: true, kids, meta, updatedAt: now });
     }
     if (op === "password") {
       const oldPw = String(b.oldPassword || ""), newPw = String(b.newPassword || "");

@@ -58,7 +58,7 @@ const load = () => {
 const save = (k, noSync) => {
   // healAt / fb / relayTry: per page load only (core.js relocate / learnAddrs)
   try { localStorage.setItem(KEY, JSON.stringify(k, (key, v) => key === "healAt" || key === "fb" || key === "relayTry" || key === "gateOff" || key === "migTry" || key === "icm" || key === "ikP" ? undefined : v)); } catch {}
-  if (APP) kgCall("setKids", JSON.stringify(k.filter(x => x.target).map(x => ({ name: x.name, target: x.target, via: x.via, id: x.id, token: x.token, lv: x.lv, relay: x.relay }))));
+  if (APP) kgCall("setKids", JSON.stringify(k.filter(x => x.target).map(x => ({ name: x.name, target: x.target, via: x.via, id: x.id, token: x.token, own: x.own, lv: x.lv, relay: x.relay, lan: x.lan, alt: x.alt, savedAt: x.savedAt }))));
   if (!noSync && !LOCAL) auth.syncPut(k);
 };
 let kids = load(), cur = null, st = null, pendingRules = null, timer = null, edit = null, tab = "home", lastErr = "", viewDay = null, histDays = null, cachedAt = 0, srvWhy = "", seenAt = 0, answered = new Set(), histSel = -1, lastNet = false;
@@ -385,7 +385,7 @@ function relayGate(cred, b, what, o) {
       try {
         const r = await fetch(b + (join ? "/join" : "/unlock"), { method: "POST", headers: { "Content-Type": "application/json", "X-KG-Token": cred.token, "X-KG-Name": KG_NAME }, body: JSON.stringify(join ? { name, kind: APP ? "app" : "web", pin } : { pin }) });
         const j = await r.json().catch(() => ({}));
-        if (r.ok) { if (join && j.token) { cred.token = j.token; cred.own = 1; try { localStorage.setItem("kg.pname", name); } catch {} save(kids); toast("ok|" + t("jn.ok", name)); } return end(true); }
+        if (r.ok) { if (join && j.token) { cred.token = j.token; cred.own = 1; try { localStorage.setItem("kg.pname", name); } catch {} save(kids); if (!LOCAL) auth.syncPutNow(); toast("ok|" + t("jn.ok", name)); } return end(true); }
         say(gateErr(j));
       } catch { say(t("e.net")); }
       btn.disabled = false;
@@ -506,7 +506,7 @@ function learnAddrs(k, s) {
       if (r.mint) {
         if (o.own && o.url === org && o.id === r.id) return;
         const m = await call1(k, "/cmd", "POST", { type: "relay", url, mint: true, kind: APP ? "app" : "web" }).catch(() => null);
-        if (m && m.own && /^[0-9a-f]{48}$/.test(m.token || "")) { k.relay = { url: org, id: r.id, token: m.token, own: 1 }; save(kids); if (k === cur) relayMigrate(k); }
+        if (m && m.own && /^[0-9a-f]{48}$/.test(m.token || "")) { k.relay = { url: org, id: r.id, token: m.token, own: 1 }; save(kids); if (!LOCAL) auth.syncPutNow(); if (k === cur) relayMigrate(k); }
         return;
       }
       if (/^[0-9a-f]{48}$/.test(r.token || "")) {   // an older phone: its shared token (joined with the PIN on first use)
@@ -641,6 +641,7 @@ function appBoot() {
   const list = homeKids(); reScreen = appBoot;
   if (appOpenKid()) return;
   if (list.length >= 1) return open(boot.last(list));
+  if (!LOCAL && !auth.get()) return auth.gateScreen(appBoot);
   $("#app").innerHTML = head("KidGuard") + auth.card() + (list.length ? list.map((k, i) =>
     kidRow(k, i)).join("")
     : `<div class="card empty"><span class="e">${ic("inbox")}</span><p>${t("app.none")}</p></div>`) +
@@ -714,12 +715,13 @@ function anyWire() {
 // same result as a relay link (addRelayLink): a kid via the relay, opened at once
 function anyDone(j, name) {
   if (!APP && j.url) setRelay(j.url);   // this browser's relay from now on (a new tab / the next kid)
-  const k = { id: j.id, token: j.token, name, via: "relay", target: j.url, own: 1 };
-  kids = kids.filter(x => !(x.id === k.id && x.via === "relay")).concat(k); save(kids); open(k);
+  const k = { id: j.id, token: j.token, name, via: "relay", target: j.url, own: 1, savedAt: Date.now() };
+  kids = kids.filter(x => !(x.id === k.id && x.via === "relay")).concat(k); save(kids); if (!LOCAL) auth.syncPutNow(); open(k);
 }
 // "Add a kid" has a list behind it: a back arrow at the top + one history entry, so Android Back returns to the list
 // (popstate in overview.js) instead of closing the parent app (owner 2026-11-20: the only back button sat at the bottom)
 function addScreen() {   // addScreen.on = it is showing (no new top-level names: check-assets ceiling)
+  if (!auth.require(addScreen)) return;
   const keep = [($("#addr") || {}).value || "", ($("#rlink") || {}).value || ""]; reScreen = addScreen;
   addScreen.enter();
   // one QR does every way (owner 2026-11-20): scan + the code first; typing an address / pasting a link folded under "Other ways"
@@ -756,6 +758,7 @@ addScreen.enter = () => { if (!addScreen.on) { addScreen.on = true; try { if (!n
 addScreen.bk = () => { $("#appSetBack").onclick = () => { if (history.state && history.state.add) history.back(); else { addScreen.on = false; APP ? appBoot() : boot(); } }; };
 // "Pair from anywhere" alone, the code filled in: only the PIN is left (miss = the kid's phone was not found on this Wi-Fi)
 addScreen.far = (code, miss) => {
+  if (!auth.require(() => addScreen.far(code, miss))) return;
   addScreen.enter(); reScreen = () => addScreen.far(code, miss);
   $("#app").innerHTML = head(t("addKid"), true) + (miss ? `<p class="mute">${ic("wifi-off")} ${t("pk.miss")}</p>` : "") + anyCard();
   addScreen.bk(); anyWire();
@@ -764,6 +767,7 @@ addScreen.far = (code, miss) => {
 // the kid's QR (RelayPair.qrLink): <page>#pair=<code>[&lan=<host:port>]. On the same Wi-Fi the parent picks home Wi-Fi or the
 // Internet (pros and cons on each); not found within 5 s / no Wi-Fi on the kid -> straight to the Internet way.
 addScreen.pick = async (code, lan) => {
+  if (!auth.require(() => addScreen.pick(code, lan))) return;
   addScreen.enter();
   if (!lan || (!APP && location.protocol === "https:" && /^http:/.test(lan))) return addScreen.far(code);
   reScreen = null;
@@ -792,6 +796,7 @@ function inviteOf(h) {
   return ri && /^[0-9a-f]{16}$/.test(rc) && /^[0-9a-f]{32}$/.test(inv) ? { ri, rc, inv, n: (h.get("n") || "").slice(0, 40) } : null;
 }
 function inviteScreen(o) {
+  if (!auth.require(() => inviteScreen(o))) return;
   reScreen = () => inviteScreen(o);
   let nm = ""; try { nm = localStorage.getItem("kg.pname") || ""; } catch {}
   $("#app").innerHTML = head(t("iv.h")) + `<div class="card"><h2>${ic("users")} ${esc(t("iv.h2", o.n || t("kid")))}</h2><p class="mute">${t("iv.p")}</p>
@@ -806,8 +811,8 @@ function inviteScreen(o) {
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.token) { say(j.error === "invite used or expired" ? t("iv.dead") : gateErr(j)); go.disabled = false; return; }
       try { localStorage.setItem("kg.pname", name); } catch {}
-      const k = { id: o.rc, token: j.token, name: o.n || t("kid"), via: "relay", target: o.ri, own: 1 };
-      kids = kids.filter(x => !(x.id === k.id && x.via === "relay")).concat(k); save(kids); reScreen = null; open(k);
+      const k = { id: o.rc, token: j.token, name: o.n || t("kid"), via: "relay", target: o.ri, own: 1, savedAt: Date.now() };
+      kids = kids.filter(x => !(x.id === k.id && x.via === "relay")).concat(k); save(kids); if (!LOCAL) auth.syncPutNow(); reScreen = null; open(k);
     } catch { say(t("e.net")); go.disabled = false; }
   };
 }
@@ -859,6 +864,7 @@ async function lanHello(target, code = "") {
 }
 
 function pairScreen(hello, target, prefill = "") {
+  if (!auth.require(() => pairScreen(hello, target, prefill))) return;
   const pre = target ? lanApi(target) : "/api";
   reScreen = () => pairScreen(hello, target, ($("#code") || {}).value || prefill);
   // no PIN yet (phone >= 0.9.6 says pairPin): this pairing sets it, atomically on the phone; older phones get the PIN gate after
@@ -911,8 +917,8 @@ function pairScreen(hello, target, prefill = "") {
       const j = await r.json();
       if (!r.ok) throw new Error(hasT("pe." + j.error) ? t("pe." + j.error, Math.ceil((j.wait || 60000) / 60000)) : t("pe.fail", String(j.error || r.status).slice(0, 40)));
       clearTimeout(to);
-      const k = { id: j.id, token: j.token, name: $("#nm").value || t("kid"), via: "lan", ...(target ? { target } : {}) };
-      kids = kids.filter(x => !(x.id === k.id && x.via === "lan")).concat(k); save(kids);
+      const k = { id: j.id, token: j.token, name: $("#nm").value || t("kid"), via: "lan", ...(target ? { target } : {}), savedAt: Date.now() };
+      kids = kids.filter(x => !(x.id === k.id && x.via === "lan")).concat(k); save(kids); if (!LOCAL) auth.syncPutNow();
       busy(true, t("pair.opening")); open(k);
     } catch (e) {
       clearTimeout(to); busy(false);
@@ -934,6 +940,7 @@ function startCard(full) {
 }
 
 function listScreen(list) {
+  if (!LOCAL && !auth.get() && !list.length) return auth.gateScreen(() => listScreen(kids.filter(k => k.via === "relay")));
   reScreen = () => listScreen(list);
   $("#app").innerHTML = head("KidGuard") + (!LOCAL ? auth.card() : "") + (list.length ? list.map((k, i) =>
     kidRow(k, i)).join("")
@@ -961,33 +968,143 @@ const auth = {
     if (!r.ok) throw errOf(j.error || ("HTTP " + r.status), null, j.retryAt);
     return j;
   },
-  merge(srv) {
-    const lan = kids.filter(x => x.via !== "relay");
+  packKid(x) {
+    if (!x || !x.id || !x.token) return null;
+    const via = x.via === "lan" ? "lan" : "relay";
+    const o = { id: String(x.id).toLowerCase(), token: String(x.token).toLowerCase(), name: String(x.name || "").slice(0, 30) || t("kid"), via, savedAt: +x.savedAt || Date.now() };
+    if (x.target) o.target = String(x.target);
+    if (x.own) o.own = 1;
+    if (x.relay && x.relay.id && x.relay.token && x.relay.url) o.relay = { url: String(x.relay.url), id: String(x.relay.id).toLowerCase(), token: String(x.relay.token).toLowerCase(), ...(x.relay.own ? { own: 1 } : {}) };
+    if (x.lan && x.lan.target && x.lan.id && x.lan.token) o.lan = { target: String(x.lan.target), id: String(x.lan.id).toLowerCase(), token: String(x.lan.token).toLowerCase(), ...(Array.isArray(x.lan.alt) && x.lan.alt.length ? { alt: x.lan.alt.slice(0, 4) } : {}) };
+    if (Array.isArray(x.alt) && x.alt.length) o.alt = x.alt.slice(0, 4);
+    return o;
+  },
+  meta() {
+    const m = {};
+    try { const pn = localStorage.getItem("kg.pname") || ""; if (pn) m.pname = pn.slice(0, 30); } catch {}
+    if (RELAY && RELAY !== DEFAULT_RELAY) m.relay = RELAY;
+    return m;
+  },
+  merge(srv, meta) {
     const map = new Map();
-    for (const x of Array.isArray(srv) ? srv : []) if (x && x.id && x.token) map.set(x.id, { id: x.id, token: x.token, name: x.name || t("kid"), via: "relay", target: x.target || DEFAULT_RELAY, ...(x.own ? { own: 1 } : {}) });
-    kids = [...lan, ...map.values()];
+    const put = raw => {
+      const x = auth.packKid(raw); if (!x) return;
+      const key = x.via + ":" + x.id, prev = map.get(key);
+      if (!prev) { map.set(key, x); return; }
+      const newer = (+x.savedAt || 0) >= (+prev.savedAt || 0) ? x : prev;
+      const older = newer === x ? prev : x;
+      map.set(key, {
+        ...older, ...newer,
+        relay: newer.relay || older.relay,
+        lan: newer.lan || older.lan,
+        alt: (newer.alt && newer.alt.length ? newer.alt : older.alt) || undefined,
+      });
+    };
+    for (const x of Array.isArray(srv) ? srv : []) put(x);
+    for (const x of kids) put(x);
+    kids = [...map.values()];
+    if (meta && typeof meta === "object") {
+      try { if (meta.pname && !localStorage.getItem("kg.pname")) localStorage.setItem("kg.pname", meta.pname); } catch {}
+      if (!APP && meta.relay && httpsOrigin(meta.relay) && RELAY === DEFAULT_RELAY) setRelay(meta.relay);
+    }
     save(kids, true);
     return kids;
   },
-  syncPut(list) {
+  syncPut(list, immediate) {
     const a = auth.get(); if (!a) return;
     clearTimeout(auth._t);
-    auth._t = setTimeout(() => {
-      const rk = (list || kids).filter(x => x.via === "relay" && x.id && x.token).map(x => ({ id: x.id, token: x.token, name: x.name, via: "relay", target: x.target || DEFAULT_RELAY, ...(x.own ? { own: 1 } : {}) }));
-      auth.call("/kids", "PUT", { kids: rk }, a).catch(e => { if (e && e.raw === "unauthorized") { auth.set(null); toast("warn|" + t("auth.expired")); } });
-    }, 300);
+    const send = () => {
+      const rk = (list || kids).map(x => auth.packKid(x)).filter(Boolean);
+      return auth.call("/kids", "PUT", { kids: rk, meta: auth.meta() }, a).then(j => {
+        if (j && j.updatedAt) { const curA = auth.get(); if (curA && curA.token === a.token) auth.set({ ...curA, updatedAt: j.updatedAt }); }
+        return j;
+      }).catch(e => { if (e && e.raw === "unauthorized") { auth.set(null); toast("warn|" + t("auth.expired")); } });
+    };
+    if (immediate) return send();
+    auth._t = setTimeout(send, 300);
   },
+  syncPutNow() { return auth.syncPut(kids, true); },
   async syncPull(quiet) {
     const a = auth.get(); if (!a) return false;
     try {
       const j = await auth.call("/kids", "GET", null, a);
-      auth.merge(j.kids || []);
+      const before = kids.length;
+      auth.merge(j.kids || [], j.meta);
+      if (j.updatedAt) { const curA = auth.get(); if (curA && curA.token === a.token) auth.set({ ...curA, updatedAt: j.updatedAt }); }
+      if (kids.length > (j.kids || []).length || kids.length !== before) auth.syncPut(kids, true);
       if (!quiet) toast("ok|" + t("auth.synced"));
       return true;
     } catch (e) {
       if (e && e.raw === "unauthorized") { auth.set(null); if (!quiet) toast("warn|" + t("auth.expired")); }
       return false;
     }
+  },
+  require(resume) {
+    if (LOCAL || auth.get()) return true;
+    auth.gateScreen(resume);
+    return false;
+  },
+  gateScreen(resume, mode = "login") {
+    reScreen = () => auth.gateScreen(resume, mode);
+    const up = mode === "register";
+    $("#app").innerHTML = head("KidGuard") + `<div class="card">
+      <h2>${ic(up ? "user-plus" : "shield")} ${t("auth.pairH")}</h2>
+      <p class="mute">${t("auth.pairP")}</p>
+      <div class="seg" role="tablist" style="margin-bottom:12px"><button type="button" role="tab" data-gm="login" aria-selected="${!up}">${t("auth.in")}</button><button type="button" role="tab" data-gm="register" aria-selected="${up}">${t("auth.up")}</button></div>
+      <div class="pairf"><input id="gaU" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username" placeholder="${esc(t("auth.user"))}" aria-label="${esc(t("auth.user"))}">
+      <input id="gaP1" type="password" autocomplete="${up ? "new-password" : "current-password"}" placeholder="${esc(t("auth.pw"))}" aria-label="${esc(t("auth.pw"))}">
+      ${up ? `<input id="gaP2" type="password" autocomplete="new-password" placeholder="${esc(t("auth.pw2"))}" aria-label="${esc(t("auth.pw2"))}">` : ""}</div>
+      <p class="mute" style="font-size:12px;margin:4px 0 8px">${t(up ? "auth.userH" : "auth.p")}</p>
+      <details class="ownr"${!APP && RELAY !== DEFAULT_RELAY ? " open" : ""}><summary>${ic("link")} <span class="sp">${t("any.own")}</span>${ic("chevron-down")}</summary><input id="gaR" type="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://kg-relay.nikhil-s-archive.workers.dev" value="${esc(RELAY !== DEFAULT_RELAY ? RELAY : "")}"></details>
+      <button type="button" class="pri" id="gaGo" style="width:100%;margin-top:12px">${ic(up ? "user-plus" : "log-in")} ${t(up ? "auth.up" : "auth.in")}</button>
+      <p class="err" id="gaE" role="alert"></p></div>`;
+    $("#app").querySelectorAll("[data-gm]").forEach(b => b.onclick = () => auth.gateScreen(resume, b.dataset.gm));
+    const go = $("#gaGo"), say = m => { const e = $("#gaE"); if (e) e.textContent = m; };
+    const run = async () => {
+      if (go.disabled) return;
+      say("");
+      const u = $("#gaU").value.trim().toLowerCase(), p1 = $("#gaP1").value, p2 = ($("#gaP2") || {}).value;
+      const ownR = (($("#gaR") || {}).value || "").trim();
+      if (ownR && !httpsOrigin(ownR)) return say(t("any.ownBad"));
+      if (!/^[a-z0-9][a-z0-9._@-]{2,63}$/.test(u)) return say(t("auth.badUser"));
+      if (p1.length < 6) return say(t("auth.badPw"));
+      if (mode === "register" && p1 !== p2) return say(t("auth.mismatch"));
+      const url = httpsOrigin(ownR) || RELAY || DEFAULT_RELAY;
+      go.disabled = true;
+      try {
+        const body = { username: u, password: p1, meta: auth.meta() };
+        if (mode === "register") body.kids = kids.map(x => auth.packKid(x)).filter(Boolean);
+        const r = await fetch(auth.base(url) + "/" + mode, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: quick(15000) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.token) {
+          say(j.error === "account exists" ? t("auth.exists") : j.error === "wrong credentials" ? t("auth.wrong") : gateErr({ raw: j.error, retryAt: j.retryAt, message: j.error }));
+          go.disabled = false; return;
+        }
+        auth.set({ url, username: j.username || u, token: j.token, updatedAt: j.updatedAt || Date.now() });
+        if (!APP && url !== DEFAULT_RELAY) setRelay(url);
+        auth.merge(j.kids || [], j.meta);
+        if (kids.length > (j.kids || []).length) await auth.syncPutNow();
+        toast("ok|" + t(mode === "register" ? "auth.created" : "auth.loggedIn"));
+        if (resume) resume(); else boot();
+      } catch { say(t("e.net")); go.disabled = false; }
+    };
+    go.onclick = run;
+    $("#app").querySelectorAll("input").forEach(i => i.onkeydown = e => { if (e.key === "Enter") run(); });
+  },
+  recHtml(a) {
+    const list = kids.map(x => auth.packKid(x)).filter(Boolean);
+    const when = a && a.updatedAt ? `<p class="mute" style="font-size:12px;margin:2px 0 8px">${esc(t("auth.recAt", new Date(a.updatedAt).toLocaleString()))}</p>` : "";
+    const rows = list.length ? list.map(k => `<div style="border-top:1px solid var(--line);padding:8px 0;font-size:12px;word-break:break-all">
+      <b>${esc(k.name)}</b> <span class="tag">${esc(k.via)}</span>
+      <div><span class="mute">${esc(t("auth.recKidId"))}:</span> <code>${esc(k.id)}</code></div>
+      <div><span class="mute">${esc(t("auth.recToken"))}:</span> <code>${esc(k.token)}</code></div>
+      ${k.target ? `<div><span class="mute">${esc(k.via)}:</span> <code>${esc(k.target)}</code></div>` : ""}
+      ${k.relay ? `<div><span class="mute">${esc(t("auth.recRelay"))}:</span> <code>${esc(k.relay.url)} · ${esc(k.relay.id)} · ${esc(k.relay.token)}</code></div>` : ""}
+      ${k.lan ? `<div><span class="mute">${esc(t("auth.recLan"))}:</span> <code>${esc(k.lan.target)} · ${esc(k.lan.id)} · ${esc(k.lan.token)}</code></div>` : ""}
+    </div>`).join("") : `<p class="mute" style="font-size:13px">${t("auth.recEmpty")}</p>`;
+    return `<details class="ownr" style="margin:0 0 14px"><summary>${ic("key-round")} <span class="sp">${t("auth.recH")} (${list.length})</span>${ic("chevron-down")}</summary>
+      <p class="mute" style="font-size:12px;margin:4px 0 6px">${t("auth.recP")}</p>${when}${rows}
+      ${list.length ? `<button type="button" id="auCopyRec" style="width:100%;margin:6px 0 10px">${ic("clipboard-copy")} ${t("auth.recCopy")}</button>` : ""}</details>`;
   },
   card() {
     const a = auth.get();
@@ -1006,6 +1123,7 @@ const auth = {
     const form = m => {
       if (m === "account" && a) return `<div class="dp" role="dialog" aria-modal="true" aria-labelledby="askT">${sheetHead("user", esc(a.username))}
         <div class="row" style="gap:8px;margin-bottom:14px"><button type="button" class="sp" id="auSync">${ic("refresh-cw")} ${t("auth.sync")}</button><button type="button" class="bad sp" id="auOut">${ic("log-out")} ${t("auth.out")}</button></div>
+        ${auth.recHtml(a)}
         <label class="row" style="gap:8px;margin-bottom:14px;cursor:pointer"><input type="checkbox" id="auClr"><span>${t("auth.clearKids")}</span></label>
         <hr style="margin:12px 0;border:0;border-top:1px solid var(--line)">
         <p style="margin:0 0 8px"><b>${t("auth.chgPw")}</b></p>
@@ -1027,6 +1145,10 @@ const auth = {
       const say = m => { const e = pop.querySelector("#auE"); if (e) e.textContent = m; };
       pop.querySelectorAll("[data-am]").forEach(b => b.onclick = () => { done(); auth.modal(b.dataset.am); });
       if (pop.querySelector("#auSync")) pop.querySelector("#auSync").onclick = async () => { if (await auth.syncPull(false)) { done(); cur ? render() : reScreen ? reScreen() : boot(); } };
+      if (pop.querySelector("#auCopyRec")) pop.querySelector("#auCopyRec").onclick = () => {
+        const dump = JSON.stringify({ username: a.username, exportedAt: Date.now(), meta: auth.meta(), kids: kids.map(x => auth.packKid(x)).filter(Boolean) }, null, 2);
+        navigator.clipboard?.writeText(dump).then(() => toast("ok|" + t("auth.recCopied")), () => toast("warn|" + t("copyFail")));
+      };
       if (pop.querySelector("#auOut")) pop.querySelector("#auOut").onclick = async () => {
         const clr = !!(pop.querySelector("#auClr") || {}).checked;
         await auth.call("/logout", "POST", {}, a).catch(() => {});
@@ -1055,17 +1177,18 @@ const auth = {
           const url = httpsOrigin(ownR) || RELAY || DEFAULT_RELAY;
           go.disabled = true;
           try {
-            const body = { username: u, password: p1 };
-            if (mode === "register") body.kids = kids.filter(x => x.via === "relay" && x.id && x.token).map(x => ({ id: x.id, token: x.token, name: x.name, via: "relay", target: x.target || DEFAULT_RELAY, ...(x.own ? { own: 1 } : {}) }));
+            const body = { username: u, password: p1, meta: auth.meta() };
+            if (mode === "register") body.kids = kids.map(x => auth.packKid(x)).filter(Boolean);
             const r = await fetch(auth.base(url) + "/" + mode, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: quick(15000) });
             const j = await r.json().catch(() => ({}));
             if (!r.ok || !j.token) {
               say(j.error === "account exists" ? t("auth.exists") : j.error === "wrong credentials" ? t("auth.wrong") : gateErr({ raw: j.error, retryAt: j.retryAt, message: j.error }));
               go.disabled = false; return;
             }
-            auth.set({ url, username: j.username || u, token: j.token });
+            auth.set({ url, username: j.username || u, token: j.token, updatedAt: j.updatedAt || Date.now() });
             if (!APP && url !== DEFAULT_RELAY) setRelay(url);
-            auth.merge(j.kids || []);
+            auth.merge(j.kids || [], j.meta);
+            if (kids.length > (j.kids || []).length) await auth.syncPutNow();
             done(); toast("ok|" + t(mode === "register" ? "auth.created" : "auth.loggedIn"));
             boot();
           } catch { say(t("e.net")); go.disabled = false; }
