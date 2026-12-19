@@ -11,7 +11,7 @@ on:
         description: "App versionName to set in android/gradle.properties (optional, defaults to tag without leading v)"
         required: false
       code:
-        description: "App versionCode to set in android/gradle.properties (optional, auto-increments if version changed)"
+        description: "App versionCode integer (e.g. 117; optional, leave blank to auto-increment)"
         required: false
 
 permissions:
@@ -60,11 +60,19 @@ jobs:
             fi
           fi
           if [ -n "$INPUT_CODE" ]; then
-            if ! echo "$INPUT_CODE" | grep -Eq '^[0-9]+$'; then
-              echo "Invalid code input: $INPUT_CODE" >&2
+            CLEAN_CODE="${INPUT_CODE#[vV]}"
+            if echo "$INPUT_CODE" | grep -Eq '^[0-9]+$'; then
+              NEW_C="$INPUT_CODE"
+            elif echo "$CLEAN_CODE" | grep -Eq '^[0-9]+(\.[0-9]+){1,3}$'; then
+              echo "::warning::code expects an integer versionCode (e.g. $((CUR_C + 1))), not '$INPUT_CODE'. Treating '$CLEAN_CODE' as versionName and auto-incrementing kg.code."
+              if [ -z "$INPUT_VERSION" ]; then
+                NEW_V="$CLEAN_CODE"
+              fi
+              NEW_C=$((CUR_C + 1))
+            else
+              echo "Invalid code input: '$INPUT_CODE' (expected an integer versionCode, e.g. $((CUR_C + 1)); put dotted versions like 2.2 in 'version' or 'tag')" >&2
               exit 1
             fi
-            NEW_C="$INPUT_CODE"
           fi
           sed -i "s/^kg\.version=.*/kg.version=$NEW_V/" android/gradle.properties
           sed -i "s/^kg\.code=.*/kg.code=$NEW_C/" android/gradle.properties
