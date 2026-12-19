@@ -17,13 +17,14 @@ function ovShell() {
   mv = null;
   const a = $("#app"); a.className = "";
   a.innerHTML = `<div class="shell">${sideHtml("ov")}<div class="mainc"><div class="wrap">
-    <div class="head"><button type="button" id="ovBack" class="back" aria-label="${esc(t("list"))}" title="${esc(t("list"))}">${ic("chevron-left")}</button><span class="badge">${ic("users")}</span><div><div class="t1">${t("nav.family")}</div><div class="st">${t("ovN", ov.data.length)}</div></div></div>
+    <div class="head"><button type="button" id="ovBack" class="back" aria-label="${esc(t("list"))}" title="${esc(t("list"))}">${ic("chevron-left")}</button><span class="badge">${ic("users")}</span><div><div class="t1">${t("nav.family")}</div><div class="st">${t("ovN", ov.data.length)}</div></div>${!LOCAL ? `<button type="button" id="ovAdd" class="rb" aria-label="${esc(t("addKid"))}" title="${esc(t("addKid"))}">${ic("plus")}</button>` : ""}</div>
     <div id="ovSos"></div><div id="ovAll"></div><div class="ovk" id="ovKids"></div>
     <div class="card" style="margin-top:12px"><h2>${ic("map-pin")} ${t("ov.where")}</h2><div id="ovMapBox"></div></div>
     <div class="card"><h2>${ic("chart-column")} ${t("ov.week")}</h2><div id="ovBars"></div></div>
     <details class="card" id="ovRepD"><summary><b>${t("ov.report")}</b></summary><div id="ovRep"></div></details></div></div></div>`;
   wireSide(a);
   $("#ovBack").onclick = () => { gen++; clearInterval(timer); const b = ov.back; ov = null; b(); navDown(0); };
+  if ($("#ovAdd")) $("#ovAdd").onclick = () => { gen++; clearInterval(timer); ov = null; addScreen(); };
 }
 async function ovLoad() {
   const o = ov; if (!o || document.hidden || ovLoading) return;   // hidden tab: the visibilitychange handler reloads on return; a slow relay must not stack polls
@@ -366,7 +367,7 @@ function goList() {
   if (ov) { const b = ov.back; ov = null; return b(); }
   if (!cur) return;
   screenStop(); earStop(); cur = null;
-  if (APP || onLan()) return appBoot();
+  if (APP || onLan()) return appBoot(true);
   listScreen(kids.filter(k => k.via === "relay"));
 }
 addEventListener("popstate", () => {
@@ -375,7 +376,7 @@ addEventListener("popstate", () => {
   if (askDone && !navQuiet && !navSkip) { askDone(false, true); navQuiet = true; try { history.go(1); } catch { navQuiet = false; } return; }
   const l = navLvl(), s = history.state || {};
   if (typeof appSetOn !== "undefined" && appSetOn && !s.appSet) { appSetOn = false; return appBoot(); }
-  if (addScreen.on && !s.add) { addScreen.on = false; if (!cur) return appBoot(); }   // left "Add a kid" (a kid opened from it keeps its entry)
+  if (addScreen.on && !s.add) { addScreen.on = false; if (!cur) return appBoot(true); }   // left "Add a kid" (a kid opened from it keeps its entry)
   if (navQuiet) { navQuiet = false; return; }
   if (navSkip) { if (s.td) try { history.replaceState({ ...noSub(s), tab: navSkip }, ""); } catch {} navSkip = null; return; }
   if (cur && !ov && subPop(s)) return;

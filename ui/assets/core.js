@@ -636,15 +636,15 @@ async function kidBrief(list) {
   }));
 }
 // --- app mode: kid list, add-kid ---------------------------------------------
-async function appBoot() {
+async function appBoot(showList) {
   save(kids, true);   // tell the app the current list once on load
-  reScreen = appBoot;
-  if (!LOCAL && !auth.get()) return auth.gateScreen(appBoot);
+  reScreen = () => appBoot(showList);
+  if (!LOCAL && !auth.get()) return auth.gateScreen(() => appBoot(showList));
   const list0 = homeKids();
   if (!LOCAL) {
     if (list0.length === 0) {
       await auth.syncPull(true);
-      if (!auth.get()) return auth.gateScreen(appBoot);
+      if (!auth.get()) return auth.gateScreen(() => appBoot(showList));
     } else {
       // Validate saved session in the background so offline phones still open saved kids immediately,
       // while an expired/revoked session (401 unauthorized) clears kg.auth and returns to login.
@@ -654,14 +654,14 @@ async function appBoot() {
           if (typeof screenStop === "function") screenStop();
           if (typeof earStop === "function") earStop();
           cur = null;
-          auth.gateScreen(appBoot);
+          auth.gateScreen(() => appBoot(showList));
         }
       });
     }
   }
   const list = homeKids();
-  if (appOpenKid()) return;
-  if (list.length >= 1) return open(boot.last(list));
+  if (!showList && appOpenKid()) return;
+  if (!showList && list.length >= 1) return open(boot.last(list));
   $("#app").innerHTML = head("KidGuard") + auth.card() + (list.length ? list.map((k, i) =>
     kidRow(k, i)).join("")
     : `<div class="card empty"><span class="e">${ic("inbox")}</span><p>${t("app.none")}</p></div>`) +
@@ -670,7 +670,7 @@ async function appBoot() {
   kidRow.wire(list);
   kidBrief(list);
   $("#addKid").onclick = addScreen;
-  if ($("#ovGo")) $("#ovGo").onclick = () => overview(list, appBoot);
+  if ($("#ovGo")) $("#ovGo").onclick = () => overview(list, () => appBoot(true));
 }
 // parent app: a notification tap names one kid (KGApp.takeOpen() -> {target, id}, given once); the app also calls this on a running page
 function appOpenKid() {
@@ -775,7 +775,7 @@ function addScreen() {   // addScreen.on = it is showing (no new top-level names
   if ($("#scanFile")) $("#scanFile").onchange = e => auth.scanFile(e.target.files && e.target.files[0]);
 }
 addScreen.enter = () => { if (!addScreen.on) { addScreen.on = true; try { if (!navLvl()) history.pushState({ kg: 1, add: 1 }, ""); } catch {} } };
-addScreen.bk = () => { $("#appSetBack").onclick = () => { if (history.state && history.state.add) history.back(); else { addScreen.on = false; APP ? appBoot() : boot(); } }; };
+addScreen.bk = () => { $("#appSetBack").onclick = () => { if (history.state && history.state.add) history.back(); else { addScreen.on = false; APP ? appBoot(true) : boot(); } }; };
 // "Pair from anywhere" alone, the code filled in: only the PIN is left (miss = the kid's phone was not found on this Wi-Fi)
 addScreen.far = (code, miss) => {
   if (!auth.require(() => addScreen.far(code, miss))) return;
@@ -905,7 +905,7 @@ function pairScreen(hello, target, prefill = "") {
   </div>`;
   // app, or a LAN browser adding another phone: back to the add screen; this phone's own pairing: back to the list if it has kids
   if (back) {
-    $("#appSetBack").onclick = () => APP || target ? addScreen() : appBoot();
+    $("#appSetBack").onclick = () => APP || target ? addScreen() : appBoot(true);
     if ($("#retry") && target) $("#retry").onclick = () => lanHello(target);
   }
   const go = $("#go"); if (!go) return;

@@ -127,7 +127,7 @@ function wireSide(root) {
   const go = k => { if (!k || (k === cur && !ov)) return; gen++; clearInterval(timer); ov = null; open(k); };
   root.querySelectorAll("[data-sk]").forEach(b => b.onclick = () => go(L[+b.dataset.sk]));
   const s = root.querySelector("#sideKid"); if (s) s.onchange = () => go(L[+s.value]);
-  const o = root.querySelector("#sideOv"); if (o) o.onclick = () => { if (ov) return; screenStop(); earStop(); overview(L, APP || onLan() ? appBoot : () => listScreen(L)); };
+  const o = root.querySelector("#sideOv"); if (o) o.onclick = () => { if (ov) return; screenStop(); earStop(); overview(L, APP || onLan() ? () => appBoot(true) : () => listScreen(L)); };
   const a = root.querySelector("#sideAdd"); if (a) a.onclick = () => { gen++; clearInterval(timer); screenStop(); earStop(); cur = null; ov = null; addScreen(); };
   const au = root.querySelector("#sideAuth"); if (au) au.onclick = () => auth.modal();
 }
@@ -150,7 +150,7 @@ headHtml.switch = function () {
     ${!LOCAL ? `<button type="button" class="sp" id="kswOv" style="width:100%;margin-top:8px">${ic("users")} ${t("nav.family")}</button>` : ""}</div>`,
     (pop, done) => {
       pop.querySelectorAll("[data-ksw]").forEach(b => b.onclick = () => { const k = L[+b.dataset.ksw]; done(false); if (k && k !== cur) { gen++; clearInterval(timer); ov = null; open(k); } });
-      const o = pop.querySelector("#kswOv"); if (o) o.onclick = () => { done(false); screenStop(); earStop(); overview(L, APP || onLan() ? appBoot : () => listScreen(L)); };
+      const o = pop.querySelector("#kswOv"); if (o) o.onclick = () => { done(false); screenStop(); earStop(); overview(L, APP || onLan() ? () => appBoot(true) : () => listScreen(L)); };
     });
 };
 // header save chip: saving / failed / waiting for the kid's phone (relay) / saved (3 s)
@@ -184,7 +184,7 @@ function render(tabClick) {
   render._dir = "";
   a.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => goTab(b.dataset.tab));
   if ($("#qsHeadBtn")) $("#qsHeadBtn").onclick = qsOpen;
-  if ($("#headOv")) $("#headOv").onclick = () => { const L = kidList(); screenStop(); earStop(); overview(L, APP || onLan() ? appBoot : () => listScreen(L)); };
+  if ($("#headOv")) $("#headOv").onclick = () => { const L = kidList(); screenStop(); earStop(); overview(L, APP || onLan() ? () => appBoot(true) : () => listScreen(L)); };
   if ($("#kidSwitch")) $("#kidSwitch").onclick = headHtml.switch;
   wireSide(a);
   if ($("#goLive")) $("#goLive").onclick = () => { tab = "home"; open(cur); dayOff(); };
@@ -242,7 +242,7 @@ function moreWire(b) {
   const L = kidList();
   b.querySelectorAll("[data-go]").forEach(x => x.onclick = () => goTab(x.dataset.go));
   const gm = b.querySelector("[data-go-msg]"); if (gm) gm.onclick = () => msgSheet();
-  if ($("#moreOv")) $("#moreOv").onclick = () => { screenStop(); earStop(); overview(L, APP || onLan() ? appBoot : () => listScreen(L)); };
+  if ($("#moreOv")) $("#moreOv").onclick = () => { screenStop(); earStop(); overview(L, APP || onLan() ? () => appBoot(true) : () => listScreen(L)); };
   if ($("#moreApp")) $("#moreApp").onclick = () => goAppSettings();
   if ($("#moreAuth")) $("#moreAuth").onclick = () => auth.modal();
   if ($("#moreList")) $("#moreList").onclick = () => { goList(); navDown(0); };
