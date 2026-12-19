@@ -137,7 +137,7 @@ class LiveLogicTest {
         assertEquals("screenrecord --output-format=h264 --size 544x960 --bit-rate 1200000 --time-limit 170 -", cmd)
         val stream = byteArrayOf(
             0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1F,   // SPS (7)
-            0, 0, 1, 0x68, 0xCE, 0x3C,            // PPS (8)
+            0, 0, 1, 0x68, 0xCE.toByte(), 0x3C,            // PPS (8)
             0, 0, 0, 1, 0x09, 0x10,               // AUD (9, skipped)
             0, 0, 0, 1, 0x65, 1, 2, 3,            // IDR (5)
             0, 0, 1, 0x41, 4, 5,                  // P-frame (1)
