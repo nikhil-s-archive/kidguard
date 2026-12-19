@@ -45,8 +45,8 @@ async function pump(ch) {
     const more = r.headers.get("X-KG-More") === "1";
     const buf = await r.arrayBuffer();
     if (over || ch.readyState !== "open") break;
-    if (buf.byteLength > 2) { try { ch.send(buf); } catch { break; } if (!more) await wait(1); }
-    else await wait(busy ? 8 : 5);
+    if (buf.byteLength > 2) { try { ch.send(buf); } catch { break; } if (!more) await wait(0); }
+    else await wait(busy ? 6 : 3);
   }
 }
 async function pumpAud(ch) {

@@ -97,7 +97,8 @@ scr.h264Play = (key, nal) => {
           },
           error: () => { if (scr.on === cur) scr.h264Fail(); }
         });
-        dec.configure({ codec, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" });
+        try { dec.configure({ codec, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" }); }
+        catch { dec.configure({ codec, optimizeForLatency: true, hardwareAcceleration: "no-preference" }); }
         scr.dec = dec; scr.decCodec = codec;
       } catch { scr.h264Fail(); return; }
     }
@@ -163,7 +164,7 @@ scr.recToggle = async () => {
   cv.width = Math.max(2, (mw + 1) & ~1);
   cv.height = Math.max(2, (mh + 1) & ~1);
   const cx = cv.getContext("2d"); cx.drawImage(el, 0, 0, cv.width, cv.height);
-  const vs = cv.captureStream(15), vt = vs.getVideoTracks()[0] || null;
+  const vs = cv.captureStream(20), vt = vs.getVideoTracks()[0] || null;
   const audTracks = scr.aud !== "off" && scr.aDest ? scr.aDest.stream.getAudioTracks().filter(t => t.readyState === "live")
     : scr.aud === "mic" && scr.aSt ? scr.aSt.getAudioTracks().filter(t => t.readyState === "live") : [];
   const stream = audTracks.length ? new MediaStream([...vs.getVideoTracks(), ...audTracks]) : vs;

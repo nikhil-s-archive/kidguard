@@ -1048,7 +1048,7 @@ class Guard : Service() {
         work.postAtFrontOfQueue {
             stopped = true
             work.removeCallbacks(loopRun); work.removeCallbacks(pokeRun)
-            Listen.stopAll(); CamCall.stop("hangup"); ScrCall.stop("hangup"); Monitoring.release(this); NotifSync.clear(); LocNag.clear(this); RemoteSnap.clear(this); CamClip.clear(this); runCatching { store.clearListenHist() }; Sms.clear(this); Proj.stop(this); Ring.stop(this); wifiLock(false); motionOff(); FixPerms.release(this); runCatching { Sticky.release(this) }
+            Listen.stopAll(); CamCall.stop("hangup"); ScrCall.stop("hangup"); AdbH264.stopAll(); Monitoring.release(this); NotifSync.clear(); LocNag.clear(this); RemoteSnap.clear(this); CamClip.clear(this); runCatching { store.clearListenHist() }; Sms.clear(this); Proj.stop(this); Ring.stop(this); wifiLock(false); motionOff(); FixPerms.release(this); runCatching { Sticky.release(this) }
             // C8: the parents hear of it (event -> relay + Telegram) BEFORE the tokens go; the relay creds are kept for the forget call
             val creds = Triple(store.relayUrl, store.relayId, store.relayToken)
             runCatching {

@@ -194,6 +194,32 @@ object SelfAdb {
         java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", TCP_PORT), 300); true }
     }.getOrDefault(false)
 
+    class RawStream(val input: java.io.InputStream, private val closeFn: () -> Unit) {
+        fun close() { runCatching { closeFn() } }
+    }
+
+    fun canStream(ctx: Context): Boolean = Build.VERSION.SDK_INT >= 30 && hasKey(ctx) && (Sys.wss(ctx) || viaTcp)
+
+    /** Opens a long-lived shell stream (e.g. `screenrecord --output-format=h264 -`) without holding [lock] during reads. */
+    fun openStream(ctx: Context, cmd: String): RawStream? {
+        if (!canStream(ctx) || !ensure(ctx)) return null
+        return synchronized(lock) {
+            repeat(2) { attempt ->
+                val m = manager(ctx)
+                if (!m.isConnected && !runCatching { connect(ctx) }.getOrDefault(false)) { invalidate(); return@synchronized null }
+                try {
+                    val s = m.openStream("shell:$cmd")
+                    return@synchronized RawStream(s.openInputStream()) { s.close() }
+                } catch (e: Exception) {
+                    Log.w(TAG, "self stream (try ${attempt + 1}): $cmd", e)
+                    runCatching { m.disconnect() }
+                }
+            }
+            invalidate()
+            null
+        }
+    }
+
     /** Runs a shell command and returns its trimmed output, or null when there is no shell / it timed out. Off the main thread. */
     fun run(ctx: Context, cmd: String): String? {
         if (!ensure(ctx)) return null

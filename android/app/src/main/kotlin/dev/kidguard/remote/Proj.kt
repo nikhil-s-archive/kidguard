@@ -148,7 +148,7 @@ object Proj {
             while (tries-- > 0) {
                 val f = grab(w, h, maxSide, quality, webp, maxBytes, key)
                 if (f != null) { last = f; err = ""; return f }
-                if (tries > 0) Thread.sleep(30)
+                if (tries > 0) Thread.sleep(10)
             }
             return last ?: run { err = "timeout"; null }
         }

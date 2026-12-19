@@ -149,6 +149,92 @@ object LiveLogic {
         })
     }
 
+    /** Builds the shell command for zero-popup hardware H.264 capture via `adbd` (`screenrecord`). */
+    fun screenrecordCmd(w: Int, h: Int, bitrate: Int, timeLimitSec: Int = 170): String =
+        "screenrecord --output-format=h264 --size ${w.coerceAtLeast(16)}x${h.coerceAtLeast(16)} --bit-rate ${bitrate.coerceAtLeast(100_000)} --time-limit ${timeLimitSec.coerceIn(10, 180)} -"
+
+    /**
+     * Streaming Annex-B H.264 parser (pure Kotlin, unit-tested).
+     * Splits arbitrary stdout chunks from `screenrecord --output-format=h264 -` into access units:
+     * caches SPS (7) + PPS (8), prepends them to each IDR keyframe (5), emits non-IDR slices (1) alone, skips AUD/SEI.
+     */
+    class AnnexBParser(private val maxBuf: Int = 4 * 1024 * 1024) {
+        private var buf = ByteArray(0)
+        private var sps: ByteArray? = null
+        private var pps: ByteArray? = null
+
+        fun reset() { buf = ByteArray(0); sps = null; pps = null }
+
+        fun feed(chunk: ByteArray, len: Int = chunk.size, onUnit: (nal: ByteArray, key: Boolean) -> Unit) {
+            if (len <= 0) return
+            val merged = ByteArray(buf.size + len)
+            System.arraycopy(buf, 0, merged, 0, buf.size)
+            System.arraycopy(chunk, 0, merged, buf.size, len)
+            if (merged.size > maxBuf) { buf = ByteArray(0); return }
+            var pos = findStart(merged, 0, merged.size)
+            if (pos < 0) {
+                buf = if (merged.size > 3) merged.copyOfRange(merged.size - 3, merged.size) else merged
+                return
+            }
+            while (true) {
+                val scLen = startCodeLen(merged, pos)
+                val next = findStart(merged, pos + scLen, merged.size)
+                if (next < 0) {
+                    buf = merged.copyOfRange(pos, merged.size)
+                    return
+                }
+                emitNal(merged, pos + scLen, next, onUnit)
+                pos = next
+            }
+        }
+
+        private fun emitNal(src: ByteArray, start: Int, end: Int, onUnit: (nal: ByteArray, key: Boolean) -> Unit) {
+            if (end <= start) return
+            val type = src[start].toInt() and 0x1F
+            when (type) {
+                7 -> sps = wrapAnnexB(src, start, end)
+                8 -> pps = wrapAnnexB(src, start, end)
+                5 -> {
+                    val idr = wrapAnnexB(src, start, end)
+                    val s = sps; val p = pps
+                    if (s != null && p != null) {
+                        val out = ByteArray(s.size + p.size + idr.size)
+                        System.arraycopy(s, 0, out, 0, s.size)
+                        System.arraycopy(p, 0, out, s.size, p.size)
+                        System.arraycopy(idr, 0, out, s.size + p.size, idr.size)
+                        onUnit(out, true)
+                    } else {
+                        onUnit(idr, true)
+                    }
+                }
+                1 -> onUnit(wrapAnnexB(src, start, end), false)
+                else -> {}
+            }
+        }
+
+        private fun wrapAnnexB(src: ByteArray, start: Int, end: Int): ByteArray {
+            val out = ByteArray(4 + (end - start))
+            out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 1
+            System.arraycopy(src, start, out, 4, end - start)
+            return out
+        }
+
+        private fun startCodeLen(a: ByteArray, i: Int): Int =
+            if (i + 3 < a.size && a[i].toInt() == 0 && a[i + 1].toInt() == 0 && a[i + 2].toInt() == 0 && a[i + 3].toInt() == 1) 4 else 3
+
+        private fun findStart(a: ByteArray, from: Int, end: Int): Int {
+            var i = from
+            while (i + 2 < end) {
+                if (a[i].toInt() == 0 && a[i + 1].toInt() == 0) {
+                    if (a[i + 2].toInt() == 1) return i
+                    if (i + 3 < end && a[i + 2].toInt() == 0 && a[i + 3].toInt() == 1) return i
+                }
+                i++
+            }
+            return -1
+        }
+    }
+
     /** [2 bytes header length][header JSON {w,h[,err]}][image or nothing]. */
     fun wsFrame(w: Int, h: Int, err: String, jpeg: ByteArray?): ByteArray {
         val hd = org.json.JSONObject().put("w", w).put("h", h).apply { if (err.isNotEmpty()) put("err", err) }.toString().toByteArray()

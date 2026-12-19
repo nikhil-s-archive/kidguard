@@ -131,4 +131,34 @@ class LiveLogicTest {
         assertEquals(h1, LiveLogic.FrameDiff.sampleGrid(100, 200) { x, y -> x * 31 + y })
         assertFalse(h1 == h2)
     }
+
+    @Test fun annexBParserSplitsAndPrependsCsd() {
+        val cmd = LiveLogic.screenrecordCmd(544, 960, 1_200_000, 170)
+        assertEquals("screenrecord --output-format=h264 --size 544x960 --bit-rate 1200000 --time-limit 170 -", cmd)
+        val stream = byteArrayOf(
+            0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1F,   // SPS (7)
+            0, 0, 1, 0x68, 0xCE, 0x3C,            // PPS (8)
+            0, 0, 0, 1, 0x09, 0x10,               // AUD (9, skipped)
+            0, 0, 0, 1, 0x65, 1, 2, 3,            // IDR (5)
+            0, 0, 1, 0x41, 4, 5,                  // P-frame (1)
+            0, 0, 0, 1, 0x41, 6, 7,               // P-frame (1, next start code flushes prev)
+            0, 0, 0, 1, 0x09, 0x10                // trailing delimiter
+        )
+        val out = ArrayList<Pair<ByteArray, Boolean>>()
+        val p = LiveLogic.AnnexBParser()
+        // Feed in small odd chunks to test start-code boundary splitting
+        var i = 0
+        while (i < stream.size) {
+            val end = minOf(stream.size, i + 5)
+            p.feed(stream.copyOfRange(i, end)) { nal, key -> out.add(nal to key) }
+            i = end
+        }
+        assertEquals(3, out.size)
+        assertTrue(out[0].second)
+        assertEquals(7, LiveLogic.nalType(out[0].first))
+        assertFalse(out[1].second)
+        assertEquals(1, LiveLogic.nalType(out[1].first))
+        assertFalse(out[2].second)
+        assertEquals(1, LiveLogic.nalType(out[2].first))
+    }
 }
