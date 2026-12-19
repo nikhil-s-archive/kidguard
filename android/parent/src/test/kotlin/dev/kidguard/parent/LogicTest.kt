@@ -11,6 +11,10 @@ class LogicTest {
         assertEquals("http://192.168.1.5:8770", Logic.decodeTarget(t("http://192.168.1.5:8770")))
         assertEquals("https://kg.example.workers.dev", Logic.decodeTarget(t("https://kg.example.workers.dev")))
         assertEquals("http://kid-an.tail123.ts.net:8770", Logic.decodeTarget(t("http://kid-an.tail123.ts.net:8770")))
+        assertEquals("https://a-b-c.example-relay.workers.dev", Logic.decodeTarget(t("https://a-b-c.example-relay.workers.dev")))
+        val urlSafe = t("http://192.168.1.254:8770")
+        assertEquals("http://192.168.1.254:8770", Logic.decodeTarget(urlSafe))
+        assertEquals("https://my-kg-0.workers.dev", Logic.decodeTarget(t("https://my-kg-0.workers.dev")))
         assertFalse(Logic.encodeTarget("http://a:1").contains("="))
     }
 
@@ -32,9 +36,13 @@ class LogicTest {
     }
 
     @Test fun uiAsset() {
+        assertEquals("assets/core.js" to "text/javascript; charset=utf-8", Logic.uiAsset("/assets/core.js"))
+        assertEquals("assets/style.css" to "text/css; charset=utf-8", Logic.uiAsset("/assets/style.css"))
+        assertEquals("assets/i18n-en.js" to "text/javascript; charset=utf-8", Logic.uiAsset("/assets/i18n-en.js"))
         assertEquals("assets/core.js" to "text/javascript; charset=utf-8", Logic.uiAsset("/ui/core.js"))
         assertEquals("assets/style.css" to "text/css; charset=utf-8", Logic.uiAsset("/ui/style.css"))
-        listOf("/ui/../index.html", "/ui/a/b.js", "/ui/x.html", "/app/history/days", "/ui/core.js/", "/ui/-x.js")
+        listOf("/assets/../index.html", "/assets/a/b.js", "/assets/x.html", "/assets/core.js/", "/assets/-x.js",
+            "/ui/../index.html", "/ui/a/b.js", "/ui/x.html", "/app/history/days", "/ui/core.js/", "/ui/-x.js")
             .forEach { assertNull(it, Logic.uiAsset(it)) }
     }
 

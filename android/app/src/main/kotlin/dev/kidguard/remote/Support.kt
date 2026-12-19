@@ -20,7 +20,7 @@ import java.net.URL
  * package goes only when the parent picked it. No live look at the phone (tv-remote has one; not here).
  */
 object Support {
-    const val URL = "https://tvr-census.99-hoangtran.workers.dev"
+    const val URL = ""   // disabled until the maintainer configures their own support endpoint
     const val KEEP_MS = 14 * 86_400_000L
     private const val ASK_MS = 6 * 3_600_000L
     private const val MAX_REPORT = 56 * 1024
@@ -34,6 +34,7 @@ object Support {
 
     /** Starts a send in the background; the code (or error) shows in state `support`. */
     fun send(ctx: Context, kind: String, say: String, pkg: String?, from: String): String {
+        if (URL.isBlank()) { err = "off"; return "off" }
         if (busy) return "busy"
         val app = ctx.applicationContext
         busy = true; err = ""
@@ -59,6 +60,7 @@ object Support {
 
     /** The parent writes back on the thread (in the background; a failure shows as state `support.err`). */
     fun say(ctx: Context, text: String): String {
+        if (URL.isBlank()) { err = "off"; return "off" }
         val app = ctx.applicationContext; val p = prefs(app); val code = p.getString("code", null) ?: return "no code"
         val t = text.trim().take(MAX_SAY); if (t.isEmpty()) return "empty"
         err = ""
@@ -73,6 +75,7 @@ object Support {
 
     /** Guard tick: asks for replies every [ASK_MS] while the newest code is kept by the worker. */
     fun poll(ctx: Context) {
+        if (URL.isBlank()) return
         val p = prefs(ctx); val now = System.currentTimeMillis()
         if (p.getString("code", null) == null || now - p.getLong("asked", 0) < ASK_MS) return
         if (now - p.getLong("made", 0) > KEEP_MS) { p.edit().remove("code").remove("key").remove("msgs").apply(); return }

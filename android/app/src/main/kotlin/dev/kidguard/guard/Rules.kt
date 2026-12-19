@@ -647,9 +647,9 @@ object Safety {
     const val PAIR_BLOCK_MAX_MS = 5 * 60_000L
     fun pairBlockMs(fails: Int): Long = if (fails > 0 && fails % 3 == 0) minOf(backoffMs(fails / 3, 1, 30_000L), PAIR_BLOCK_MAX_MS) else 0
 
-    private val UI = Regex("""/ui/([a-z0-9][a-z0-9-]{0,40})\.(js|css)""")
+    private val UI = Regex("""/(?:assets|ui)/([a-z0-9][a-z0-9-]{0,40})\.(js|css)""")
 
-    /** `/ui/<name>.js|css` (the page's code, ui/assets/) -> (asset path, Content-Type); anything else (traversal, other dirs) -> null. */
+    /** `/assets/<name>.js|css` (and legacy `/ui/<name>.js|css`) -> (asset path, Content-Type); anything else (traversal, other dirs) -> null. */
     fun uiAsset(path: String): Pair<String, String>? = UI.matchEntire(path)?.let { m ->
         "assets/${m.groupValues[1]}.${m.groupValues[2]}" to (if (m.groupValues[2] == "js") "text/javascript; charset=utf-8" else "text/css; charset=utf-8")
     }

@@ -9,7 +9,7 @@
 #   scripts/deploy.sh --dry        build + verify the pack and print what would run
 set -euo pipefail
 cd "$(dirname "$0")/.."
-PAGES_PROJECT="${PAGES_PROJECT:-kid-guard}"
+PAGES_PROJECT="${PAGES_PROJECT:-kidguard}"
 DRY=0; ONLY_PAGES=0
 for a in "$@"; do case "$a" in --dry) DRY=1;; --pages) ONLY_PAGES=1;; *) echo "unknown option $a" >&2; exit 1;; esac; done
 
@@ -30,4 +30,4 @@ if [ "$ONLY_PAGES" = 0 ]; then
 fi
 npx --yes wrangler pages deploy website --project-name "$PAGES_PROJECT"
 echo "Pages deployed. Phones pick the new page up when it is opened (or: Settings > Update the page)."
-echo "Check: curl -s https://$PAGES_PROJECT.pages.dev/ui/manifest.json"
+echo "Check: curl -s https://kidguard.nikhil-s-archive.workers.dev/ui/manifest.json"

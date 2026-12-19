@@ -15,7 +15,7 @@ import java.net.URL
  */
 object BankList {
     const val URL = "https://kidguard.nikhil-s-archive.workers.dev/data/bank-apps.json"
-    private val URLS = listOf(URL, "https://kid-guard.pages.dev/data/bank-apps.json")   // own site, Pages as mirror
+    private val URLS = listOf(URL)   // maintainer's site only
     private const val RETRY_MS = 3_600_000L
     private const val NET_RETRY_MS = 600_000L
     @Volatile private var triedAt = 0L

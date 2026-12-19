@@ -85,9 +85,9 @@ object Logic {
     fun isFilesPath(rest: String): Boolean { val p = rest.substringBefore("?"); return p == "/api/files" || p.startsWith("/api/files/") || RELAY_FILE.matches(p) }
 
     /** "/k/<t>/<rest>" -> (target, rest-with-leading-slash-and-query-stripped-by-caller). Null when malformed/invalid target. */
-    private val UI = Regex("""/ui/([a-z0-9][a-z0-9-]{0,40})\.(js|css)""")
+    private val UI = Regex("""/(?:assets|ui)/([a-z0-9][a-z0-9-]{0,40})\.(js|css)""")
 
-    /** `/ui/<name>.js|css` (the page's code, ui/assets/) -> (asset path, Content-Type); anything else -> null. Same rule as the child's Safety.uiAsset. */
+    /** `/assets/<name>.js|css` (and legacy `/ui/<name>.js|css`) -> (asset path, Content-Type); anything else -> null. Same rule as the child's Safety.uiAsset. */
     fun uiAsset(path: String): Pair<String, String>? = UI.matchEntire(path)?.let { m ->
         "assets/${m.groupValues[1]}.${m.groupValues[2]}" to (if (m.groupValues[2] == "js") "text/javascript; charset=utf-8" else "text/css; charset=utf-8")
     }
@@ -448,6 +448,9 @@ object Logic {
 
     // --- app update (same rules as the child's UpdateLogic) ---
     const val RELEASES = "https://github.com/nikhil-s-archive/kidguard/releases/latest"
+    const val VERSION_TXT = "$RELEASES/download/${dev.kidguard.Release.VERSION_TXT}"
+    const val LATEST_MANIFEST = "$RELEASES/download/${dev.kidguard.Release.MANIFEST}"
+    const val LATEST_PARENT_APK = "$RELEASES/download/kidguard-parent.apk"
     /** The fixed-name asset of that tag (the app saves it as kidguard-parent-<tag>.apk itself). */
     fun parentApk(tag: String) = "https://github.com/nikhil-s-archive/kidguard/releases/download/v$tag/kidguard-parent.apk"
     /** The release's checksum list (build.sh writes it: SHA-256 of every APK). */

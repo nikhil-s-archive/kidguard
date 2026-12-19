@@ -36,10 +36,14 @@ class SafetyTest {
     }
 
     @Test fun uiAsset() {
+        assertEquals("assets/core.js" to "text/javascript; charset=utf-8", Safety.uiAsset("/assets/core.js"))
+        assertEquals("assets/style.css" to "text/css; charset=utf-8", Safety.uiAsset("/assets/style.css"))
+        assertEquals("assets/i18n-en.js" to "text/javascript; charset=utf-8", Safety.uiAsset("/assets/i18n-en.js"))
         assertEquals("assets/core.js" to "text/javascript; charset=utf-8", Safety.uiAsset("/ui/core.js"))
         assertEquals("assets/style.css" to "text/css; charset=utf-8", Safety.uiAsset("/ui/style.css"))
         assertEquals("assets/tab-set.js", Safety.uiAsset("/ui/tab-set.js")?.first)
-        listOf("/ui/../index.html", "/ui/a/b.js", "/ui/.js", "/ui/x.html", "/ui/X.js", "/ui/x.js?", "/vendor/qrcode.js",
+        listOf("/assets/../index.html", "/assets/a/b.js", "/assets/x.html", "/assets/core.js/", "/assets/-x.js",
+            "/ui/../index.html", "/ui/a/b.js", "/ui/.js", "/ui/x.html", "/ui/X.js", "/ui/x.js?", "/vendor/qrcode.js",
             "/ui/core.js/", "/ui/-x.js", "ui/core.js").forEach { assertEquals(it, null, Safety.uiAsset(it)) }
     }
 

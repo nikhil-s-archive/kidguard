@@ -137,7 +137,7 @@ class Proxy(private val ctx: Context, val port: Int) {
                 }
             }
         }
-        if (r.method == "GET" && rest == "/api/listen") return listen(url, fwd)
+        if (r.method == "GET" && (rest == "/api/listen" || rest == "/api/screen-audio")) return listen(url, fwd)
         val cacheable = Logic.isStatePath(r.method, rest)
         // state answers in < 1 s; a hung phone or half-dead Wi-Fi accepts the TCP connect and then stalls,
         // so don't wait the long-poll timeout (40 s, for screen frames) before falling back to the snapshot

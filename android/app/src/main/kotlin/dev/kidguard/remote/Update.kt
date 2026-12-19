@@ -25,6 +25,9 @@ object UpdateLogic {
     const val REPO = "nikhil-s-archive/kidguard"
     const val GH = "https://github.com"
     const val LATEST = "$GH/$REPO/releases/latest"
+    const val VERSION_TXT_URL = "$LATEST/download/${Release.VERSION_TXT}"
+    const val LATEST_MANIFEST_URL = "$LATEST/download/${Release.MANIFEST}"
+    const val LATEST_APK_URL = "$LATEST/download/kidguard.apk"
     const val DAY_MS = 24 * 3_600_000L
 
     /** "0.9.0" from a `Location: …/releases/tag/v0.9.0` redirect, or null. */
@@ -166,8 +169,17 @@ object Update {
         if (force) Log.i(TAG, "update to $tag requested by parent")
     }
 
-    /** The latest tag, read from the redirect of /releases/latest (no API key, no rate limit). */
+    /** The latest version: read `version.txt` from the latest release first; fall back to the `/releases/latest` tag redirect. */
     private fun check(ctx: Context): String {
+        val fromTxt = runCatching {
+            val c = URL(UpdateLogic.VERSION_TXT_URL).openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = true; c.connectTimeout = 15_000; c.readTimeout = 15_000
+            try {
+                if (c.responseCode == 200) dev.kidguard.Release.versionFromTxt(c.inputStream.use { String(it.readBytes().take(1024).toByteArray()) })
+                else null
+            } finally { c.disconnect() }
+        }.getOrNull()
+        if (fromTxt != null) return fromTxt
         val c = URL(UpdateLogic.LATEST).openConnection() as HttpURLConnection
         c.instanceFollowRedirects = false; c.connectTimeout = 15_000; c.readTimeout = 15_000; c.requestMethod = "HEAD"
         try {
@@ -184,11 +196,13 @@ object Update {
     }
 
     private fun download(ctx: Context, tag: String, f: File) {
-        val want = dev.kidguard.Release.shaIn(get(ctx, UpdateLogic.apkUrl(tag, dev.kidguard.Release.MANIFEST)).inputStream.use { String(it.readBytes()) }, "kidguard.apk")
+        val manifestBody = runCatching { get(ctx, UpdateLogic.apkUrl(tag, dev.kidguard.Release.MANIFEST)).inputStream.use { String(it.readBytes()) } }
+            .getOrElse { get(ctx, UpdateLogic.LATEST_MANIFEST_URL).inputStream.use { String(it.readBytes()) } }
+        val want = dev.kidguard.Release.shaIn(manifestBody, "kidguard.apk")
             ?: throw IllegalStateException(ctx.getString(R.string.err_sha_read))
         val tmp = File(f.parentFile, "update.part"); val md = MessageDigest.getInstance("SHA-256")
         try {
-            val c = get(ctx, UpdateLogic.apkUrl(tag, "kidguard.apk"))
+            val c = runCatching { get(ctx, UpdateLogic.apkUrl(tag, "kidguard.apk")) }.getOrElse { get(ctx, UpdateLogic.LATEST_APK_URL) }
             val total = c.contentLengthLong; var got = 0L
             c.inputStream.use { i -> tmp.outputStream().use { o ->
                 val buf = ByteArray(64 * 1024)

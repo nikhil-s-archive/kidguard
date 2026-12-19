@@ -10,7 +10,7 @@ const jpg=Buffer.from("ffd8ffe000104a46494600010100000100010000ffd9","hex");
 let r=await P("sync",JSON.stringify({state:{}}));let j=await r.json();
 ck("sync binds, no live",r.status==200&&!j.live);
 {for(const pth of ["/go","/install","/qr","/ui/core.js","/ui/style.css","/kidguard.apk","/kidguard.apk.sha256"]){const x=await fetch(B+pth),t=await x.text();ck("plan B: "+pth+" 404 json (no page on the relay)",x.status==404&&/json/.test(x.headers.get("content-type")||"")&&!t.includes("<"));}
-const o=await fetch(`${B}/c/${id}/state`,{method:"OPTIONS",headers:{origin:"https://kid-guard.pages.dev","access-control-request-method":"GET","access-control-request-headers":"x-kg-token"}});ck("CORS preflight 204 *",o.status==204&&o.headers.get("access-control-allow-origin")=="*"&&/x-kg|\*/.test(o.headers.get("access-control-allow-headers")||""));
+const o=await fetch(`${B}/c/${id}/state`,{method:"OPTIONS",headers:{origin:"https://kidguard.nikhil-s-archive.workers.dev","access-control-request-method":"GET","access-control-request-headers":"x-kg-token"}});ck("CORS preflight 204 *",o.status==204&&o.headers.get("access-control-allow-origin")=="*"&&/x-kg|\*/.test(o.headers.get("access-control-allow-headers")||""));
 const cs=await P("sync",JSON.stringify({state:{}}));await cs.text();ck("CORS on JSON replies",cs.headers.get("access-control-allow-origin")=="*");
 ck("long command names are refused (codes only)",(await P("cmd",JSON.stringify({type:"lock"}))).status==400);}
 ck("wrong token 401",(await P("sync","{}",BAD)).status==401);

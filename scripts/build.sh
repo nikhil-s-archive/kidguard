@@ -48,6 +48,7 @@ sha() { shasum -a 256 "build/$1" | awk '{print $1}'; }
 WEAR=""; [ -f build/kidguard-wear.apk ] && WEAR=$(printf ', "kidguard-wear.apk": "%s"' "$(sha kidguard-wear.apk)")
 printf '{"version": "%s", "code": %s, "files": {"kidguard.apk": "%s", "kidguard-home.apk": "%s", "kidguard-parent.apk": "%s"%s}}\n' \
   "$V" "$C" "$(sha kidguard.apk)" "$(sha kidguard-home.apk)" "$(sha kidguard-parent.apk)" "$WEAR" > build/version.json
+printf '%s\n' "$V" > build/version.txt
 perl -pi -e 's#<span class="ver">v[0-9.]*</span>#<span class="ver">v'"$V"'</span>#g' \
   website/index.html website/en/index.html website/guide.html website/en/guide.html
 scripts/stamp-site.sh

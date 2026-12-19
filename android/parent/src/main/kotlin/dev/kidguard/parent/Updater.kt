@@ -26,8 +26,10 @@ object Updater {
         Thread({
             val o = JSONObject()
             try {
-                val u = head(Logic.RELEASES)
-                val tag = try { Logic.tagFromLocation(u.getHeaderField("Location")) } finally { u.disconnect() }
+                val tag = fetchVersionTxt() ?: run {
+                    val u = head(Logic.RELEASES)
+                    try { Logic.tagFromLocation(u.getHeaderField("Location")) } finally { u.disconnect() }
+                }
                 if (tag == null) o.put("st", "fail")
                 else if (Logic.newer(tag, BuildConfig.VERSION_NAME)) o.put("st", "new").put("tag", tag) else o.put("st", "ok")
             } catch (e: Exception) { o.put("st", "fail") }
@@ -51,8 +53,9 @@ object Updater {
             try {
                 val dir = File(a.cacheDir, "upd").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
                 val f = File(dir, "kidguard-parent-$tag.apk")
-                val want = fetchSha(Logic.manifest(tag))   // like the child updater: no checksum, no install
-                download(Logic.parentApk(tag), f, want) { a.push(JSONObject().put("st", "dl").put("tag", tag).put("pct", it)) }
+                val want = runCatching { fetchSha(Logic.manifest(tag)) }.getOrElse { fetchSha(Logic.LATEST_MANIFEST) }   // like the child updater: no checksum, no install
+                runCatching { download(Logic.parentApk(tag), f, want) { a.push(JSONObject().put("st", "dl").put("tag", tag).put("pct", it)) } }
+                    .getOrElse { download(Logic.LATEST_PARENT_APK, f, want) { a.push(JSONObject().put("st", "dl").put("tag", tag).put("pct", it)) } }
                 // PackageInstaller session: on Android 12+ with us as the installer of record the update goes in without a tap
                 // (USER_ACTION_NOT_REQUIRED); otherwise the system asks (InstallResult opens its prompt). The bridge keeps the old "inst" state.
                 SelfInstall.start(a, f)
@@ -64,6 +67,16 @@ object Updater {
     }
 
     /** GET following up to 6 https redirects by hand; progress in percent (0..100) when the size is known. */
+    /** Reads `version.txt` from the latest GitHub release; returns null when unavailable (older release without it). */
+    private fun fetchVersionTxt(): String? = runCatching {
+        val c = URL(Logic.VERSION_TXT).openConnection() as HttpURLConnection
+        c.connectTimeout = 15_000; c.readTimeout = 15_000; c.instanceFollowRedirects = true
+        try {
+            if (c.responseCode == 200) dev.kidguard.Release.versionFromTxt(c.inputStream.use { String(it.readBytes().take(1024).toByteArray()) })
+            else null
+        } finally { c.disconnect() }
+    }.getOrNull()
+
     /** Our APK's SHA-256 from the release's version.json (GitHub redirects to its CDN). */
     private fun fetchSha(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection

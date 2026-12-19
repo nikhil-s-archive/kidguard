@@ -12,6 +12,16 @@ object Release {
     /** The one checksum list of a release (owner 2026-11-19, like tv-remote): `{"version", "code", "files": {"<apk>": "<sha256>"}}`. */
     const val MANIFEST = "version.json"
 
+    /** Plain-text latest version file uploaded on every release (`0.9.105`), used by updaters to detect updates. */
+    const val VERSION_TXT = "version.txt"
+
+    /** Parses a version from [VERSION_TXT] (`0.9.105`, `v0.9.105`, or `version=0.9.105`), or null if invalid. */
+    fun versionFromTxt(text: String?): String? {
+        val line = text?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() } ?: return null
+        val raw = line.removePrefix("version=").trim()
+        return raw.takeIf { TAG.matches(it) }?.removePrefix("v")
+    }
+
     /** The SHA-256 of [file] in a [MANIFEST] text, lower case, or null (no such file / not 64 hex). */
     fun shaIn(manifest: String, file: String): String? =
         Regex("\"" + Regex.escape(file) + "\"\\s*:\\s*\"([0-9a-fA-F]{64})\"").find(manifest)?.groupValues?.get(1)?.lowercase()

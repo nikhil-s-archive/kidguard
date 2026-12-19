@@ -34,7 +34,7 @@ class SupportScrubTest {
         assertFalse(out.contains("zalo")); assertTrue(out.contains("app#"))
         assertTrue(out.contains("dev.kidguard.Guard")); assertTrue(out.contains("java.lang.Thread.run")); assertTrue(out.contains("android.os.Handler"))
         assertTrue(s("blocked com.zing.zalo", keep = "com.zing.zalo").contains("com.zing.zalo"))
-        assertTrue(s("relay kidguard.99-hoangtran.workers.dev ok").contains("workers.dev"))
+        assertTrue(s("relay kg-relay.nikhil-s-archive.workers.dev ok").contains("workers.dev"))
     }
 
     @Test fun twiceIsSame() {

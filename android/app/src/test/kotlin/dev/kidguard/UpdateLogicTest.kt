@@ -29,6 +29,12 @@ class UpdateLogicTest {
     @Test fun apkUrlUsesTag() {
         assertEquals("https://github.com/nikhil-s-archive/kidguard/releases/download/v0.9.0/version.json",
             UpdateLogic.apkUrl("0.9.0", dev.kidguard.Release.MANIFEST))
+        assertEquals("https://github.com/nikhil-s-archive/kidguard/releases/latest/download/version.txt",
+            UpdateLogic.VERSION_TXT_URL)
+        assertEquals("0.9.105", dev.kidguard.Release.versionFromTxt("0.9.105\n"))
+        assertEquals("0.9.105", dev.kidguard.Release.versionFromTxt("v0.9.105"))
+        assertEquals("0.9.105", dev.kidguard.Release.versionFromTxt("version=0.9.105\n"))
+        assertNull(dev.kidguard.Release.versionFromTxt("<html>404</html>"))
     }
 
     @Test fun autoUpdateRuleDefaultsOnAndRoundTrips() {

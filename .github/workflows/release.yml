@@ -46,6 +46,7 @@ jobs:
           sha() { sha256sum "build/$1" | cut -d' ' -f1; }
           printf '{"version": "%s", "code": %s, "files": {"kidguard.apk": "%s", "kidguard-home.apk": "%s", "kidguard-parent.apk": "%s"}}\n' \
             "$V" "$C" "$(sha kidguard.apk)" "$(sha kidguard-home.apk)" "$(sha kidguard-parent.apk)" > build/version.json
+          printf '%s\n' "$V" > build/version.txt
           (cd build && for f in kidguard.apk kidguard-home.apk kidguard-parent.apk; do sha256sum "$f" > "$f.sha256"; done)
       - name: Verify APK signatures and versions
         run: |
@@ -69,6 +70,7 @@ jobs:
             build/kidguard-home.apk
             build/kidguard-parent.apk
             build/version.json
+            build/version.txt
             build/kidguard.apk.sha256
             build/kidguard-home.apk.sha256
             build/kidguard-parent.apk.sha256
