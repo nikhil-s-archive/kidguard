@@ -243,8 +243,8 @@ const WIRE = {
   selfOpen: "so", tsInstall: "ti", installApk: "ia", histClear: "hz", histExport: "hq", appRemove: "ar", appGet: "ag", apkInstall: "ax",
 };
 const WIRE_NAME = Object.fromEntries(Object.entries(WIRE).map(([n, c]) => [c, n]));
-const wireOut = (path, body) => path === "/cmd" && body && Object.hasOwn(WIRE, body.type) ? { ...body, type: WIRE[body.type] } : body;
-const wireIn = j => { for (const f of ["expired", "queue"]) if (j && Array.isArray(j[f])) j[f] = j[f].map(x => x && Object.hasOwn(WIRE_NAME, x.type) ? { ...x, type: WIRE_NAME[x.type] } : x); return j; };
+const wireOut = (path, body) => path === "/cmd" && body && Object.prototype.hasOwnProperty.call(WIRE, body.type) ? { ...body, type: WIRE[body.type] } : body;
+const wireIn = j => { for (const f of ["expired", "queue"]) if (j && Array.isArray(j[f])) j[f] = j[f].map(x => x && Object.prototype.hasOwnProperty.call(WIRE_NAME, x.type) ? { ...x, type: WIRE_NAME[x.type] } : x); return j; };
 /** The author's shared relay, on by default on paired phones (Relay.DEFAULT_URL in the app). */
 const DEFAULT_RELAY = "https://kg-relay.nikhil-s-archive.workers.dev";
 // Plan B (docs/decisions/remote.md 2026-11-18): the relay is JSON only; a browser gets this page from the website (SITE /app/, /go)
@@ -636,12 +636,32 @@ async function kidBrief(list) {
   }));
 }
 // --- app mode: kid list, add-kid ---------------------------------------------
-function appBoot() {
+async function appBoot() {
   save(kids, true);   // tell the app the current list once on load
-  const list = homeKids(); reScreen = appBoot;
+  reScreen = appBoot;
+  if (!LOCAL && !auth.get()) return auth.gateScreen(appBoot);
+  const list0 = homeKids();
+  if (!LOCAL) {
+    if (list0.length === 0) {
+      await auth.syncPull(true);
+      if (!auth.get()) return auth.gateScreen(appBoot);
+    } else {
+      // Validate saved session in the background so offline phones still open saved kids immediately,
+      // while an expired/revoked session (401 unauthorized) clears kg.auth and returns to login.
+      auth.syncPull(true).then(() => {
+        if (!LOCAL && !auth.get() && !$("#gaGo")) {
+          gen++; clearInterval(timer);
+          if (typeof screenStop === "function") screenStop();
+          if (typeof earStop === "function") earStop();
+          cur = null;
+          auth.gateScreen(appBoot);
+        }
+      });
+    }
+  }
+  const list = homeKids();
   if (appOpenKid()) return;
   if (list.length >= 1) return open(boot.last(list));
-  if (!LOCAL && !auth.get()) return auth.gateScreen(appBoot);
   $("#app").innerHTML = head("KidGuard") + auth.card() + (list.length ? list.map((k, i) =>
     kidRow(k, i)).join("")
     : `<div class="card empty"><span class="e">${ic("inbox")}</span><p>${t("app.none")}</p></div>`) +
