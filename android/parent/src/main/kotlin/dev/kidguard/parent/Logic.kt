@@ -105,7 +105,7 @@ object Logic {
     /** Only the state snapshot of a kid is cached (LAN /api/state, relay /c/<id>/state). */
     fun isStatePath(method: String, rest: String) = method == "GET" && STATE_PATHS.matches(rest)
 
-    private val SAFE_TYPES = setOf("application/json", "text/plain", "image/jpeg", "image/png", "image/webp", "image/gif", "audio/aac", "audio/mp4", "audio/mpeg", "application/octet-stream")
+    private val SAFE_TYPES = setOf("application/json", "text/plain", "image/jpeg", "image/png", "image/webp", "image/gif", "multipart/x-mixed-replace", "audio/aac", "audio/mp4", "audio/mpeg", "application/octet-stream")
     /**
      * The Content-Type the proxy hands to the WebView for something the phone answered (audit L31). The proxy origin has
      * the KGApp bridge, so a phone (or a shared file) answering `text/html` / SVG must not render there: anything outside

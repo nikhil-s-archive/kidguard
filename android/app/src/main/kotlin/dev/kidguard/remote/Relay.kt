@@ -453,7 +453,7 @@ class Relay(private val g: Guard) {
 
         fun enqueueH264(pkt: ByteArray, key: Boolean) {
             synchronized(txLock) {
-                val cap = if (AdbH264.active) 24 else 8
+                val cap = if (AdbH264.active) 16 else 8
                 if (txQueue.size >= cap) {
                     txQueue.clear()
                     txQueuedBytes = 0L

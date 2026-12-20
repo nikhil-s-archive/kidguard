@@ -282,10 +282,11 @@ The first capture / first input of a session is logged in the phone log.
 
 ### LAN (phone HTTP server, token header `X-KG-Token`)
 - `GET /api/screen?max=720&q=50[&fmt=webp]` -> `200 image/jpeg` (or `image/webp` when `fmt=webp`; default `max=540`, `q=45`) with headers `X-KG-W`, `X-KG-H`; or `503 {"error": "<lastError>"}`.
+- `GET /api/mjpeg?max=720&q=66[&cap=0]` -> `200 multipart/x-mixed-replace; boundary=kgframe` streaming push JPEG parts (`Content-Type: image/jpeg`, `Content-Length`, `X-KG-W`, `X-KG-H`) over one persistent socket (conflates unchanged frames, resends after 5 s; `503 {"error": "<lastError>"}` if the first capture fails). Holds a long-route slot.
 - `GET /api/screen?stop=1` (0.9.60) -> `{"ok":true}`: the parent stopped viewing; projection off now.
 - `GET /api/screen-audio?mode=app|mic|both` -> streams `[4-byte BE len][packet]` where each packet is `[2B len][{"a":24000}][IMA-ADPCM]`; holds a long-route slot like `/api/listen`.
 - `POST /api/input` body = input object -> `{"result": "ok"}` or `{"result": "<error>"}` (`key` adds `volUp`, `volDown`, `volMute`, `paste` [+ optional `text`], `backspace`, `enter`).
-- Capacity: 16 worker threads + 32 queued connections; long-running routes (`/api/listen`, `/api/screen`, file bodies) share
+- Capacity: 16 worker threads + 32 queued connections; long-running routes (`/api/listen`, `/api/screen`, `/api/mjpeg`, `/api/screen-audio`, file bodies) share
   6 slots, so `/api/state` always finds a thread. Over the limit: `503` (`{"error":"busy"}` for a long route, empty body +
   `Retry-After: 2` when the whole pool is full) instead of a silently closed socket.
 - `/api/hello` answers on any method (no token; the pairing probe). `?n=<16-64 chars>` (0.9.39) adds

@@ -3,7 +3,7 @@
 // Runs independently of the 4 s state poll (refresh() never redraws the screen tab).
 // on: the kid the parent pressed "Start viewing" for (owner 2026-11-20: opening the tab must not start it; leaving the tab ends it)
 // k: the kid frames are being asked from now (screenStop tells that phone to stop at once)
-const scr = { rec: null, gen: 0, url: null, seq: 0, frames: [], lat: 0, liveT: null, view: true, fs: false, hud: true, err: "", msg: "", off: false, blob: null, idle: false, on: null, k: null, pc: null, dc: null, p2p: null, noP2p: "", q: (() => { try { return localStorage.getItem("kg_scr_q") || "auto"; } catch { return "auto"; } })(), aud: "off", audErr: "", dec: null, decCodec: "", decTs: 0, hWaitKey: true, h264Has: false, hErrs: 0, hErrAt: 0, kfAt: 0, noH264: false, aCtx: null, aGain: null, aDest: null, aNext: 0, aSt: null, aAc: null };   // off: the last frame answer was "screen off"
+const scr = { rec: null, gen: 0, url: null, seq: 0, frames: [], lat: 0, liveT: null, view: true, fs: false, hud: true, err: "", msg: "", off: false, blob: null, idle: false, on: null, k: null, pc: null, dc: null, p2p: null, noP2p: "", q: (() => { try { return localStorage.getItem("kg_scr_q") || "auto"; } catch { return "auto"; } })(), aud: "off", audErr: "", dec: null, decCodec: "", decTs: 0, hWaitKey: true, h264Has: false, hErrs: 0, hErrAt: 0, kfAt: 0, noH264: false, aCtx: null, aGain: null, aDest: null, aNext: 0, aSt: null, aAc: null, mAc: null, noMjpeg: "" };   // off: the last frame answer was "screen off"
 // Nobody touched the page for 5 min: stop asking for frames (the kid's phone keeps capturing and uploading as long as we ask,
 // and its "a parent is watching" notice stays up). One button brings the picture back.
 const SCR_IDLE = 300000;
@@ -104,6 +104,7 @@ scr.h264Play = (key, nal) => {
     }
   }
   if (!scr.dec || scr.dec.state !== "configured") return;
+  if (!key && scr.dec.decodeQueueSize > 4) { scr.hWaitKey = true; scr.h264ReqKf(); return; }
   try {
     scr.decTs = (scr.decTs || 0) + 33333;
     scr.dec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: scr.decTs, data: nal }));
@@ -278,6 +279,9 @@ scr.setQ = q => {
   try { localStorage.setItem("kg_scr_q", q); } catch {}
   if (scr.dc && scr.dc.readyState === "open") try { scr.dc.send(JSON.stringify({ t: "q", v: q })); } catch {}
   else if (scr.ws && scr.ws.readyState === 1) try { scr.ws.send(JSON.stringify(scr.liveMsg())); } catch {}
+  else if (scr.on === cur && cur && cur.via === "lan" && scr.mAc) {
+    try { scr.mAc.abort(); } catch {} scr.mAc = null;
+  }
   screenCtl();
 };
 scr.setAud = m => {
@@ -401,6 +405,7 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
 function screenStop() {
   if (scr.rec) scr.rec.stop();   // saves what was recorded
   scr.gen++; clearInterval(scr.liveT); scr.liveT = null;
+  if (scr.mAc) { try { scr.mAc.abort(); } catch {} scr.mAc = null; }
   scr.p2pStop(true); scr.audStop(); scr.h264Stop();
   // the phone stops capturing and drops its "parent is watching" notice now (0.9.60), not 20-45 s later
   const k = scr.k, ws = scr.ws; scr.k = null; scr.ws = null;
@@ -439,10 +444,82 @@ scr.sock = (k, gen, alive, idle) => {
   };
   return true;
 };
+// Push MJPEG over one LAN HTTP socket (multipart/x-mixed-replace, Content-Length parts): eliminates per-frame TCP/HTTP RTT.
+// Conflates buffered frames inside one read so only the newest JPEG renders. Returns "fallback" on 404 (older kid APK).
+scr.lanMjpeg = async (k, gen, isOn, idle) => {
+  if (scr.noMjpeg === k.id || typeof AbortController !== "function") return "fallback";
+  const [qm, qq] = scr.lanParms(80);
+  const ac = new AbortController();
+  scr.mAc = ac;
+  let r;
+  try {
+    r = await fetch(base(k) + `/mjpeg?max=${qm}&q=${qq}`, { headers: { "X-KG-Token": k.token }, cache: "no-store", signal: ac.signal });
+  } catch (e) {
+    if (scr.mAc === ac) scr.mAc = null;
+    if (ac.signal.aborted) return "aborted";
+    return "error";
+  }
+  if (r.status === 404) { if (scr.mAc === ac) scr.mAc = null; scr.noMjpeg = k.id; return "fallback"; }
+  if (!r.ok || !r.body || !(r.headers.get("Content-Type") || "").toLowerCase().includes("multipart/x-mixed-replace")) {
+    if (scr.mAc === ac) scr.mAc = null;
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      if (isOn()) { screenMsg(errText(j.error) || t("scr.cant")); screenOffErr(j.error); }
+    }
+    return r.status === 503 ? "retry" : "fallback";
+  }
+  const rd = r.body.getReader();
+  const td = new TextDecoder();
+  let buf = new Uint8Array(0), stallT = 0;
+  const bumpStall = () => { clearTimeout(stallT); stallT = setTimeout(() => { try { ac.abort(); } catch {} }, 15000); };
+  const findHdrEnd = a => {
+    for (let i = 0; i + 3 < a.length; i++) {
+      if (a[i] === 13 && a[i + 1] === 10 && a[i + 2] === 13 && a[i + 3] === 10) return i;
+    }
+    return -1;
+  };
+  try {
+    bumpStall();
+    while (scr.mAc === ac && isOn() && !idle()) {
+      const { value, done } = await rd.read();
+      if (done) break;
+      if (!value || !value.length) continue;
+      bumpStall();
+      if (buf.length === 0) buf = value;
+      else { const nb = new Uint8Array(buf.length + value.length); nb.set(buf); nb.set(value, buf.length); buf = nb; }
+      let latest = null;
+      while (buf.length >= 16) {
+        const he = findHdrEnd(buf);
+        if (he < 0) { if (buf.length > 4096) buf = new Uint8Array(0); break; }
+        const hd = td.decode(buf.subarray(0, he));
+        const m = hd.match(/Content-Length:\s*(\d+)/i);
+        if (!m) { buf = buf.subarray(he + 4); continue; }
+        const cl = +m[1];
+        if (cl <= 0 || cl > 2 * 1024 * 1024) { buf = buf.subarray(he + 4); continue; }
+        const start = he + 4, end = start + cl;
+        if (buf.length < end) break;
+        latest = buf.slice(start, end);
+        let next = end;
+        if (buf.length >= next + 2 && buf[next] === 13 && buf[next + 1] === 10) next += 2;
+        buf = next >= buf.length ? new Uint8Array(0) : buf.subarray(next);
+      }
+      if (latest && scr.mAc === ac && isOn()) showFrame(new Blob([latest], { type: "image/jpeg" }), -1);
+    }
+  } catch (e) {
+    if (!ac.signal.aborted && isOn()) screenMsg(t("scr.lost"));
+    return ac.signal.aborted ? "aborted" : "error";
+  } finally {
+    clearTimeout(stallT);
+    try { rd.cancel(); } catch {}
+    if (scr.mAc === ac) scr.mAc = null;
+  }
+  return ac.signal.aborted ? "aborted" : "done";
+};
 function screenStart() {
   if (!cur || document.hidden || scr.on !== cur) return screenCtl();
   if (scr.aud !== "off") scr.audUnlock();
   const gen = ++scr.gen, k = cur; clearInterval(scr.liveT);
+  if (scr.mAc) { try { scr.mAc.abort(); } catch {} scr.mAc = null; }
   scr.p2pStop(true);
   // a redraw of the tab (state changed) is not somebody watching: stay paused until a tap / key (they move actAt)
   if (scr.idle && Date.now() - actAt >= SCR_IDLE) { screenCtl(); return; }
@@ -456,6 +533,7 @@ function screenStart() {
   let fails = 0, fbOn = true;   // fbOn: stops HTTP/WS fallback once direct P2P DataChannel delivers frames
   const dropFb = () => {
     fbOn = false; clearInterval(scr.liveT); scr.liveT = null;
+    if (scr.mAc) { try { scr.mAc.abort(); } catch {} scr.mAc = null; }
     if (scr.aAc) { try { scr.aAc.abort(); } catch {} scr.aAc = null; }
     const w = scr.ws; scr.ws = null;
     if (w) { try { w.send('{"t":"stop"}'); } catch {} try { w.close(1000); } catch {} }
@@ -466,6 +544,13 @@ function screenStart() {
     (async () => {
     let lastRtt = 80;
     while (fbOn && alive() && !idle()) {
+      if (scr.noMjpeg !== k.id) {
+        const res = await scr.lanMjpeg(k, gen, () => fbOn && alive(), idle);
+        if (!fbOn || !alive() || idle()) break;
+        if (res === "aborted") continue;   // e.g. quality changed: reopen MJPEG immediately
+        if (res === "retry" || res === "error") { await sleep(res === "error" ? 1200 : 800); continue; }
+        if (res === "done") { await sleep(150); continue; }
+      }
       const t0 = performance.now();
       try {
         const [qm, qq] = scr.lanParms(lastRtt);

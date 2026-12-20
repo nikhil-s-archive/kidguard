@@ -170,7 +170,7 @@ object ScrCall {
         val onH264: (ByteArray, Boolean) -> Unit = { pkt, key ->
             if (cur == id && codec == "h264") {
                 synchronized(pktLock) {
-                    val cap = if (AdbH264.active) 24 else 10
+                    val cap = if (AdbH264.active) 16 else 8
                     if (h264Queue.size >= cap) {
                         h264Queue.clear()
                         awaitingKey = true

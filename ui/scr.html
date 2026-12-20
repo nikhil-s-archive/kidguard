@@ -36,8 +36,9 @@ async function gather(p) {
   });
 }
 async function pump(ch) {
+  let idleMs = 3;
   while (!over && ch.readyState === "open") {
-    if (ch.bufferedAmount > 450000) { await wait(6); continue; }
+    if (ch.bufferedAmount > 320000) { await wait(6); continue; }
     let r;
     try { r = await fetch("/frame?q=" + encodeURIComponent(qMode) + "&buf=" + (ch.bufferedAmount | 0), { cache: "no-store" }); } catch { break; }
     if (!r.ok) break;
@@ -45,8 +46,14 @@ async function pump(ch) {
     const more = r.headers.get("X-KG-More") === "1";
     const buf = await r.arrayBuffer();
     if (over || ch.readyState !== "open") break;
-    if (buf.byteLength > 2) { try { ch.send(buf); } catch { break; } if (!more) await wait(0); }
-    else await wait(busy ? 6 : 3);
+    if (buf.byteLength > 2) {
+      idleMs = 3;
+      try { ch.send(buf); } catch { break; }
+      if (!more) await wait(0);
+    } else {
+      await wait(busy ? 6 : idleMs);
+      if (!busy && idleMs < 12) idleMs += 2;
+    }
   }
 }
 async function pumpAud(ch) {

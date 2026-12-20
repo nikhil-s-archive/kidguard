@@ -148,6 +148,19 @@ class Api(private val g: Guard) {
                 if (f == null) Res.json(JSONObject().put("error", Acc.lastError).toString(), 503)
                 else Res(200, if (webp) "image/webp" else "image/jpeg", f.jpeg, mapOf("X-KG-W" to f.w.toString(), "X-KG-H" to f.h.toString()))
             }
+            p == "/mjpeg" && r.method == "GET" -> {
+                val maxSide = (r.query["max"]?.toIntOrNull() ?: 720).coerceIn(320, 1600)
+                val q = (r.query["q"]?.toIntOrNull() ?: 66).coerceIn(20, 90)
+                val maxBytes = (r.query["cap"]?.toIntOrNull() ?: 0).coerceIn(0, 512_000)
+                val first = Acc.capture(maxSide, q, webp = false, maxBytes = maxBytes)
+                if (first == null) Res.json(JSONObject().put("error", Acc.lastError).toString(), 503)
+                else {
+                    val ct = "multipart/x-mixed-replace; boundary=${LiveLogic.MJPEG_BOUNDARY}"
+                    Res(200, ct, ByteArray(0), mapOf("Cache-Control" to "no-store", "X-Accel-Buffering" to "no"), stream = { out ->
+                        mjpegStream(first, maxSide, q, maxBytes, out)
+                    })
+                }
+            }
             p == "/screen-audio" && r.method == "GET" -> {
                 val mode = "mic"
                 if (Ring.active) Res.json("""{"error":"ringing"}""", 409)
@@ -215,6 +228,42 @@ class Api(private val g: Guard) {
         return Res(200, if (gpx) "application/gpx+xml" else "application/json", ByteArray(0),
             mapOf("Content-Disposition" to "attachment; filename=" + (if (gpx) "kidguard-history.gpx" else "kidguard-history.json")),
             stream = { out -> HistDb.export(g, out, from, to, kinds, if (gpx) "gpx" else "json", store.id) })
+    }
+
+    /** Continuous push MJPEG stream over one HTTP socket (conflates unchanged frames, flushes immediately). */
+    private fun mjpegStream(first: Acc.Frame, maxSide: Int, q: Int, maxBytes: Int, out: java.io.OutputStream) {
+        var lastRef: Acc.Frame = first
+        var lastSent = System.currentTimeMillis()
+        try {
+            out.write(LiveLogic.mjpegPart(first.w, first.h, first.jpeg))
+            out.flush()
+            while (!Thread.currentThread().isInterrupted) {
+                val t0 = System.currentTimeMillis()
+                val f = Acc.capture(maxSide, q, webp = false, maxBytes = maxBytes)
+                if (f != null) {
+                    val now = System.currentTimeMillis()
+                    if (f !== lastRef || now - lastSent >= LiveLogic.RESEND_MS) {
+                        out.write(LiveLogic.mjpegPart(f.w, f.h, f.jpeg))
+                        out.flush()
+                        lastRef = f
+                        lastSent = now
+                    }
+                } else {
+                    val err = Acc.lastError
+                    if (err != "busy") {
+                        if (err == "screen off" || err == "acc off") return
+                        Thread.sleep(250)
+                        continue
+                    }
+                }
+                val gap = if (f == null && Acc.lastError == "busy") 20L else Acc.frameGapMs()
+                val wait = (gap - (System.currentTimeMillis() - t0)).coerceAtLeast(1L)
+                Thread.sleep(wait)
+            }
+        } catch (_: java.io.IOException) {
+            // client closed stream or switched to P2P
+        } catch (_: InterruptedException) {
+        }
     }
 
     private val iconCache = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, ByteArray>(64, 0.75f, true) {

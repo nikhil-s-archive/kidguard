@@ -356,6 +356,7 @@ class LogicTest {
     @Test fun phoneContentTypeIsAllowListed() {
         assertEquals("application/json; charset=utf-8", Logic.safeType("application/json; charset=utf-8"))
         assertEquals("Image/JPEG", Logic.safeType("Image/JPEG"))
+        assertEquals("multipart/x-mixed-replace; boundary=kgframe", Logic.safeType("multipart/x-mixed-replace; boundary=kgframe"))
         assertEquals("application/octet-stream", Logic.safeType("text/html; charset=utf-8"))
         assertEquals("application/octet-stream", Logic.safeType("image/svg+xml"))
         assertEquals("application/octet-stream", Logic.safeType("application/xhtml+xml"))

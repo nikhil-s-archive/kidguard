@@ -153,37 +153,62 @@ object LiveLogic {
     fun screenrecordCmd(w: Int, h: Int, bitrate: Int, timeLimitSec: Int = 170): String =
         "screenrecord --output-format=h264 --size ${w.coerceAtLeast(16)}x${h.coerceAtLeast(16)} --bit-rate ${bitrate.coerceAtLeast(100_000)} --time-limit ${timeLimitSec.coerceIn(10, 180)} -"
 
+    /** Boundary token for LAN push MJPEG (`GET /api/mjpeg`, `multipart/x-mixed-replace`). */
+    const val MJPEG_BOUNDARY = "kgframe"
+
+    /** One multipart MJPEG frame part with Content-Length so clients slice payloads without boundary scanning. */
+    fun mjpegPart(w: Int, h: Int, jpeg: ByteArray): ByteArray {
+        val hd = "--$MJPEG_BOUNDARY\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.size}\r\nX-KG-W: $w\r\nX-KG-H: $h\r\n\r\n".toByteArray(Charsets.US_ASCII)
+        val out = ByteArray(hd.size + jpeg.size + 2)
+        System.arraycopy(hd, 0, out, 0, hd.size)
+        System.arraycopy(jpeg, 0, out, hd.size, jpeg.size)
+        out[out.size - 2] = '\r'.code.toByte()
+        out[out.size - 1] = '\n'.code.toByte()
+        return out
+    }
+
     /**
      * Streaming Annex-B H.264 parser (pure Kotlin, unit-tested).
      * Splits arbitrary stdout chunks from `screenrecord --output-format=h264 -` into access units:
      * caches SPS (7) + PPS (8), prepends them to each IDR keyframe (5), emits non-IDR slices (1) alone, skips AUD/SEI.
+     * Uses an amortized growable buffer to avoid O(n²) copying on large IDR keyframes.
      */
     class AnnexBParser(private val maxBuf: Int = 4 * 1024 * 1024) {
-        private var buf = ByteArray(0)
+        private var buf = ByteArray(64 * 1024)
+        private var bufLen = 0
         private var sps: ByteArray? = null
         private var pps: ByteArray? = null
 
-        fun reset() { buf = ByteArray(0); sps = null; pps = null }
+        fun reset() { bufLen = 0; sps = null; pps = null }
 
         fun feed(chunk: ByteArray, len: Int = chunk.size, onUnit: (nal: ByteArray, key: Boolean) -> Unit) {
             if (len <= 0) return
-            val merged = ByteArray(buf.size + len)
-            System.arraycopy(buf, 0, merged, 0, buf.size)
-            System.arraycopy(chunk, 0, merged, buf.size, len)
-            if (merged.size > maxBuf) { buf = ByteArray(0); return }
-            var pos = findStart(merged, 0, merged.size)
+            val need = bufLen + len
+            if (need > maxBuf) { bufLen = 0; return }
+            if (need > buf.size) {
+                var cap = buf.size.coerceAtLeast(16 * 1024)
+                while (cap < need) cap *= 2
+                buf = buf.copyOf(cap.coerceAtMost(maxBuf))
+            }
+            System.arraycopy(chunk, 0, buf, bufLen, len)
+            bufLen = need
+            var pos = findStart(buf, 0, bufLen)
             if (pos < 0) {
-                buf = if (merged.size > 3) merged.copyOfRange(merged.size - 3, merged.size) else merged
+                val keep = minOf(3, bufLen)
+                if (keep > 0 && bufLen > keep) System.arraycopy(buf, bufLen - keep, buf, 0, keep)
+                bufLen = keep
                 return
             }
             while (true) {
-                val scLen = startCodeLen(merged, pos)
-                val next = findStart(merged, pos + scLen, merged.size)
+                val scLen = startCodeLen(buf, pos, bufLen)
+                val next = findStart(buf, pos + scLen, bufLen)
                 if (next < 0) {
-                    buf = merged.copyOfRange(pos, merged.size)
+                    val rem = bufLen - pos
+                    if (pos > 0 && rem > 0) System.arraycopy(buf, pos, buf, 0, rem)
+                    bufLen = rem
                     return
                 }
-                emitNal(merged, pos + scLen, next, onUnit)
+                emitNal(buf, pos + scLen, next, onUnit)
                 pos = next
             }
         }
@@ -219,8 +244,8 @@ object LiveLogic {
             return out
         }
 
-        private fun startCodeLen(a: ByteArray, i: Int): Int =
-            if (i + 3 < a.size && a[i].toInt() == 0 && a[i + 1].toInt() == 0 && a[i + 2].toInt() == 0 && a[i + 3].toInt() == 1) 4 else 3
+        private fun startCodeLen(a: ByteArray, i: Int, end: Int): Int =
+            if (i + 3 < end && a[i].toInt() == 0 && a[i + 1].toInt() == 0 && a[i + 2].toInt() == 0 && a[i + 3].toInt() == 1) 4 else 3
 
         private fun findStart(a: ByteArray, from: Int, end: Int): Int {
             var i = from

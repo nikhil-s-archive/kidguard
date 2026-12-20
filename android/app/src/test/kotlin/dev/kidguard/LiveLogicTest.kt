@@ -161,4 +161,18 @@ class LiveLogicTest {
         assertFalse(out[2].second)
         assertEquals(1, LiveLogic.nalType(out[2].first))
     }
+
+    @Test fun mjpegPartFormat() {
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+        val part = LiveLogic.mjpegPart(720, 1600, jpeg)
+        val txt = String(part, Charsets.ISO_8859_1)
+        assertTrue(txt.startsWith("--${LiveLogic.MJPEG_BOUNDARY}\r\n"))
+        assertTrue(txt.contains("Content-Type: image/jpeg\r\n"))
+        assertTrue(txt.contains("Content-Length: 4\r\n"))
+        assertTrue(txt.contains("X-KG-W: 720\r\n"))
+        assertTrue(txt.contains("X-KG-H: 1600\r\n"))
+        assertTrue(txt.endsWith("\r\n"))
+        val hdrEnd = txt.indexOf("\r\n\r\n") + 4
+        assertEquals(jpeg.toList(), part.copyOfRange(hdrEnd, hdrEnd + jpeg.size).toList())
+    }
 }

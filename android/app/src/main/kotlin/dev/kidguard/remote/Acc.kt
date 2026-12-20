@@ -606,10 +606,15 @@ class Acc : AccessibilityService() {
         /** Pause between two live frames (projection on API < 30 or when active, AccessibilityService on 30+). */
         fun frameGapMs(): Long = if (ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) ProjLogic.GAP_MS else 45L
 
+        private val jpegBuf = object : ThreadLocal<ByteArrayOutputStream>() {
+            override fun initialValue() = ByteArrayOutputStream(64 * 1024)
+        }
+
         /** Compresses [b] to JPEG or WebP (lossy) for streaming. Shared by [Acc] and [Proj]. */
         @Suppress("DEPRECATION")
         fun encode(b: Bitmap, quality: Int, webp: Boolean): ByteArray {
-            val out = ByteArrayOutputStream()
+            val out = jpegBuf.get() ?: ByteArrayOutputStream(64 * 1024)
+            out.reset()
             val fmt = if (!webp) Bitmap.CompressFormat.JPEG
             else if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY
             else Bitmap.CompressFormat.WEBP

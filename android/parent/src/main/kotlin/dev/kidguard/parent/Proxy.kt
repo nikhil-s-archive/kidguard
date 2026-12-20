@@ -137,7 +137,7 @@ class Proxy(private val ctx: Context, val port: Int) {
                 }
             }
         }
-        if (r.method == "GET" && (rest == "/api/listen" || rest == "/api/screen-audio")) return listen(url, fwd)
+        if (r.method == "GET" && (rest == "/api/listen" || rest == "/api/screen-audio" || rest == "/api/mjpeg")) return listen(url, fwd)
         val cacheable = Logic.isStatePath(r.method, rest)
         // state answers in < 1 s; a hung phone or half-dead Wi-Fi accepts the TCP connect and then stalls,
         // so don't wait the long-poll timeout (40 s, for screen frames) before falling back to the snapshot
@@ -210,7 +210,7 @@ class Proxy(private val ctx: Context, val port: Int) {
             return Res(c.responseCode, Logic.safeType(c.contentType ?: "application/json"), b)
         }
         return Res(200, Logic.safeType(c.contentType ?: "audio/aac"), ByteArray(0), stream = { out ->
-            try { c.inputStream.use { ins -> val buf = ByteArray(4096); while (true) { val n = ins.read(buf); if (n < 0) break; out.write(buf, 0, n); out.flush() } } }
+            try { c.inputStream.use { ins -> val buf = ByteArray(16 * 1024); while (true) { val n = ins.read(buf); if (n < 0) break; out.write(buf, 0, n); out.flush() } } }
             catch (e: Exception) { /* either side closed */ } finally { runCatching { c.disconnect() } }
         })
     }
