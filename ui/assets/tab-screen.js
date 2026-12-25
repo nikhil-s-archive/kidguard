@@ -648,11 +648,10 @@ function screenCtl() {
 scr.go = async () => {
   if (!cur) return;
   if (!(await onlineNow.gate("scr"))) return;
-  scr.on = cur; scr.idle = false; scr.view = true; scr.fs = true; scr.hud = true; scr.noH264 = false; scr.hErrs = 0; actAt = Date.now();
-  if (scr.aud !== "off") scr.audUnlock();
+  scr.on = cur; scr.idle = false; scr.view = true; scr.fs = true; scr.hud = true; scr.aud = "off"; scr.noH264 = false; scr.hErrs = 0; actAt = Date.now();
   screenCtl(); screenStart();
 };
-scr.end = () => { scr.on = null; scr.fs = false; scr.hud = true; scr.audErr = ""; screenStop(); const img = $("#s-img"); if (img) img.removeAttribute("src"); screenMsg(""); screenStat(); screenCtl(); };
+scr.end = () => { scr.on = null; scr.fs = false; scr.hud = true; scr.aud = "off"; scr.audErr = ""; screenStop(); const img = $("#s-img"); if (img) img.removeAttribute("src"); screenMsg(""); screenStat(); screenCtl(); };
 
 function screenTab(b) {
   b.innerHTML = `<div class="card"><div class="row"><h2 class="sp" style="margin:0">${ic("smartphone")} ${t("scr.h")}</h2>

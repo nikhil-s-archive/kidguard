@@ -57,11 +57,13 @@ function homeTab(b) {
   const topHtml = `<div class="list" style="margin-top:12px"><div class="lhead"><h2>${ic("puzzle")} ${t("hm.appUses")}</h2></div>${topApps.length
     ? topApps.map(x => `<button type="button" class="app hm-app" data-ha="${esc(x.pkg)}">${icon(x)}<div class="nm"><b>${esc(x.label)}</b><span class="mute">${fmt(x.ms)}${x.suspended || x.blocked ? `<span class="tag bad">${reason(x.blocked)}</span>` : ""}</span></div>${ic("chevron-right")}</button>`).join("")
     : `<div class="empty">${t("none")}</div>`}<button type="button" id="hmAllApps" class="lfoot">${t("tab.apps")} ${ic("chevron-right")}</button></div>`;
-  const pinWarn = "";
+  const notifOn = !!(r.watch && r.watch.notif && r.watch.notif.on);
+  const notifHtml = navOk("seen") ? `<div class="list" id="hmNotifCard" style="margin-top:12px"><div class="lhead"><h2>${ic("bell")} ${t("seen.nh")}</h2><span class="sp"></span>${notifOn ? `<button type="button" id="hmNotifLoad" class="hm-pill">${ic("refresh-cw")} ${t("seen.load")}</button>` : ""}</div><div id="hmNotifBody"></div><button type="button" id="hmNotifAll" class="lfoot">${t("tab.seen")} ${ic("chevron-right")}</button></div>` : "";
   b.innerHTML = hero + grid3
     + `<div class="card" id="phoneCard" style="padding:0;margin-top:12px"></div>`
     + topHtml
-    + `<div id="hmAlerts" style="margin-top:12px">${pinWarn}${reqHtml}${awayTip()}<div id="live"></div></div>`;
+    + notifHtml
+    + `<div id="hmAlerts" style="margin-top:12px">${reqHtml}<div id="live"></div></div>`;
   if (reqs.length) wireReq(b, st.day, false);
   b.querySelectorAll("[data-naok]").forEach(x => x.onclick = async () => {
     const p = x.dataset.naok; r.approved = [...new Set([...(r.approved || []), p])]; r.blocked = (r.blocked || []).filter(v => v !== p);
@@ -72,8 +74,6 @@ function homeTab(b) {
     await putRules(cur, r).catch(e => toast("err|" + e.message)); render();
   });
   if ($("#naMore")) $("#naMore").onclick = () => goTab("apps");
-  if ($("#awayGo")) $("#awayGo").onclick = () => { goTab("set"); subOpen("s-relay"); };
-  if ($("#awayNo")) $("#awayNo").onclick = () => { setKidFlag(cur, "away", 1); render(); };
   if ($("#hmPause")) $("#hmPause").onclick = () => {
     if (paused) { r.pausedUntil = 0; putRules(cur, r).then(() => { toast("ok|" + t("resumed")); render(); }).catch(e => toast("err|" + e.message)); return; }
     pickTime("pause", "", async until => { r.pausedUntil = until; await putRules(cur, r); cmd({ type: "lock" }, t("paused"), false); render(); });
@@ -82,7 +82,7 @@ function homeTab(b) {
     try { const k = await grant(15); toast("ok|" + grantToast(k, edit, 15)); render(); } catch (e) { toast("err|" + e.message); }
   };
   $("#hmScr").onclick = () => goTab("screen");
-  $("#hmCam").onclick = async () => { if (!(await snapGo.ensure())) return; const o = snapOpts(); const aud = o.aud && o.aud !== "off" ? o.aud : "mic"; CAM.start({ cam: o.cam, snd: true, aud }); };
+  $("#hmCam").onclick = async () => { if (!(await snapGo.ensure())) return; const o = snapOpts(); CAM.start({ cam: o.cam, snd: false, aud: "" }); };
   $("#ear1").onclick = () => earOn() ? micStop() : ringOn() ? toast("warn|" + t("act.noEar")) : earStart();
   $("#hmLoc").onclick = () => goTab("where");
   $("#hmSnap").onclick = () => snapOpen(false);
@@ -91,6 +91,8 @@ function homeTab(b) {
   if ($("#hmLim")) $("#hmLim").onclick = () => qsGo({ tab: "rules", sec: "r-day", seg: "time" });
   b.querySelectorAll("[data-ha]").forEach(x => x.onclick = () => goTab("apps"));
   if ($("#hmAllApps")) $("#hmAllApps").onclick = () => goTab("apps");
+  if ($("#hmNotifAll")) $("#hmNotifAll").onclick = () => { goTab("seen"); setTimeout(() => { const n = $("#seenNotif"); if (n) n.scrollIntoView({ behavior: "smooth", block: "start" }); }, 50); };
+  if (typeof seenDraw === "function") seenDraw();
   updateLive();
 }
 

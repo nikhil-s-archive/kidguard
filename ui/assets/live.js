@@ -199,7 +199,6 @@ function updateLive() {
   if (lan && lastErr && !lastNet && retryShow) B.push(["info", "loader", t("live.retrying")]);   // a retry is in flight: not the old error
   else if (lan && lastErr && !lastNet) B.push(["bad", "siren", t("live.phoneErr", esc(lastErr))]);
   else if (lost && !gone && !(!lan && lastNet)) B.push(["bad", "siren", t("live.lost", hhmm(lostFrom)) + (lastErr && lan ? " (" + esc(lastErr) + ")" : "")]);
-  B.unshift(...rcBans());   // command receipts: what the parent just sent comes first
   B.push(...modeBans());
   { const rb = rebootLine(), lc = locLine(); if (rb) B.push(rb); if (lc) B.push(lc); }
   // an app said it won't run while accessibility / debugging / VPN is on (phone RefuseHint, state.refused): add it in one tap
@@ -239,18 +238,21 @@ function updateLive() {
   if ((st.usageAccess === false || st.usageOff) && !Array.isArray(st.missing)) B.push(["bad", "triangle-alert", t("live.usage")]);
   if (st.dnsError) B.push(["warn", "triangle-alert", t("live.dns", esc(st.dnsError))]);
   if (st.locationOn === false) B.push(["warn", "triangle-alert", t("live.locOff")]);
-  // worst first (stable): only the first band shows folded, and an info band ("basic mode") used to hide the red "N things are off" + Fix (owner 2026-11-16)
+  // worst first (stable)
   const RANK = { bad: 0, warn: 1 }, B2 = B.filter(x => !(x[3] && banHid.has(x[3]))).map((x, i) => [x, i]).sort((a, c) => ((RANK[a[0][0]] ?? 2) - (RANK[c[0][0]] ?? 2)) || a[1] - c[1]).map(x => x[0]);
   const ban = x => `<div class="ban t-${x[0]}" role="status"><span class="bi">${ic(x[1])}</span><div class="x">${x[2]}${x[4] ? ` <button type="button" class="banlink" data-band="${x[3]}">${t("ban.why")}</button>` : ""}</div>${x[5] || ""}${x[4] ? `<button type="button" class="banx" data-banx="${x[3]}" aria-label="${esc(t("ban.hide"))}" title="${esc(t("ban.hide"))}">${ic("x")}</button>` : ""}</div>`;
+  const rc = rcBans();
+  updateLive.last = { list: B2, bad: B2.some(x => x[0] === "bad"), html: B2.length ? B2.map(ban).join("") : `<p class="mute">${ic("circle-check")} ${t("warn.none")}</p>` };
   const strip = $("#strip") ? "" : stripHtml();   // home has its own spot under the grid buttons
-  const btmBans = tab === "home" || tab === "where" || tab === "apps" || tab === "rules";
-  const showAllBans = banAll || btmBans;
-  el.innerHTML = sosHtml() + ciHtml() + strip + (showAllBans ? B2 : B2.slice(0, 1)).map(ban).join("")
-    + (!btmBans && B2.length > 1 ? `<button type="button" class="more-ban" id="banMore" aria-expanded="${banAll}">${ic(banAll ? "chevron-down" : "chevron-right")} ${banAll ? t("ban.less") : t("ban.more", B2.length - 1)}</button>` : "");
-  el.querySelectorAll("[data-band]").forEach(x => x.onclick = () => { const d = B.find(y => y[3] === x.dataset.band); if (d) ask(d[4], "OK", false, "", "", null, d[2]); });
-  el.querySelectorAll("[data-banx]").forEach(x => x.onclick = () => { banHid.add(x.dataset.banx); updateLive(); });
-  if ($("#goneDel")) $("#goneDel").onclick = forgetKid;
-  if ($("#banMore")) $("#banMore").onclick = () => { banAll = !banAll; updateLive(); };
+  el.innerHTML = sosHtml() + ciHtml() + strip + rc.map(ban).join("");
+  const wb = $("#warnBox");
+  if (wb) {
+    wb.innerHTML = updateLive.last.html;
+    wb.querySelectorAll("[data-band]").forEach(x => x.onclick = () => { const d = B.find(y => y[3] === x.dataset.band); if (d) ask(d[4], "OK", false, "", "", null, d[2]); });
+    wb.querySelectorAll("[data-banx]").forEach(x => x.onclick = () => { banHid.add(x.dataset.banx); updateLive(); });
+    if ($("#goneDel")) $("#goneDel").onclick = forgetKid;
+    setChip(document, "s-warn", B2.length ? [String(B2.length), updateLive.last.bad ? "bad" : "warn"] : [t("ok"), "ok"]);
+  }
   wireSos(el);
   wireCi(el);
   wireStrip(el);

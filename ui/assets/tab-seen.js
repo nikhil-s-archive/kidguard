@@ -30,7 +30,7 @@ function seenFeed(k, s) {
       f.items.sort((a, b) => a.id - b.id); f.items = f.items.slice(-SEEN_KEEP);
       try { localStorage.setItem(seenKey(k), JSON.stringify(f.items)); } catch (e) {}
     }
-    if (add && tab === "seen") seenDraw();
+    if (add && (tab === "seen" || tab === "home")) seenDraw();
   }
 }
 
@@ -78,12 +78,23 @@ function seenRow(x) {
 }
 
 function seenDraw() {
-  const box = $("#seenN"); if (!box) return;
+  const box = $("#seenN"), hbox = $("#hmNotifBody");
+  if (!box && !hbox) return;
   const w = seenW(), s = seenX;
-  if (!w.notif.on) { box.innerHTML = ""; return; }
   const live = seenFeedFor(cur).items.slice().reverse();
-  const olds = s.old.filter(x => !live.some(l => l.t === x.t && l.pkg === x.pkg));
-  const warn = s.done && !s.access ? alertBox("warn", "bell-off", t("seen.noAccess")) : "";
+  const olds = s.k === cur ? s.old.filter(x => !live.some(l => l.t === x.t && l.pkg === x.pkg)) : [];
+  const warn = s.done && s.k === cur && !s.access ? alertBox("warn", "bell-off", t("seen.noAccess")) : "";
+  if (hbox) {
+    const items = live.concat(olds);
+    const lb = $("#hmNotifLoad");
+    if (lb) { lb.disabled = !!s.busy; lb.innerHTML = `${ic("refresh-cw")} ${t(s.busy ? "seen.wait" : "seen.load")}`; lb.onclick = () => seenLoad(false); }
+    hbox.innerHTML = (!w.notif.on && !items.length ? `<div class="empty">${t("seen.off")}</div>`
+      : items.slice(0, 8).map(seenRow).join("") || `<div class="empty">${t("seen.liveNone")}</div>`)
+      + (s.k === cur && s.err ? alertBox("bad", "triangle-alert", esc(s.err), "margin:8px 12px") : "")
+      + (s.k === cur && warn ? `<div style="margin:8px 12px">${warn}</div>` : "");
+  }
+  if (!box) return;
+  if (!w.notif.on) { box.innerHTML = ""; return; }
   box.innerHTML = `${w.notif.kw && !w.words.length ? alertBox("warn", "info", t("seen.kwNone")) : ""}
     <h3 class="mute" style="margin:12px 0 4px">${t("seen.live")}</h3>
     <div class="list">${live.map(seenRow).join("") || `<p class="mute">${t("seen.liveNone")}</p>`}</div>

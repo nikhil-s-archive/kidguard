@@ -17,6 +17,7 @@ const QS = [
   ["rules", "r-kid", "safe", "sticky-note", ["nt.h", "nt.d", "nt.add", "nt.clr", "nt.asNote"]],
   ["rules", "r-kid", "safe", "notebook-pen", ["kn.h", "sd.kind"]], ["rules", "#monCard", "", "eye", ["mon.h", "mon.p"]],
   ["where", "r-lost", "", "siren", ["lost.h", "sd.lost", "lost.on", "lost.msg", "lost.phone"]], ["where", "r-zone", "", "map-pin", ["zone.h", "sd.zone"]], ["where", "r-trk", "", "route", ["trk.h", "sd.trk", "spd.h"]],
+  ["set", "s-warn", "", "triangle-alert", ["warn.h", "sd.warn"]],
   ["set", "s-sec", "", "key-round", ["pin.h", "pin.p"]], ["set", "s-sec", "", "key-round", ["totp.h", "sd.totp"]],
   ["set", "s-sys", "", "sliders-horizontal", ["sys.h", "sd.sys", "sys.ring", "sys.media", "sys.alarm", "sys.bright", "sys.timeout", "sys.dnd"]],
   ["set", "s-adv", "", "code", ["dev.h", "sd.dev", "anti.debug"]], ["set", "s-adv", "", "terminal", ["sh.h", "sd.sh", "sh.tcp"]],

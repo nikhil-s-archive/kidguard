@@ -333,9 +333,11 @@ function setTab(b) {
     <p class="mute">${t("keep.p")}</p>` } : null;
   const redoP = { id: "s-redo", icn: "sparkles", title: t("wz.redo"), chip: null, body: `<p class="mute">${t("wz.redoP")}</p><button type="button" id="wizRedo">${ic("refresh-cw")} ${t("wz.redoGo")}</button>` };
   const a2P = APP ? null : { id: "s-a2", icn: "smartphone", title: t("a2hs.h"), chip: null, body: `<p class="mute">${t("a2hs.p")}</p>` };
+  const warnP = secP("s-warn", "triangle-alert", t("warn.h"), t("sd.warn"), [t("ok"), "ok"], `<div id="warnBox"></div>${awayTip()}`);
   const sysP = secP("s-sys", "sliders-horizontal", t("sys.h"), t("sd.sys"), null, `<div id="sysCard"></div>`);
   const phone = !isWide(), M = phone ? moreParts() : null;   // phones: the "Thêm" groups live here too (moreParts, shell.js)
   b.innerHTML = `<div id="rsx">
+  ${secGrp("", [warnP])}
   ${phone ? `${M.kid}<div class="sec">${t("sec.kid")}</div><div class="list sgl">${sysP}</div>` : ""}
   ${secGrp(t("set.security"), [secMix("s-sec", "key-round", t("mx.sec"), t("mx.secD"), [pinP, S.totp], pinP.chip), pairedP])}
   ${secGrp(t("set.conn"), [secMix("s-remote", "route", t("mx.remote"), t("mx.remoteD"), [tsCard(lan), relayP]), tgHtml(), watchCard(), aiCard()], "awaySec", lan ? `<p class="mute" style="margin:0 4px 10px">${t("away.cmp")}</p>` : "")}
@@ -344,6 +346,8 @@ function setTab(b) {
   <div class="dz" style="margin-top:22px">${secGrp("", [dangerP])}</div>
   </div>`;
   if (phone) moreWire(b);
+  if ($("#awayGo")) $("#awayGo").onclick = () => subOpen("s-remote");
+  if ($("#awayNo")) $("#awayNo").onclick = () => { setKidFlag(cur, "away", 1); render(); };
   rulesWire($("#rsx"), edit);
   b.querySelectorAll("[data-unp]").forEach(x => x.onclick = async () => {
     const d = (st.devices || []).find(o => o.id === x.dataset.unp); if (!d) return;

@@ -248,8 +248,8 @@ const CAM = (() => {   // one global: CAM.start(o), CAM.on() (call / listen refu
     if (camRtc || cur !== k) return;
     const q = (() => { try { return localStorage.getItem("kg_cam_q") || "auto"; } catch { return "auto"; } })();
     const aud = o.aud ? o.aud : (o.snd ? "mic" : "");
-    const me = camRtc = { k, via: vcOk.via(k), id: vcId(), c: null, st: "prep", t0: 0, back: o.cam === "back", snd: !!aud, aud, q, mute: false, flip: false, fit: false, hud: true, pl: null, audErr: "" };
-    if (aud === "app" || aud === "both") { me.pl = audPlayer({ direct: true }); me.pl.unlock(); }
+    const me = camRtc = { k, via: vcOk.via(k), id: vcId(), c: null, st: "prep", t0: 0, back: o.cam === "back", snd: !!aud, aud, q, mute: true, flip: false, fit: false, hud: true, pl: null, audErr: "" };
+    if (aud === "app" || aud === "both") { me.pl = audPlayer({ direct: true }); me.pl.unlock(); me.pl.setMute(true); }
     camShow(me);
     try {
       const j = await vcApi(me, "/call?ice=1");
@@ -320,15 +320,26 @@ const CAM = (() => {   // one global: CAM.start(o), CAM.on() (call / listen refu
     $("#camUi") && $("#camUi").remove();
     const el = document.createElement("div");
     el.id = "camUi"; el.className = "vc cam-fs"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", t("cam.h"));
-    el.innerHTML = `<div class="vcwait" id="camWait" aria-hidden="true">${ic("camera")}</div><video id="camVideo" autoplay playsinline></video>
+    el.innerHTML = `<div class="vcwait" id="camWait" aria-hidden="true">${ic("camera")}</div><video id="camVideo" autoplay playsinline muted></video>
       <div class="vc-top-glass"><span class="vc-dot" aria-hidden="true"></span><b>${esc(me.k.name || "")}</b><span id="camSt" role="status"></span></div>
-      <div class="vcbar glass-dock">${vrec.can() ? `<button type="button" id="camRec" class="vcb" aria-pressed="false" aria-label="${esc(t("rec.start"))}">${ic("circle")}</button>` : ""}<button type="button" id="camQ" class="vcb" style="width:auto;padding:0 12px;border-radius:999px;font-size:13px;font-weight:600" aria-label="${esc(t("scr.q.h"))}"></button><button type="button" id="camFlip" class="vcb" aria-label="${esc(t("cam.flip"))}">${ic("refresh-cw")}</button><button type="button" id="camFit" class="vcb" aria-pressed="false" aria-label="Fill screen">${ic("external-link")}</button>${me.snd ? `<button type="button" id="camSnd" class="vcb" aria-pressed="false"></button>` : ""}<button type="button" id="camEnd" class="vcb end" aria-label="${esc(t("cam.stop"))}">${ic("square")}</button></div>`;
+      <div class="vcbar glass-dock">${vrec.can() ? `<button type="button" id="camRec" class="vcb" aria-pressed="false" aria-label="${esc(t("rec.start"))}">${ic("circle")}</button>` : ""}<button type="button" id="camSave" class="vcb" aria-label="${esc(t("scr.save"))}" disabled>${ic("download")}</button><button type="button" id="camQ" class="vcb" style="width:auto;padding:0 12px;border-radius:999px;font-size:13px;font-weight:600" aria-label="${esc(t("scr.q.h"))}"></button><button type="button" id="camFlip" class="vcb" aria-label="${esc(t("cam.flip"))}">${ic("refresh-cw")}</button><button type="button" id="camFit" class="vcb" aria-pressed="false" aria-label="Fill screen">${ic("external-link")}</button>${me.snd ? `<button type="button" id="camSnd" class="vcb" aria-pressed="true"></button>` : ""}<button type="button" id="camEnd" class="vcb end" aria-label="${esc(t("cam.stop"))}">${ic("square")}</button></div>`;
     document.body.appendChild(el);
     const v = el.querySelector("#camVideo");
-    v.addEventListener("playing", () => v.classList.add("live"));
+    v.muted = me.mute;
+    v.addEventListener("playing", () => { v.classList.add("live"); camPaint(); });
     v.onclick = () => { if (me.st === "on") { me.hud = !me.hud; el.classList.toggle("hud-hide", !me.hud); } };
     el.querySelector("#camFit").onclick = () => { me.fit = !me.fit; v.classList.toggle("fill", me.fit); el.querySelector("#camFit").setAttribute("aria-pressed", String(me.fit)); };
     el.querySelector("#camEnd").onclick = () => camEnd(me, "hangup", true);
+    const svb = el.querySelector("#camSave");
+    if (svb) svb.onclick = () => {
+      if (!v.videoWidth || !v.videoHeight) return;
+      const d = new Date(), p = n => String(n).padStart(2, "0");
+      const fn = `kidguard-cam-${(me.k && me.k.name || "kid").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 30)}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
+      const cv = document.createElement("canvas");
+      cv.width = v.videoWidth; cv.height = v.videoHeight;
+      cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height);
+      cv.toBlob(b => { if (b) { fxSave(b, fn); toast("ok|" + t("scr.saved")); } }, "image/jpeg", 0.92);
+    };
     el.querySelector("#camFlip").onclick = () => { if (camRtc !== me || me.st !== "on" || me.flip || !me.c) return; me.flip = true; me.c.send({ t: "flip" }); camPaint(); setTimeout(() => { if (me.flip) { me.flip = false; camPaint(); } }, 8000); };
     el.querySelector("#camQ").onclick = () => { if (camRtc !== me) return; const L = ["auto", "hd", "sd"]; me.q = L[(L.indexOf(me.q) + 1) % L.length]; try { localStorage.setItem("kg_cam_q", me.q); } catch {} if (me.st === "on" && me.c) me.c.send({ t: "q", v: me.q }); camPaint(); };
     const fq = el.querySelector("#camQ"); if (fq) { fq.textContent = t("scr.q." + (me.q || "auto")); fq.classList.toggle("on", me.q === "hd"); }
@@ -357,6 +368,8 @@ const CAM = (() => {   // one global: CAM.start(o), CAM.on() (call / listen refu
         + (me.rec ? " · " + t("rec.on", vrec.mm(Date.now() - me.rec.t0)) : "");
     const s = el.querySelector("#camSt"); if (s.textContent !== st) s.textContent = st;
     const f = el.querySelector("#camFlip"); if (f) f.disabled = me.st !== "on" || me.flip;
+    const svb = el.querySelector("#camSave"), v = el.querySelector("#camVideo");
+    if (svb) svb.disabled = me.st !== "on" || !v || !v.videoWidth;
     const rb = el.querySelector("#camRec");
     if (rb) {
       rb.disabled = me.st !== "on" && !me.rec;
