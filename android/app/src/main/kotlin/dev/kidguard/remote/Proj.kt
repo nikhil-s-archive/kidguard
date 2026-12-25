@@ -1,6 +1,7 @@
 package dev.kidguard
 
 import android.app.Activity
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,12 +15,14 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Surface
@@ -28,10 +31,14 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 
 /**
- * Live screen on Android 8-10 (API 26-29), where AccessibilityService.takeScreenshot (API 30) does not exist:
- * MediaProjection into a small ImageReader. The child always sees the system consent dialog (we never auto-click it;
- * on Android 8-9 it has "Don't show again"), and a notification while it runs. Stops [ProjLogic.IDLE_MS] after the
- * last frame was asked for, on release, and when the system ends the projection. See docs/protocol.md.
+ * Live screen through MediaProjection: JPEG stills into a small ImageReader, or hardware H.264 through
+ * [ProjH264]. On Android 8-10 this is the only frame source (AccessibilityService.takeScreenshot is API 30+).
+ * On Android 11+ live H.264 prefers it only when setup granted the PROJECT_MEDIA app-op
+ * (`appops set dev.kidguard PROJECT_MEDIA allow`): then the system request can complete without the consent
+ * dialog and Developer options can stay off while casting. Without that grant Screen Cast never auto-opens
+ * the dialog; it falls back to self-adb screenrecord, then Accessibility JPEG. The foreground-service /
+ * casting notification is still shown while a projection runs. Stops [ProjLogic.IDLE_MS] after the last
+ * frame was asked for, on release, and when the system ends the projection. See docs/protocol.md.
  */
 object Proj {
     /** off | asking | on | denied */
@@ -68,6 +75,36 @@ object Proj {
     fun projection(): MediaProjection? = mp
     fun touch() { lastUse = System.currentTimeMillis() }
 
+    /** True when setup granted PROJECT_MEDIA, so a projection request may complete with no consent dialog. */
+    fun projectMediaAllowed(ctx: Context): Boolean = runCatching {
+        val ops = ctx.getSystemService(AppOpsManager::class.java)
+        // String form (not OPSTR_PROJECT_MEDIA) so API 26-28 keep compiling/running; unknown ops just read as not allowed.
+        ops.checkOpNoThrow("android:project_media", Process.myUid(), ctx.packageName) == AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+
+    /** Capture source for this session; see [ProjLogic.h264Source]. */
+    fun h264Source(ctx: Context, codec: String, adbCan: Boolean): String = ProjLogic.h264Source(
+        codec, projectMediaAllowed(ctx), isOn(), state, askedAt, deniedAt, System.currentTimeMillis(), ProjH264.failed, adbCan)
+
+    /**
+     * Starts a projection only when PROJECT_MEDIA was granted at setup (or one is already running).
+     * Returns true when a projection is on now; false while it is starting, denied, or not granted.
+     * Deliberately does not fall through to the consent dialog when the app-op is missing.
+     */
+    fun ensureAllowed(ctx: Context): Boolean {
+        if (isOn()) { touch(); return true }
+        if (!projectMediaAllowed(ctx)) return false
+        ensure(ctx)
+        return isOn()
+    }
+
+    /** Release: hand PROJECT_MEDIA back to the system default through our own adb when we still have it. */
+    fun releaseGrant(ctx: Context) {
+        if (!projectMediaAllowed(ctx) || !SelfAdb.hasKey(ctx)) return
+        runCatching { SelfAdb.run(ctx.applicationContext, "appops set ${ctx.packageName} PROJECT_MEDIA default") }
+            .onFailure { Log.w("KidGuard", "project media release", it) }
+    }
+
     /** Attaches or detaches an external Surface (e.g. hardware H.264 MediaCodec input Surface) onto the shared VirtualDisplay. */
     internal fun attachSurface(ctx: Context, tw: Int, th: Int, surface: Surface?): Boolean {
         val p = mp ?: return false
@@ -75,7 +112,9 @@ object Proj {
         lastUse = System.currentTimeMillis()
         synchronized(lock) {
             if (surface == null) {
-                runCatching { vd?.release() }; vd = null
+                // Android 14+ allows one createVirtualDisplay per consent token: keep the display and only
+                // detach its surface, so an encoder restart / quality change can reattach to the same token.
+                runCatching { vd?.surface = null }
                 vw = 0; vh = 0
                 return true
             }
@@ -216,7 +255,7 @@ object Proj {
         if (code == Activity.RESULT_OK && data != null) {
             grantCode = code; grantData = data
             runCatching { ctx.startForegroundService(Intent(ctx, ProjService::class.java)) }.onFailure {
-                Log.w("KidGuard", "proj service", it); state = "off"
+                Log.w("KidGuard", "proj service", it); state = "denied"; deniedAt = System.currentTimeMillis()
             }
         } else {
             state = "denied"; deniedAt = System.currentTimeMillis()
@@ -228,7 +267,7 @@ object Proj {
     internal fun begin(svc: Service) {
         val data = grantData; grantData = null
         val p = data?.let { runCatching { svc.getSystemService(MediaProjectionManager::class.java).getMediaProjection(grantCode, it) }.onFailure { e -> Log.w("KidGuard", "proj get", e) }.getOrNull() }
-        if (p == null) { state = "off"; svc.stopSelf(); return }
+        if (p == null) { state = "denied"; deniedAt = System.currentTimeMillis(); svc.stopSelf(); return }
         p.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() { drop(svc.applicationContext, false) }
         }, main)
@@ -258,13 +297,20 @@ object Proj {
     }
 }
 
-/** Shows the system "start recording / casting?" dialog. Never auto-confirmed: the child has to see it and press it. */
+/**
+ * Asks the system for a projection. With PROJECT_MEDIA granted at setup this can return at once with no UI;
+ * otherwise the child sees the system dialog and has to press it (never auto-confirmed). Android 14+ is asked
+ * for the whole default display explicitly, not the single-app picker.
+ */
 class ProjActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         if (b != null) return   // recreated (rotation): the dialog is already up
         val m = getSystemService(MediaProjectionManager::class.java)
-        runCatching { startActivityForResult(m.createScreenCaptureIntent(), 1) }.onFailure { Proj.answered(this, RESULT_CANCELED, null); finish() }
+        val intent = if (Build.VERSION.SDK_INT >= 34)
+            m.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        else m.createScreenCaptureIntent()
+        runCatching { startActivityForResult(intent, 1) }.onFailure { Proj.answered(this, RESULT_CANCELED, null); finish() }
     }
 
     @Deprecated("plain Activity API, fine here")

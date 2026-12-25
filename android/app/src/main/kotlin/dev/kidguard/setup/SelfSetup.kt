@@ -461,7 +461,7 @@ object SelfSetup {
         Guard.start(app)
     }
 
-    /** Optional grants (errors ignored): remote phone settings, Do Not Disturb, notification dots, bank-app reopen, silent updates. */
+    /** Optional grants (errors ignored): remote phone settings, Do Not Disturb, notification dots, bank-app reopen, silent updates, fast screen cast. */
     private fun optionalGrants(sh: (String) -> String) {
         runCatching { sh("appops set $PKG WRITE_SETTINGS allow") }; runCatching { sh("cmd notification allow_dnd $PKG") }
         runCatching { sh("cmd notification allow_listener $PKG/$PKG.NotifDots") }   // launcher notification dots
@@ -469,6 +469,7 @@ object SelfSetup {
         runCatching { sh("pm grant $PKG android.permission.RECORD_AUDIO"); sh("appops set $PKG RECORD_AUDIO allow") }   // "listen" after an SOS: never ask the child then
         if (!Flavor.HOME) runCatching { sh("pm grant $PKG android.permission.READ_CALL_LOG"); sh("pm grant $PKG android.permission.READ_CONTACTS") }   // Calls card: recent calls + unknown caller
         runCatching { sh("appops set $PKG REQUEST_INSTALL_PACKAGES allow") }   // self-update without asking (basic mode)
+        runCatching { sh("appops set $PKG PROJECT_MEDIA allow") }   // fast MediaProjection H.264 cast with Developer options off (Proj)
     }
 
     /** Adds our service to enabled_accessibility_services and turns accessibility on. Returns the error text, or null when both writes went through. */

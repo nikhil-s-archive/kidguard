@@ -55,6 +55,8 @@ object AutoGrant {
             addAll(Calls.shellNeeds(ctx))   // call screening: contacts + call log + the CALL_SCREENING role
             // self-update without the child (Update.installQuiet); the setup steps grant it too
             if (!ctx.packageManager.canRequestPackageInstalls()) add("appops set $p REQUEST_INSTALL_PACKAGES allow")
+            // fast screen cast without Developer options (Proj): phones set up before this grant get it here, once
+            if (!Proj.projectMediaAllowed(ctx)) add("appops set $p PROJECT_MEDIA allow")
         }
     }
 

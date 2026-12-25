@@ -46,6 +46,29 @@ object ProjLogic {
 
     /** The lastError the page sees while there is no projection. */
     fun waitError(state: String): String = if (state == "denied") "denied" else "need consent"
+
+    /**
+     * H.264 capture source for live screen: "proj" (MediaProjection -> VirtualDisplay -> MediaCodec),
+     * "adb" (self-adb screenrecord) or "jpeg" (Accessibility / projection stills).
+     * A setup-granted PROJECT_MEDIA app-op makes MediaProjection the preferred path: Developer options can stay
+     * off while casting. Without that grant we never auto-open the consent dialog on Android 11+; an already
+     * active projection is still used, then self-adb, then JPEG. A denied projection falls back at once and is
+     * only retried after [RETRY_MS], so an OEM that ignores the app-op cannot loop the dialog.
+     */
+    fun h264Source(codec: String, projectMediaAllowed: Boolean, projOn: Boolean, projState: String,
+                   askedAt: Long, deniedAt: Long, now: Long, projFailed: Boolean, adbCan: Boolean): String = when {
+        codec != "h264" -> "jpeg"
+        !projFailed && projOn -> "proj"
+        // Granted: start/wait briefly for the silent request. If it is stuck (background launch refused, OEM
+        // dialog left open) or was denied, use the fallback now and only retry after the cooldown.
+        !projFailed && projectMediaAllowed && when (projState) {
+            "asking" -> now - askedAt <= 5_000L || now - askedAt > RETRY_MS
+            "denied" -> now - deniedAt > RETRY_MS
+            else -> true
+        } -> "proj"
+        adbCan -> "adb"
+        else -> "jpeg"
+    }
 }
 
 object ListenLogic {

@@ -21,8 +21,9 @@ import java.util.zip.CRC32
  * Direct P2P WebRTC live screen stream (`call.kind == "scr"`).
  * Reuses the `/call` signaling slot (relay or LAN) to open a direct DataChannel ("scr") from the phone's headless
  * WebView (ui/scr.html) to the parent's browser: adaptive HD/SD JPEG frames go phone -> parent from a background
- * capture worker (non-blocking `/frame`), parent inputs return over the same channel, optional audio streams via
- * [ScrAudio], and optional `smooth` mode requests `MediaProjection` (~30 FPS) on Android 11+.
+ * capture worker (non-blocking `/frame`), parent inputs return over the same channel, and optional audio streams
+ * via [ScrAudio]. H.264 prefers MediaProjection -> [ProjH264] when setup granted PROJECT_MEDIA (Developer
+ * options can stay off); otherwise self-adb screenrecord, then JPEG. See [ProjLogic.h264Source].
  */
 object ScrCall {
     private const val MAX_MS = 10 * 60_000L
@@ -56,7 +57,10 @@ object ScrCall {
     private var lastRawPkt: ByteArray = ByteArray(0)
 
     val active get() = cur.isNotEmpty()
-    fun wantsProj(): Boolean = false
+    fun wantsProj(): Boolean {
+        val ctx = app ?: return false
+        return active && codec == "h264" && Proj.h264Source(ctx, codec, AdbH264.can(ctx)) == "proj"
+    }
 
     /** From [Call.fromRelay] when `call.kind == "scr"`. */
     fun fromRelay(g: Guard, c: JSONObject, base: String, rid: String, token: String) {
@@ -165,12 +169,15 @@ object ScrCall {
 
     private fun syncEncoder(ctx: Context, id: String) {
         val tag = "scr:$id"
-        val wantAdb = cur == id && codec == "h264" && AdbH264.can(ctx)
-        val wantProj = cur == id && codec == "h264" && !wantAdb && Proj.isOn() && !ProjH264.failed
+        val source = if (cur == id) Proj.h264Source(ctx, codec, AdbH264.can(ctx)) else "jpeg"
+        val wantAdb = source == "adb"
+        val wantProj = source == "proj"
+        smooth = wantProj
+        if (wantProj && !Proj.isOn()) Proj.ensureAllowed(ctx)   // no-op without the setup grant: never a surprise dialog
         val onH264: (ByteArray, Boolean) -> Unit = { pkt, key ->
             if (cur == id && codec == "h264") {
                 synchronized(pktLock) {
-                    val cap = if (AdbH264.active) 16 else 8
+                    val cap = if (ProjH264.active) 4 else if (AdbH264.active) 16 else 8   // latest frames only: ~4 frames of queue at 30 fps
                     if (h264Queue.size >= cap) {
                         h264Queue.clear()
                         awaitingKey = true
@@ -194,7 +201,9 @@ object ScrCall {
             }
             wantProj -> {
                 if (AdbH264.active) AdbH264.stop(tag)
-                if (!ProjH264.active) {
+                if (!Proj.isOn()) {
+                    if (ProjH264.active) ProjH264.stop(tag)
+                } else if (!ProjH264.active) {
                     synchronized(pktLock) { pendingPkt = null; h264Queue.clear(); awaitingKey = true }
                     ProjH264.start(ctx, tag, curQ, onH264)
                 } else ProjH264.update(tag, curQ, curBuf)
@@ -333,7 +342,7 @@ object ScrCall {
         }
         @JavascriptInterface fun setCodec(c: String) {
             val id = cur; if (id.isEmpty()) return
-            val next = if (c == "h264" && (AdbH264.can(ctx) || !ProjH264.failed)) "h264" else "jpeg"
+            val next = if (c == "h264" && (Proj.projectMediaAllowed(ctx) || Proj.isOn() || AdbH264.can(ctx) || !ProjH264.failed)) "h264" else "jpeg"
             if (next == codec) return
             codec = next
             synchronized(pktLock) { pendingPkt = null; h264Queue.clear(); awaitingKey = true }

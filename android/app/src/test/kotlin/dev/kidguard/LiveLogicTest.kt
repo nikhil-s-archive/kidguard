@@ -40,6 +40,24 @@ class LiveLogicTest {
         assertEquals("need consent", ProjLogic.waitError("asking"))
     }
 
+    @Test fun h264SourcePrefersGrantedProjectionWithoutDeveloperOptions() {
+        // PROJECT_MEDIA granted at setup: MediaProjection first, even though self-adb could also run.
+        assertEquals("proj", ProjLogic.h264Source("h264", true, false, "off", 0, 0, 10_000, false, true))
+        // No grant: never auto-ask for consent on Android 11+; self-adb is the silent H.264 fallback.
+        assertEquals("adb", ProjLogic.h264Source("h264", false, false, "off", 0, 0, 10_000, false, true))
+        assertEquals("jpeg", ProjLogic.h264Source("h264", false, false, "off", 0, 0, 10_000, false, false))
+        // A projection already running (Android 8-10, screen audio) wins without needing the app-op.
+        assertEquals("proj", ProjLogic.h264Source("h264", false, true, "on", 0, 0, 10_000, false, true))
+        // Encoder failure or a fresh denial falls back instead of looping; denial may retry after the cooldown.
+        assertEquals("adb", ProjLogic.h264Source("h264", true, false, "off", 0, 0, 10_000, true, true))
+        assertEquals("adb", ProjLogic.h264Source("h264", true, false, "denied", 0, 9_000, 10_000, false, true))
+        assertEquals("proj", ProjLogic.h264Source("h264", true, false, "denied", 0, 9_000, 70_001, false, true))
+        assertEquals("jpeg", ProjLogic.h264Source("jpeg", true, true, "on", 0, 0, 10_000, false, true))
+        // A silent request that never lands falls back after 5 s instead of holding the cast on JPEG.
+        assertEquals("proj", ProjLogic.h264Source("h264", true, false, "asking", 6_000, 0, 10_000, false, true))
+        assertEquals("adb", ProjLogic.h264Source("h264", true, false, "asking", 1_000, 0, 10_000, false, true))
+    }
+
     @Test fun micBlockedOnlyAfterSilentWindow() {
         assertFalse(ListenLogic.blocked(listOf(0, 0, 0), 1_000))
         assertTrue(ListenLogic.blocked(listOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 2_500))
