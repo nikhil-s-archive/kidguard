@@ -162,18 +162,11 @@ window.addEventListener("pagehide", () => { if (vc) vcEnd("hangup", true); });
 // The bar / strip / Stop button are the ones of the LAN stream (live.js earBar / earStop); this file only does the signaling.
 const EAR_MAX = 10 * 60e3;
 let earRtc = null;   // { k, id, c (RTC call), st: prep | ring | on, tell?, why? }
-async function earStartRtc(aud = "mic") {
+async function earStartRtc() {
   const k = cur;
   if (earRtc || vc || CAM.on() || !k) return;
-  const e = earBar(), au = $("#earAudio"), adpcm = aud === "app" || aud === "both";
-  const me = earRtc = { k, via: vcOk.via(k), id: vcId(), c: null, st: "prep", t0: 0, aud };
-  const tag = $("#earTag"); if (tag) { tag.textContent = t("scr.a." + aud); tag.hidden = aud === "mic"; }
-  if (adpcm) {
-    if (earPl) earPl.stop();
-    earPl = audPlayer({ direct: false });
-    earPl.unlock();
-    const ms = earPl.stream(); if (ms && au) { au.srcObject = ms; try { au.play().catch(() => {}); } catch {} }
-  }
+  const e = earBar(), au = $("#earAudio");
+  const me = earRtc = { k, via: vcOk.via(k), id: vcId(), c: null, st: "prep", t0: 0 };
   earT = 0; e.style.display = "flex"; $("#earTxt").textContent = t("connecting");
   clearInterval(earStart.i);
   earStart.i = setInterval(() => {
@@ -185,25 +178,11 @@ async function earStartRtc(aud = "mic") {
   try {
     const j = await vcApi(me, "/call?ice=1");
     if (earRtc !== me) return;
-    me.c = await RTC.open({ listen: true, aud, ice: j.ice || [], remote: adpcm ? null : au,
-      onBin: buf => {
-        if (earRtc !== me || !earPl) return;
-        if (earPl.playPacket(buf) && !earT) {
-          earT = Date.now();
-          const ms = earPl.stream(); if (ms && au) { if (au.srcObject !== ms) au.srcObject = ms; try { au.play().catch(() => {}); } catch {} }
-          lhPlaying(au); actSt.ear1 = { s: "done", t: Date.now() }; actPaint();
-        }
-      },
-      onState: s => { if (earRtc !== me) return; if (s === "connected") { me.t0 = me.t0 || Date.now(); if (!adpcm) { earT = earT || Date.now(); actSt.ear1 = { s: "done", t: Date.now() }; actPaint(); } } else if (s === "failed") earRtcEnd(me, "failed", true); },
-      onMsg: m => {
-        if (!m) return;
-        if (m.t === "bye") earRtcEnd(me, "kidEnd", false);
-        else if (m.t === "audSt" && !m.ok && m.err && !earT) $("#earTxt").textContent = tc("scr.ae.", m.err.replace(/ /g, "_"), m.err);
-      } });
+    me.c = await RTC.open({ listen: true, aud: "mic", ice: j.ice || [], remote: au,
+      onState: s => { if (earRtc !== me) return; if (s === "connected") { me.t0 = me.t0 || Date.now(); earT = earT || Date.now(); actSt.ear1 = { s: "done", t: Date.now() }; actPaint(); } else if (s === "failed") earRtcEnd(me, "failed", true); },
+      onMsg: m => { if (m && m.t === "bye") earRtcEnd(me, "kidEnd", false); } });
     if (earRtc !== me) return me.c.close();
-    const body = { op: "offer", id: me.id, kind: "listen", sdp: me.c.sdp };
-    if (aud !== "mic") body.aud = aud;
-    const r = await vcApi(me, "/call", "POST", body);
+    const r = await vcApi(me, "/call", "POST", { op: "offer", id: me.id, kind: "listen", sdp: me.c.sdp });
     me.st = "ring";
     earRtcWait(me, r.call);
   } catch (err) { earRtcEnd(me, /busy/.test(String(err && (err.message || err))) ? "busy" : "failed", false); }

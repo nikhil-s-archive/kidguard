@@ -58,7 +58,7 @@ function homeTab(b) {
     ? topApps.map(x => `<button type="button" class="app hm-app" data-ha="${esc(x.pkg)}">${icon(x)}<div class="nm"><b>${esc(x.label)}</b><span class="mute">${fmt(x.ms)}${x.suspended || x.blocked ? `<span class="tag bad">${reason(x.blocked)}</span>` : ""}</span></div>${ic("chevron-right")}</button>`).join("")
     : `<div class="empty">${t("none")}</div>`}<button type="button" id="hmAllApps" class="lfoot">${t("tab.apps")} ${ic("chevron-right")}</button></div>`;
   const notifOn = !!(r.watch && r.watch.notif && r.watch.notif.on);
-  const notifHtml = navOk("seen") ? `<div class="list" id="hmNotifCard" style="margin-top:12px"><div class="lhead"><h2>${ic("bell")} ${t("seen.nh")}</h2><span class="sp"></span>${notifOn ? `<button type="button" id="hmNotifLoad" class="hm-pill">${ic("refresh-cw")} ${t("seen.load")}</button>` : ""}</div><div id="hmNotifBody"></div><button type="button" id="hmNotifAll" class="lfoot">${t("tab.seen")} ${ic("chevron-right")}</button></div>` : "";
+  const notifHtml = navOk("seen") ? `<div class="list" id="hmNotifCard" style="margin-top:12px"><div class="lhead"><h2>${ic("bell")} ${t("seen.nh")}</h2><span class="sp"></span>${notifOn ? `<button type="button" id="hmNotifLoad" class="hm-pill hm-icon" aria-label="${esc(t("seen.load"))}" title="${esc(t("seen.load"))}">${ic("refresh-cw")}</button>` : ""}</div><div id="hmNotifBody"></div><button type="button" id="hmNotifAll" class="lfoot">${t("tab.seen")} ${ic("chevron-right")}</button></div>` : "";
   b.innerHTML = hero + grid3
     + `<div class="card" id="phoneCard" style="padding:0;margin-top:12px"></div>`
     + topHtml

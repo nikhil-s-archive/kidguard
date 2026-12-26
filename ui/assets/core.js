@@ -606,12 +606,27 @@ deadKid.rel = (s, seen) => {
   return (+seen || 0) <= rel + 12e4 && now - rel > 18e4 && now - (+seen || 0) > 18e4 ? rel : 0;
 };
 // remove a kid from this device (settings "Xoá máy này khỏi app" and the list's ... menu)
-async function dropKid(k, dead) {
-  if (!(await ask(t(k.via === "relay" && !dead ? "forget.askRelay" : APP ? "forget.askApp" : "forget.askWeb", k.name), APP ? t("delete") : t("forget"), true, k.via === "relay" && !dead ? t("forget.word") : ""))) return false;
-  if (k === cur) { screenStop(); cur = null; clearInterval(timer); }
+async function dropKid(k, dead, auto) {
+  if (!auto && !(await ask(t(k.via === "relay" && !dead ? "forget.askRelay" : APP ? "forget.askApp" : "forget.askWeb", k.name), APP ? t("delete") : t("forget"), true, k.via === "relay" && !dead ? t("forget.word") : ""))) return false;
+  if (k === cur) { screenStop(); if (typeof earStop === "function") earStop(); cur = null; clearInterval(timer); }
   kids = kids.filter(x => x !== k); save(kids);
   // its cached photos / chat thumbs on this device go too (IndexedDB "kgchat": "<kid>/..", "snap/<kid>/..", "snapf/..", "snapl/..")
   thDb().then(d => { if (d) try { const o = d.transaction("th", "readwrite").objectStore("th"); ["", "snap/", "snapf/", "snapl/"].forEach(p => o.delete(IDBKeyRange.bound(p + k.id + "/", p + k.id + "/\uffff"))); } catch {} });
+  return true;
+}
+// Removing controls (release / unpair all) also forgets this paired device here: at once when the phone answers "ok",
+// or when a queued relay command is later confirmed / the kid is found released. A failed or expired command keeps it.
+const goneKey = k => "kg.gone." + (k.via || "") + ":" + (k.id || "");
+const markGonePending = k => { try { localStorage.setItem(goneKey(k), String(Date.now())); } catch {} };
+const clearGonePending = k => { try { localStorage.removeItem(goneKey(k)); } catch {} };
+const gonePending = k => { try { return !!localStorage.getItem(goneKey(k)); } catch { return false; } };
+async function forgetGone(k) {
+  if (!k || !kids.includes(k)) { clearGonePending(k || {}); return false; }
+  clearGonePending(k);
+  const wasCur = k === cur;
+  if (!(await dropKid(k, true, true))) return false;
+  if (wasCur) { navDown(0); boot(); }
+  else if (reScreen) reScreen();
   return true;
 }
 async function kidBrief(list) {
@@ -625,11 +640,12 @@ async function kidBrief(list) {
       const j = await call(k, "/state"), s = j.state !== undefined ? j.state : j;
       if (!s) { if (deadKid(k)) return el() && (el().innerHTML = `${dot("bad")} ${t("kb.oldRelay")}`); return el() && (el().innerHTML = `${dot("")} ${t("kb.never")}`); }
       const seen = j.state !== undefined ? +j.seen || 0 : s.t, on = k.via === "lan" ? Date.now() - s.t < 30000 : seen && Date.now() - seen < 120000;
-      if (k.via === "relay" && deadKid.rel(s, seen)) { if (el()) el().innerHTML = `${dot("bad")} ${t("kb.released")}`; return bin(true); }
+      if (k.via === "relay" && deadKid.rel(s, seen)) { if (gonePending(k)) return setTimeout(() => forgetGone(k), 0); if (el()) el().innerHTML = `${dot("bad")} ${t("kb.released")}`; return bin(true); }
       if (el()) el().innerHTML = deadKid(k) ? `${dot("bad")} ${t("kb.oldRelay")}` : `${dot(on ? "on" : "bad")} ${on ? t("ov.online") : t("ov.offline", ago(seen || s.t))} · ${ic("battery-full")} ${+s.battery}%${s.charging ? ic("zap") : ""}`;
       if (!on && Date.now() - (seen || s.t || 0) > 864e5) bin(deadKid(k));
     } catch (e) {
       const gone = deadKid(k, e && e.raw);
+      if (gone && gonePending(k)) return setTimeout(() => forgetGone(k), 0);
       if (el()) el().innerHTML = `${dot("bad")} ${gone ? t(k.target === OLD_RELAY ? "kb.oldRelay" : e.raw === "released" ? "kb.released" : "kb.notPaired") : t("kb.noAnswer")}`;
       if (gone) bin(true);
     }

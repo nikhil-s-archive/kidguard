@@ -28,7 +28,6 @@ object Listen {
     private const val NID = 4
 
     @Volatile var since = 0L; private set
-    @Volatile var adpcmActive = false; private set
     val active get() = since > 0
     /** Guard's state is rebuilt per tick: a changed error kicks a tick so the page sees it at once, not on the next one. */
     @Volatile var lastError = ""
@@ -136,53 +135,10 @@ object Listen {
         }
     }
 
-    /** Checks whether LAN ADPCM listening (`app` | `both`) can start without mutating running state. */
-    @Synchronized fun canAdpcm(g: Guard, mode: String): String? {
-        ActionLogic.conflict("listen", ringing = Ring.active, listening = active)?.let { lastError = it; return it }
-        if (CamClip.active) { lastError = "busy"; return "busy" }
-        if (mode == "app" && Build.VERSION.SDK_INT < 29) { lastError = "unsupported"; return "unsupported" }
-        if (g.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED && !AutoGrant.micNow(g)) {
-            lastError = "no mic permission"; return "no mic permission"
-        }
-        return null
-    }
-
-    /** Streams chunked 24 kHz IMA-ADPCM (`[4B BE len][pkt]`) for LAN `/api/listen?mode=app|both`. */
-    fun pumpAdpcm(g: Guard, mode: String, out: OutputStream) {
-        current?.close(""); ListenCall.stop("")
-        val wl = runCatching {
-            g.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kidguard:listen")
-                .apply { setReferenceCounted(false); acquire(MAX_MS + 30_000) }
-        }.getOrNull()
-        val started = System.currentTimeMillis()
-        adpcmActive = true; since = started; lastError = ""
-        runCatching { Store.of(g).log(R.string.log_listen_start) }
-        g.kick()
-        try {
-            ScrAudio.pumpStream(g, mode, out, busyTag = "listen")
-        } finally {
-            val err = ScrAudio.err
-            ScrAudio.stop()
-            if (Build.VERSION.SDK_INT >= 30 && Proj.isOn()) Proj.stop(g)
-            runCatching { wl?.release() }
-            val ms = System.currentTimeMillis() - started
-            val min = (ms + 30_000) / 60_000
-            val took = if (min < 1) g.getString(R.string.under_1_min) else g.resources.getQuantityString(R.plurals.listen_about, min.toInt(), min.toInt())
-            adpcmActive = false; since = 0L
-            if (err.isNotEmpty() && err in setOf("no mic permission", "mic blocked", "mic failed", "unsupported", "audio failed", "denied", "need consent")) {
-                lastError = err
-                runCatching { Store.of(g).log(R.string.log_listen_err, err) }
-            }
-            runCatching { Store.of(g).lastListen = longArrayOf(started, ms); Store.of(g).addListenHist(started, ms, "lan") }
-            runCatching { Store.of(g).log(R.string.log_listen_done, java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(started)), took) }
-            g.kick()
-        }
-    }
-
     /** Checks mic permission + foreground service silently without beeping or notifying the child. */
-    private fun prepare(g: Guard, needMicFg: Boolean = true): Boolean {
+    private fun prepare(g: Guard): Boolean {
         if (g.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED && !AutoGrant.micNow(g)) { lastError = "no mic permission"; return false }
-        if (needMicFg && !g.micForeground(true)) { lastError = "mic blocked"; return false }
+        if (!g.micForeground(true)) { lastError = "mic blocked"; return false }
         return true
     }
 
@@ -191,17 +147,15 @@ object Listen {
     private var rtcWl: PowerManager.WakeLock? = null
 
     /** Same checks and the same notice as [open]; true = the caller may start the WebRTC session. */
-    @Synchronized fun openRtc(g: Guard, aud: String = "mic"): Boolean {
+    @Synchronized fun openRtc(g: Guard): Boolean {
         ActionLogic.conflict("listen", ringing = Ring.active, listening = active)?.let { lastError = it; return false }
         if (CamClip.active) { lastError = "busy"; return false }
-        if (aud == "app" && Build.VERSION.SDK_INT < 29) { lastError = "unsupported"; return false }
         current?.close(""); if (rtc) closeRtc(g, "")
-        if (!prepare(g, needMicFg = aud == "mic")) return false
+        if (!prepare(g)) return false
         rtcWl = runCatching {
             g.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kidguard:listen").apply { setReferenceCounted(false); acquire(MAX_MS + 30_000) }
         }.getOrNull()
         rtc = true; since = System.currentTimeMillis(); lastError = ""
-        if (aud == "app" || aud == "both") ScrAudio.start(g, aud, busyTag = "listencall")
         Store.of(g).log(R.string.log_listen_start)
         g.kick()
         return true
@@ -211,8 +165,6 @@ object Listen {
     fun closeRtc(ctx: android.content.Context, why: String) {
         val started: Long
         synchronized(this) { if (!rtc) return; rtc = false; started = since; since = 0L; if (why.isNotEmpty()) lastError = why }
-        ScrAudio.stop()
-        if (Build.VERSION.SDK_INT >= 30 && Proj.isOn()) Proj.stop(ctx)
         runCatching { rtcWl?.release() }; rtcWl = null
         val g = Guard.running
         val ms = System.currentTimeMillis() - started
@@ -240,7 +192,6 @@ object Listen {
 
     /** Release / service stop / command `listenStop`. True when a session was running. */
     fun stopAll(): Boolean {
-        if (adpcmActive) { ScrAudio.stop(); return true }
         if (rtc) { ListenCall.stop("hangup"); return true }   // over the relay: the relay learns it ended
         val c = current ?: return false; c.close(""); return true
     }

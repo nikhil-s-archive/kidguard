@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Shared ADPCM audio capture for screen cast, listen-around, and live camera:
+ * Shared ADPCM audio capture for screen cast and live camera (one-way listen is microphone only, not this):
  * - `mode == "app"` (Android 10+ / API 29+): internal playback audio via [AudioPlaybackCaptureConfiguration] + [MediaProjection]
  *   (media, games, alarms, notifications, VoIP usages). While on an active cellular/VoIP call where Android blocks
  *   playback capture or no projection is held, falls back to concurrent mic (`VOICE_RECOGNITION` -> `MIC`) without altering `AudioManager.mode`.

@@ -398,6 +398,8 @@ function rcSync(k, expired) {
       if (x.res.startsWith("failed: pin")) pinMem = null;
     } else if (e || now - x.at > rcTtl(x.type) + 60000) x.s = "expired";
     if (x.s !== "sent") x.pin = "";
+    if ((x.type === "release" || x.type === "unpairAll") && x.s === "ok") setTimeout(() => forgetGone(x.k), 0);
+    else if ((x.type === "release" || x.type === "unpairAll") && (x.s === "fail" || x.s === "expired")) clearGonePending(x.k);
   }
 }
 // a banner line per receipt of the open kid: [tone, icon, html]; fresh answers fade after a minute, bad ones stay until closed

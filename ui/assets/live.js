@@ -190,6 +190,7 @@ function updateLive() {
   // the kid can't come back by itself (owner 2026-11-18): released on the phone, or paired with the relay killed 2026-11-17
   const relT = lan || cur.via !== "relay" ? 0 : deadKid.rel(st, lastSeen());
   const gone = lan ? "" : deadKid(cur) ? "old:" : /^gone:/.test(srvWhy) ? srvWhy : relT ? "gone:" + relT : "";
+  if (gone && gonePending(cur)) setTimeout(() => forgetGone(cur), 0);   // our queued release/unpair landed: forget this paired device
   if (gone) B.push(["bad", "unlink", gone.startsWith("old:") ? t("live.oldRelay") : +gone.slice(5) ? t("live.released", dtFull(+gone.slice(5))) : t("live.releasedN"), undefined, undefined,
     `<button type="button" class="pill" id="goneDel">${ic("trash-2")} ${t(APP ? "delete" : "forget")}</button>`]);
   else if (down) B.push(["bad", "triangle-alert", t("live.relayDown", down)]);
@@ -395,14 +396,12 @@ function audPlayer(opts = {}) {
   const stop = () => { next = 0; if (ctx) { try { ctx.close(); } catch {} ctx = null; gain = null; dest = null; } };
   return { unlock, playPcm, playPacket, setMute, stop, stream: () => dest ? dest.stream : null };
 }
-let earT = 0, earErr0 = "", earAudMode = "mic", earPl = null;
-const earHasApp = () => !(st && +st.sdk > 0 && +st.sdk < 29);
-function earAudPref() { try { return localStorage.getItem("kg_ear_aud") || "mic"; } catch { return "mic"; } }
+let earT = 0, earErr0 = "";
 function earBar() {
   let e = $("#ear");
   if (!e) {
     e = document.createElement("div"); e.id = "ear"; e.setAttribute("role", "status");
-    e.innerHTML = `<div class="ear-top"><span class="ear-ic">${ic("ear")}</span><span id="earTxt" class="sp">${t("connecting")}</span><span id="earTag" class="tag" hidden></span></div><div class="ear-act"><button id="earRec" type="button" class="rec2" hidden></button><button id="earStop" class="bad">${ic("square")} ${t("stop")}</button></div><audio id="earAudio" autoplay playsinline preload="none"></audio>`;
+    e.innerHTML = `<div class="ear-top"><span class="ear-ic">${ic("ear")}</span><span id="earTxt" class="sp">${t("connecting")}</span></div><div class="ear-act"><button id="earRec" type="button" class="rec2" hidden></button><button id="earStop" class="bad">${ic("square")} ${t("stop")}</button></div><audio id="earAudio" autoplay playsinline preload="none"></audio>`;
     document.body.appendChild(e);
     $("#earStop").onclick = () => earStop();
     $("#earRec").onclick = () => lhToggle();
@@ -418,7 +417,7 @@ function earBar() {
   }
   return e;
 }
-async function earStart(forcedAud) {
+async function earStart() {
   if (!cur || earRtc) return;
   if (CAM.on() || vc) return toast("warn|" + t("cam.busyHere"));
   if (cur.via !== "lan" && !(vcOk(cur) && RTC.canListen())) return toast("warn|" + t("ear.lanOnly"));
@@ -426,78 +425,16 @@ async function earStart(forcedAud) {
   if (!(await onlineNow.gate("ear"))) return;
   // no mic: offer the same Fix as the "N things are off" banner (self-adb grant, else the phone opens the Permissions screen)
   if (st && st.listen && st.listen.mic === false) { if (await ask(t("ear.no mic permission"), t("fp.btn"), false, "", "", null, t("ear.cant"))) cmd({ type: "fixPerms" }, t("fp.sent"), false); return; }
-  const hasApp = earHasApp();
-  let chosen = forcedAud || (hasApp && ["mic", "app", "both"].includes(earAudPref()) ? earAudPref() : "mic");
-  if (!forcedAud) {
-    const pickHtml = hasApp ? chipRow([
-      chipBtn('data-ea="mic"', `${ic("mic")} ${t("scr.a.mic")}`, chosen === "mic"),
-      chipBtn('data-ea="app"', `${ic("music")} ${t("scr.a.app")}`, chosen === "app"),
-      chipBtn('data-ea="both"', `${ic("sparkles")} ${t("scr.a.both")}`, chosen === "both"),
-    ], { id: "earAudPick", scroll: true, aria: t("scr.a.h"), style: "margin-bottom:12px" }) : "";
-    const p = ask(t("ear.ask"), t("ear.on"), false, "", pickHtml);
-    const bar = $("#earAudPick");
-    if (bar) bar.querySelectorAll("[data-ea]").forEach(x => {
-      x.onclick = () => {
-        chosen = x.dataset.ea;
-        try { localStorage.setItem("kg_ear_aud", chosen); } catch {}
-        bar.querySelectorAll("[data-ea]").forEach(b => { const on = b.dataset.ea === chosen; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
-      };
-    });
-    if (!(await p)) return;
-  }
-  earAudMode = chosen;
-  if (cur.via !== "lan") return earStartRtc(chosen);   // reached through the relay: no HTTP stream, a WebRTC session instead
+  if (!(await ask(t("ear.ask"), t("ear.on")))) return;
+  if (cur.via !== "lan") return earStartRtc();   // reached through the relay: no HTTP stream, a WebRTC session instead
   earStart.k = cur;
   const e = earBar(), au = $("#earAudio");
-  const tag = $("#earTag"); if (tag) { tag.textContent = t("scr.a." + chosen); tag.hidden = chosen === "mic"; }
   earT = 0; e.style.display = "flex"; $("#earTxt").textContent = t("connecting");
   earErr0 = st && st.listen ? st.listen.err || "" : "";   // only an error that shows up after this press is ours
   expect("listen", true, "ear1");
-  if (chosen === "app" || chosen === "both") earPlayAdpcm(`${base(cur)}/listen?mode=${chosen}&k=${encodeURIComponent(cur.token)}&t=${Date.now()}`, au);
-  else earPlay(`${base(cur)}/listen?k=${encodeURIComponent(cur.token)}&t=${Date.now()}`, au);
+  earPlay(`${base(cur)}/listen?k=${encodeURIComponent(cur.token)}&t=${Date.now()}`, au);   // one-way audio is microphone only
   clearInterval(earStart.i);
   earStart.i = setInterval(() => { if (earT) $("#earTxt").textContent = t("ear.live", fmtClock(Date.now() - earT)); }, 1000);
-}
-async function earPlayAdpcm(url, au) {
-  if (earPl) earPl.stop();
-  earPl = audPlayer({ direct: false });
-  earPl.unlock();
-  const ms = earPl.stream();
-  if (ms && au) { au.srcObject = ms; try { au.play().catch(() => {}); } catch {} }
-  const ctl = new AbortController(); earPlay.ctl = ctl; earPlay.lan = true;
-  let failed = "";
-  try {
-    const r = await fetch(url, { cache: "no-store", signal: ctl.signal });
-    if (!r.ok || !r.body) { const j = await r.json().catch(() => ({})); failed = j.error || "audio failed"; throw errOf(failed); }
-    const rd = r.body.getReader();
-    let buf = new Uint8Array(0);
-    for (;;) {
-      const { value, done } = await rd.read();
-      if (done) break;
-      if (!value || !value.length) continue;
-      const nb = new Uint8Array(buf.length + value.length); nb.set(buf); nb.set(value, buf.length); buf = nb;
-      while (buf.length >= 4) {
-        const len = ((buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3]) >>> 0;
-        if (!len || len > 65536) { buf = new Uint8Array(0); break; }
-        if (buf.length < 4 + len) break;
-        const pkt = buf.subarray(4, 4 + len); buf = buf.subarray(4 + len);
-        if (earPl.playPacket(pkt) && !earT) {
-          earT = Date.now();
-          if (ms && au && au.paused) try { au.play().catch(() => {}); } catch {}
-          lhPlaying(au);
-          const w = want.listen; if (w && w.on) { delete want.listen; liveOn.listen = true; actSt[w.id] = { s: "done", t: Date.now() }; actPaint(); }
-        }
-      }
-    }
-    if (!ctl.signal.aborted) { earStop(); toast("ok|" + t("ear.ended")); }
-  } catch {
-    if (!ctl.signal.aborted) {
-      earStop();
-      await refresh().catch(() => {});
-      const e0 = failed || (st && st.listen && st.listen.err) || "";
-      toast("err|" + t("ear.fail", e0 ? tc("ear.", e0, e0) : t("e.lost")));
-    }
-  }
 }
 // A plain <audio src> waits ~8 s before the first sound on this 32 kbit/s live stream (the browser buffers ~32 KB to
 // probe it) and then stays 8 s behind. MediaSource: we feed the bytes ourselves, first sound ~0.4 s, and playback is kept
@@ -539,7 +476,6 @@ function earPlay(url, au) {
 function earStop(msg) {
   lhEnd();   // hist.js: close the session row (+ the recording made in this page)
   clearInterval(earStart.i); earT = 0;
-  if (earPl) { earPl.stop(); earPl = null; }
   const me = earRtc; earRtc = null;   // relay session: close WebRTC, tell the relay (the phone then stops its mic and clears the notice)
   if (me) {
     if (me.c) me.c.close();
@@ -550,7 +486,6 @@ function earStop(msg) {
   if (earPlay.ctl) { earPlay.ctl.abort(); earPlay.ctl = null; }
   const au = $("#earAudio"), had = hadLan || (au && au.getAttribute("src")); if (au) { au.pause(); au.srcObject = null; au.removeAttribute("src"); au.load(); }
   if (earPlay.url) { URL.revokeObjectURL(earPlay.url); earPlay.url = ""; }
-  const tag = $("#earTag"); if (tag) tag.hidden = true;
   const e = $("#ear"); if (e) e.style.display = "none";
   // closing the player is not enough when the Wi-Fi dropped: tell the phone too, so its mic (and banner) never sticks
   if (had && earStart.k) call(earStart.k, "/cmd", "POST", { type: "listenStop" }).catch(() => {});

@@ -184,18 +184,11 @@ class Api(private val g: Guard) {
             // Nhật ký: one local day of log lines + events from the 90-day history (docs/protocol.md "Log history")
             p == "/logday" -> HistDb.day(g, r.query["day"] ?: "")?.let { Res.json(it.toString()) } ?: Res.json("""{"error":"bad day"}""", 400)
             p == "/icon" -> icon(r.query["pkg"] ?: "")
-            // LAN / Tailscale only: AAC mic stream (default), or chunked ADPCM (`mode=app|both`)
+            // LAN / Tailscale only: one-way audio is microphone only (AAC stream; any old mode=app|both is ignored)
             p == "/listen" && r.method == "GET" -> {
-                val mode = r.query["mode"]?.takeIf { it == "app" || it == "both" } ?: "mic"
-                if (mode == "mic") {
-                    val s = Listen.open(g)
-                    if (s == null) Res.json(JSONObject().put("error", Listen.lastError).toString(), if (Listen.lastError == "busy") 409 else 503)
-                    else Res(200, "audio/aac", ByteArray(0), stream = s::pump)
-                } else {
-                    val err = Listen.canAdpcm(g, mode)
-                    if (err != null) Res.json(JSONObject().put("error", err).toString(), if (err == "busy") 409 else 503)
-                    else Res(200, "application/octet-stream", ByteArray(0), mapOf("Cache-Control" to "no-store"), stream = { out -> Listen.pumpAdpcm(g, mode, out) })
-                }
+                val s = Listen.open(g)
+                if (s == null) Res.json(JSONObject().put("error", Listen.lastError).toString(), if (Listen.lastError == "busy") 409 else 503)
+                else Res(200, "audio/aac", ByteArray(0), stream = s::pump)
             }
             // WebRTC signaling without the relay (LanCall, docs/protocol.md "Call over LAN"): video call, listen, live camera
             p == "/call" && r.method == "GET" -> Res.json(LanCall.get(g, r.query).toString())

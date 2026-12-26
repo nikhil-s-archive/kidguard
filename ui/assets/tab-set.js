@@ -442,7 +442,10 @@ function setTab(b) {
     if (r && r.result === "set PIN first") toast("warn|" + t("pairT.pinFirst"));
   };
   clearInterval(pairTick.i); pairTick.i = setInterval(pairTick, 1000); pairTick();
-  $("#unpair").onclick = async () => { await cmd({ type: "unpairAll" }, undefined, [t("ask.unpairAll"), t("askOk.unpairAll"), true, t("unp.word")]); };
+  $("#unpair").onclick = async () => {
+    const k = cur, r = await cmd({ type: "unpairAll" }, undefined, [t("ask.unpairAll"), t("askOk.unpairAll"), true, t("unp.word")]);
+    if (r && r.result === "ok") forgetGone(k); else if (r && r.result === "queued") markGonePending(k);
+  };
   $("#forget").onclick = forgetKid;
   if ($("#f-tsk")) $("#f-tsk").onchange = e => { if (!edit) return; edit.tsKeep = e.target.checked; changed(); };
   if ($("#devOff")) $("#devOff").onclick = () => devOff(false);
@@ -464,7 +467,8 @@ function setTab(b) {
   if ($("#selfOpen")) $("#selfOpen").onclick = () => cmd({ type: "selfOpen", on: true }, t("sfo.sent"), [t("sfo.ask"), t("sfo.btn"), true]).then(() => [3000, 12000].forEach(ms => setTimeout(refresh, ms)));
   if ($("#selfClose")) $("#selfClose").onclick = () => cmd({ type: "selfOpen", on: false }, t("sfo.closed"), false).then(() => setTimeout(refresh, 3000));
   $("#release").onclick = async () => {
-    await cmd({ type: "release" }, t("rel.done"), [t("rel.ask"), t("rel.ok"), true, t("rel.word")]);
+    const k = cur, r = await cmd({ type: "release" }, t("rel.done"), [t("rel.ask"), t("rel.ok"), true, t("rel.word")]);
+    if (r && r.result === "ok") forgetGone(k); else if (r && r.result === "queued") markGonePending(k);
   };
 }
 

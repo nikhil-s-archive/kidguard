@@ -798,8 +798,8 @@ Steps 1-6 are identical on all four paths. `SelfSetup` omits steps 7-8 (`am star
 - Parent app: an SOS id not seen before and younger than 6 h is notified on channel `kg_sos` (high importance),
   also on the first look at a kid. The background check runs ~every 15 min; relay kids also get FCM (below, seconds).
 - **Listen around** (one way; LAN / Tailscale = the HTTP stream below, relay = WebRTC audio, see "Listen around over the relay" under "Video call"):
-  `GET /api/listen?k=<token>[&mode=mic|app|both]` -> `200 audio/aac` (ADTS, AAC-LC 16 kHz mono 32 kbit/s, ~14 MB/h) when `mode=mic` (default),
-  or chunked `[4B BE len][packet]` 24 kHz IMA-ADPCM (`ScrAudio`: internal playback or playback+mic) when `mode=app|both`, no Content-Length,
+  `GET /api/listen?k=<token>` -> `200 audio/aac` (ADTS, AAC-LC 16 kHz mono 32 kbit/s, ~14 MB/h), microphone only
+  (an old page's `mode=app|both` is ignored; internal playback audio stays a screen-cast / live-camera choice), no Content-Length,
   streamed until the client closes or 10 min pass (the page can start again). v0.9.6: a new request **replaces** a running
   session (a parent whose Wi-Fi dropped can start again at once; `busy` is no longer answered). Errors: `503 {"error": "no mic permission" | "mic blocked" | "mic failed" | "notice blocked"}` (v0.6: refused when
   the child's notifications or the `kg_listen` channel are off, so listening can never be silent). Each session is logged
@@ -846,8 +846,8 @@ when no direct path works). Flow: `docs/flows/remote.md` §2.15.
   hidden for 60 s; the kid ends it when the call screen leaves the front.
 
 ### Listen around over the relay (after 0.9.27)
-Same `/call` slot and routes with `kind: "listen"` (so a video call and a listen exclude each other: 409 `busy`; optional `aud: "mic"|"app"|"both"`). For `aud: "mic"` (default), the parent's
-offer has one `recvonly` audio m-line + the `kg` DataChannel; for `aud: "app"|"both"`, `ScrAudio` streams non-blocking `/audio` ADPCM packets over the `kg` DataChannel (mixing internal playback + mic concurrently for `"both"`). The parent page plays/records it via WebAudio.
+Same `/call` slot and routes with `kind: "listen"` (so a video call and a listen exclude each other: 409 `busy`). One-way audio is
+microphone only: the worker and the phone drop any `aud` an old page sends, and the parent's offer has one `recvonly` audio m-line + the `kg` DataChannel.
 The phone does NOT ring and nobody taps Answer: `K/remote/ListenCall.kt` runs `Listen.openRtc` first (RECORD_AUDIO grant paths
 as the LAN stream, notice-visible check, microphone foreground service, **beep + ongoing notification + log line**, state
 `listen.on/since`), then a headless WebView (`ui/listen.html` + `assets/rtc.js` from the APK, no activity, nothing on screen)

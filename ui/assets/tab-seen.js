@@ -87,7 +87,7 @@ function seenDraw() {
   if (hbox) {
     const items = live.concat(olds);
     const lb = $("#hmNotifLoad");
-    if (lb) { lb.disabled = !!s.busy; lb.innerHTML = `${ic("refresh-cw")} ${t(s.busy ? "seen.wait" : "seen.load")}`; lb.onclick = () => seenLoad(false); }
+    if (lb) { lb.disabled = !!s.busy; lb.innerHTML = ic("refresh-cw"); lb.setAttribute("aria-label", t(s.busy ? "seen.wait" : "seen.load")); lb.title = t(s.busy ? "seen.wait" : "seen.load"); lb.onclick = () => seenLoad(false); }
     hbox.innerHTML = (!w.notif.on && !items.length ? `<div class="empty">${t("seen.off")}</div>`
       : items.slice(0, 8).map(seenRow).join("") || `<div class="empty">${t("seen.liveNone")}</div>`)
       + (s.k === cur && s.err ? alertBox("bad", "triangle-alert", esc(s.err), "margin:8px 12px") : "")

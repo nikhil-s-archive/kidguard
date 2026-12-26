@@ -84,7 +84,7 @@ class LanCallLogicTest {
         val l = LanCallLogic.post(s, offer(id2, "listen").put("aud", "both"), false, "", false, 10)
         assertEquals(200, l.code)
         assertEquals("listen", l.slot!!.kind)
-        assertEquals("both", LanCallLogic.view(l.slot)!!.getString("aud"))
+        assertEquals("", l.slot!!.aud); assertTrue(!LanCallLogic.view(l.slot)!!.has("aud"))   // one-way audio: mic only, aud ignored
         val c = LanCallLogic.post(null, offer(id2, "cam").put("aud", "both"), false, "", false, 20)
         assertEquals("both", c.slot!!.aud); assertTrue(c.slot!!.snd)
         val sOff = LanCallLogic.post(null, offer(id2, "scr").put("aud", "both").put("smooth", true), false, "", false, 30).slot!!

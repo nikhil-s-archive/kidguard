@@ -49,7 +49,6 @@ object LanCallLogic {
                 if (it.q.isNotEmpty()) put("q", it.q)
                 if (it.aud.isNotEmpty()) put("aud", it.aud)
             }
-            if (it.kind == "listen" && it.aud.isNotEmpty()) put("aud", it.aud)
             if (it.kind == "scr") {
                 if (it.aud.isNotEmpty()) put("aud", it.aud)
                 if (it.smooth) put("smooth", true)
@@ -86,7 +85,7 @@ object LanCallLogic {
                 if ((c != null && c.st != "end" && (c.kind != "scr" || kind == "scr")) || busy) return Out(c, 409, JSONObject().put("error", "busy").put("by", c?.by ?: ""))
                 val aud = when (kind) {
                     "scr" -> b.optString("aud").takeIf { it == "mic" || it == "app" || it == "both" } ?: ""
-                    "listen" -> b.optString("aud").takeIf { it == "mic" || it == "app" || it == "both" } ?: ""
+                    "listen" -> ""   // one-way audio is microphone only: an old page's aud=app|both is ignored
                     "cam" -> b.optString("aud").takeIf { it == "mic" || it == "app" || it == "both" } ?: if (b.optBoolean("snd")) "mic" else ""
                     else -> ""
                 }
