@@ -280,7 +280,9 @@ Adb shell cmd notification allow_dnd $Pkg | Out-Null
 Adb shell cmd notification allow_listener "$Pkg/$Pkg.NotifDots" | Out-Null
 Adb shell appops set $Pkg SYSTEM_ALERT_WINDOW allow | Out-Null   # bank app reopen (basic mode)
 Adb shell appops set $Pkg REQUEST_INSTALL_PACKAGES allow | Out-Null   # self-update without asking (basic mode)
-Adb shell appops set $Pkg PROJECT_MEDIA allow | Out-Null   # fast MediaProjection H.264 cast with Developer options off
+Adb shell appops set $Pkg PROJECT_MEDIA allow | Out-Null   # fast cast auto-setup bundle (AutoGrant.castGrant)
+Adb shell appops set --uid $Pkg PROJECT_MEDIA allow | Out-Null   # some OEMs honor only the uid form
+Adb shell pm grant $Pkg android.permission.POST_NOTIFICATIONS | Out-Null   # casting foreground-service notice
 
 Write-Host "[5/8] Bật dịch vụ Trợ năng"
 $cur = ((Adb shell settings get secure enabled_accessibility_services) -split "`n")[0].Trim()

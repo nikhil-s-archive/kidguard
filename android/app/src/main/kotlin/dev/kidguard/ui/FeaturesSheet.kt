@@ -24,6 +24,7 @@ object FeatureCaps {
         wss = Sys.wss(ctx),
         adbNet = runCatching { DevOpts.tcpNow(ctx) }.getOrDefault(false),
         vpn = runCatching { VpnPause.vpnUp(ctx) }.getOrDefault(false),
+        cast = Proj.projectMediaAllowed(ctx), overlay = Settings.canDrawOverlays(ctx),
     )
 
     fun caps(ctx: Context, c: Caps = of(ctx)): JSONObject = JSONObject().also { o -> c.toMap().forEach { (k, v) -> o.put(k, v) } }
@@ -51,7 +52,7 @@ object FeaturesSheet {
     private val ICON = mapOf(
         "launcher" to R.drawable.li_house, "launcherLock" to R.drawable.li_lock, "debloat" to R.drawable.li_eraser,
         "limits" to R.drawable.li_timer, "block" to R.drawable.li_octagon_x, "usage" to R.drawable.li_list_checks,
-        "location" to R.drawable.li_map_pin, "screen" to R.drawable.li_eye, "remote" to R.drawable.li_link,
+        "location" to R.drawable.li_map_pin, "screen" to R.drawable.li_eye, "fastScreen" to R.drawable.li_zap, "remote" to R.drawable.li_link,
         "noUninstall" to R.drawable.li_shield, "dns" to R.drawable.li_globe, "lockLocation" to R.drawable.li_map_pin,
         "adbShell" to R.drawable.li_monitor, "autoGrant" to R.drawable.li_shield, "pcAdb" to R.drawable.li_laptop, "tailscale" to R.drawable.li_link,
     )
@@ -107,6 +108,18 @@ object FeaturesSheet {
                 open(act, *Intents.forCap(act, "home").toTypedArray())
             }
             "owner" -> tamper(act, u)
+            // fast cast (PROJECT_MEDIA): apply the auto-setup bundle now through our own adb; no paired adb -> guided setup
+            "cast" -> {
+                val app = act.applicationContext
+                Thread({
+                    val ok = runCatching { AutoGrant.castNow(app) }.getOrDefault(false)
+                    act.runOnUiThread {
+                        if (ok) { say(act, R.string.feat_cast_ok); refresh() }
+                        else if (Build.VERSION.SDK_INT >= 30) runCatching { act.startActivity(Intent(act, SelfSetupActivity::class.java).putExtra(SelfSetupActivity.EXTRA_PAIR, true)) }
+                        else guide(act, u, R.string.feat_cap_cast, R.string.feat_cast_body)
+                    }
+                }, "fix-cast").start()
+            }
             // the guided 3-step screen (live status per step), pairing only: the bare Developer options page + a code
             // notification left people lost (owner 2026-11-11: "user không biết lấy mã ở đâu")
             "adb" -> if (Build.VERSION.SDK_INT >= 30) {
@@ -193,6 +206,7 @@ object FeaturesSheet {
         for ((i, f) in feats.withIndex()) {
             if (i > 0 && f.ok && !feats[i - 1].ok) tamperCard()
             if (!Flavor.HOME && (f.id == "launcher" || f.id == "launcherLock")) continue
+            if (Flavor.HOME && f.id == "fastScreen") continue   // parental cast: not in the Home flavor
             val card = u.cardBox(14)
             val name = u.label(str(act, "ft_", f.id), 17f, u.text, true).apply {
                 setCompoundDrawablesRelative(u.badge(ICON[f.id] ?: R.drawable.li_settings, u.accent, u.tint, 36, 20, 11), null, null, null)

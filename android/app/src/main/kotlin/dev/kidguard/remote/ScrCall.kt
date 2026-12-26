@@ -75,6 +75,7 @@ object ScrCall {
                     return
                 }
                 val aud = c.optString("aud").takeIf { it == "mic" } ?: ""
+                AutoGrant.castSoon(g)   // fast-cast permissions missing: auto-setup them now for the next session
                 cur = id; offer = c; app = g.applicationContext; audMode = aud; audErr = ""
                 smooth = false
                 codec = "h264"

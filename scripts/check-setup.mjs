@@ -17,7 +17,7 @@ function grants(text) {
   const t = text.replace(/"\s*\+\s*PKG\s*\+\s*"/g, "P").replace(/\$\{?PKG\}?|\$Pkg/g, "P");
   const out = new Set();
   for (const m of t.matchAll(/pm grant P (android\.permission\.[A-Z_]+)/g)) out.add("grant " + m[1]);
-  for (const m of t.matchAll(/appops set P ([A-Z_]+) allow/g)) out.add("appops " + m[1]);
+  for (const m of t.matchAll(/appops set (--uid )?P ([A-Z_]+) allow/g)) out.add("appops " + (m[1] ? "--uid " : "") + m[2]);
   for (const m of t.matchAll(/cmd notification (allow_[a-z]+)/g)) out.add("notification " + m[1]);
   return out;
 }

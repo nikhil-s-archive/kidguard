@@ -469,7 +469,10 @@ object SelfSetup {
         runCatching { sh("pm grant $PKG android.permission.RECORD_AUDIO"); sh("appops set $PKG RECORD_AUDIO allow") }   // "listen" after an SOS: never ask the child then
         if (!Flavor.HOME) runCatching { sh("pm grant $PKG android.permission.READ_CALL_LOG"); sh("pm grant $PKG android.permission.READ_CONTACTS") }   // Calls card: recent calls + unknown caller
         runCatching { sh("appops set $PKG REQUEST_INSTALL_PACKAGES allow") }   // self-update without asking (basic mode)
-        runCatching { sh("appops set $PKG PROJECT_MEDIA allow") }   // fast MediaProjection H.264 cast with Developer options off (Proj)
+        // fast cast auto-setup bundle (AutoGrant.castGrant): PROJECT_MEDIA package + uid, casting notice permission
+        runCatching { sh("appops set $PKG PROJECT_MEDIA allow") }
+        runCatching { sh("appops set --uid $PKG PROJECT_MEDIA allow") }
+        runCatching { sh("pm grant $PKG android.permission.POST_NOTIFICATIONS") }
     }
 
     /** Adds our service to enabled_accessibility_services and turns accessibility on. Returns the error text, or null when both writes went through. */

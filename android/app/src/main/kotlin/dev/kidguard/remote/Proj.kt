@@ -98,10 +98,16 @@ object Proj {
         return isOn()
     }
 
-    /** Release: hand PROJECT_MEDIA back to the system default through our own adb when we still have it. */
+    /** Release: hand the fast-cast grants (PROJECT_MEDIA package + uid, overlay) back to the system default. */
     fun releaseGrant(ctx: Context) {
-        if (!projectMediaAllowed(ctx) || !SelfAdb.hasKey(ctx)) return
-        runCatching { SelfAdb.run(ctx.applicationContext, "appops set ${ctx.packageName} PROJECT_MEDIA default") }
+        if (!SelfAdb.hasKey(ctx)) return
+        val p = ctx.packageName
+        val cmds = buildList {
+            if (projectMediaAllowed(ctx)) { add("appops set $p PROJECT_MEDIA default"); add("appops set --uid $p PROJECT_MEDIA default") }
+            if (android.provider.Settings.canDrawOverlays(ctx)) add("appops set $p SYSTEM_ALERT_WINDOW default")
+        }
+        if (cmds.isEmpty()) return
+        runCatching { SelfAdb.run(ctx.applicationContext, cmds.joinToString("; ")) }
             .onFailure { Log.w("KidGuard", "project media release", it) }
     }
 

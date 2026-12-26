@@ -64,8 +64,15 @@ class FeaturesTest {
         assertTrue(Features.TABLE.flatMap { it.second }.flatten().all { it in Features.CAPS })
         assertTrue(Features.PAUSES.values.flatten().all { it in Features.CAPS })
         // without() must know every cap (a new Caps field forgotten there would never be taken away)
-        val all = Caps(true, true, true, true, true, true, true, true, true, true, true, true, true)
+        val all = Caps(true, true, true, true, true, true, true, true, true, true, true, true, true, true, true)
         assertTrue(all.without(Features.CAPS).toMap().values.none { it })
+    }
+
+    @Test fun fastScreenNeedsCastBundleOrAdb() {
+        assertFalse(f(Caps(acc = true), "fastScreen").ok)
+        assertTrue(f(Caps(cast = true, overlay = true, battery = true, notify = true), "fastScreen").ok)
+        assertTrue(f(Caps(adb = true), "fastScreen").ok)   // self-adb screenrecord fallback
+        assertEquals(listOf("cast"), f(Caps(overlay = true, battery = true, notify = true), "fastScreen").missing)
     }
 
     /** The bank-app popup lists Features.lost(): every pause kind needs a row in PAUSES. */

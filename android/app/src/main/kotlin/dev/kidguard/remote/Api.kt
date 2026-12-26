@@ -149,6 +149,7 @@ class Api(private val g: Guard) {
                 else Res(200, if (webp) "image/webp" else "image/jpeg", f.jpeg, mapOf("X-KG-W" to f.w.toString(), "X-KG-H" to f.h.toString()))
             }
             p == "/mjpeg" && r.method == "GET" -> {
+                AutoGrant.castSoon(g)   // LAN cast starting: auto-setup fast-cast permissions for the P2P H.264 path
                 val maxSide = (r.query["max"]?.toIntOrNull() ?: 720).coerceIn(320, 1600)
                 val q = (r.query["q"]?.toIntOrNull() ?: 66).coerceIn(20, 90)
                 val maxBytes = (r.query["cap"]?.toIntOrNull() ?: 0).coerceIn(0, 512_000)

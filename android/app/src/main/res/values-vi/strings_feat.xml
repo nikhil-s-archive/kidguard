@@ -39,6 +39,11 @@
     <string name="ft_location_d">Ghi vị trí máy và vùng an toàn.</string>
     <string name="ft_screen">Xem và điều khiển màn hình</string>
     <string name="ft_screen_d">Bố mẹ xem màn hình từ xa (Android 11 trở lên).</string>
+    <string name="ft_fastScreen">Chiếu màn hình nhanh (nhiều FPS)</string>
+    <string name="ft_fastScreen_d">Quyền chiếu màn hình được tự cài để xem mượt 15-30 FPS, không cần chạm trên máy này mỗi lần.</string>
+    <string name="feat_cap_cast">quyền chiếu màn hình nhanh</string>
+    <string name="feat_cast_ok">Đã cài chiếu màn hình nhanh.</string>
+    <string name="feat_cast_body">Android chỉ cho quyền này qua adb: chạy cài đặt một lần từ máy tính (scripts/setup.sh). Sau đó chiếu màn hình nhanh, không cần chạm trên máy này.</string>
     <string name="ft_remote">Bố mẹ quản lý từ xa</string>
     <string name="ft_remote_d">Trang web bố mẹ qua Wi-Fi, Tailscale, relay, hoặc bot Telegram.</string>
     <string name="ft_noUninstall">Chống gỡ KidGuard</string>

@@ -31,7 +31,7 @@ object FixPerms {
 
     @Volatile var pendingFix: String? = null
 
-    /** Ids in display order: restricted (Android 13+) admin acc (basic mode only) usage listener location notify battery overlay mic calls cam sms. Empty = all fine. */
+    /** Ids in display order: restricted (Android 13+) admin acc (basic mode only) usage listener location notify battery cast overlay mic calls cam sms. Empty = all fine. */
     fun missing(ctx: Context): List<String> {
         if (Flavor.HOME) return emptyList()
         val owner = Policy.isOwner(ctx)
@@ -44,7 +44,10 @@ object FixPerms {
             if (!Basic.locationOk(ctx)) add("location")
             if (!Basic.notifyOk(ctx)) add("notify")
             if (!Basic.batteryOk(ctx)) add("battery")
-            if (!owner && !AccPause.canReopen(ctx) && Store.of(ctx).rules.accPause.isNotEmpty()) add("overlay")
+            // fast screen cast (15-30 FPS H.264): PROJECT_MEDIA auto-setup bundle (AutoGrant.castGrant); Fix grants it
+            // over self-adb, or opens the guided on-phone setup when adb was never paired
+            if (!Proj.projectMediaAllowed(ctx)) add("cast")
+            if (!owner && !AccPause.canReopen(ctx) && (Store.of(ctx).rules.accPause.isNotEmpty() || !Proj.projectMediaAllowed(ctx))) add("overlay")
             // "listen around" / Telegram recording: without it the parent had no way to get it back from the page (owner 2026-11-16)
             if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) add("mic")
             // Calls card (recent calls, "unknown caller"): basic mode had no way to ask for these (owner 2026-11-17)
@@ -133,8 +136,9 @@ object FixPerms {
         if (id == "location" && has(ctx, Manifest.permission.ACCESS_FINE_LOCATION))
             return Intent(ctx, MainActivity::class.java).putExtra(EXTRA_ASK_PERM, "location_bg")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        // admin: its screen refuses a new task (a PendingIntent always is one), so MainActivity opens it from its own task
-        if (runtime(ctx, id) != null || id == "admin") return Intent(ctx, MainActivity::class.java).putExtra(EXTRA_ASK_PERM, id)
+        // admin: its screen refuses a new task (a PendingIntent always is one), so MainActivity opens it from its own task;
+        // cast: MainActivity opens the guided on-phone setup (pairing Wireless debugging auto-grants the cast bundle)
+        if (runtime(ctx, id) != null || id == "admin" || id == "cast") return Intent(ctx, MainActivity::class.java).putExtra(EXTRA_ASK_PERM, id)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         // a PendingIntent can't fall back: the first screen this phone has (usage: the plain list when no per-app page)
         return (Intents.firstUsable(ctx, Intents.forCap(ctx, id)) ?: Intents.appDetails(ctx)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -843,7 +843,7 @@ class MainActivity : Activity() {
     private fun handleAskPerm(id: String) {
         val st = Store.of(this)
         when (id) {
-            FixPerms.ADB_ASK -> FixPerms.openAdb(this)
+            FixPerms.ADB_ASK, "cast" -> FixPerms.openAdb(this)   // cast: guided setup pairing auto-grants the fast-cast bundle
             "admin" -> SelfGate.run(this, ui2) { Intents.startFirst(this, *Intents.forCap(this, id).toTypedArray()) }
             "restricted" -> SelfGate.run(this, ui2) { runCatching { startActivity(Acc.appInfo(this)) } }
             "location_bg" -> if (android.os.Build.VERSION.SDK_INT >= 29) {

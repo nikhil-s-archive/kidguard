@@ -18,11 +18,13 @@ data class Caps(
     val wss: Boolean = false,        // WRITE_SECURE_SETTINGS granted (pm grant at setup; survives Developer options being turned off)
     val adbNet: Boolean = false,     // adb listens on the network (port 5555: `adb connect <ip>:5555`, also our own adb on mobile data)
     val vpn: Boolean = false,        // a VPN (Tailscale) is up: the parent page / adb reach the phone over it
+    val cast: Boolean = false,       // PROJECT_MEDIA granted: fast MediaProjection H.264 cast, no consent dialog
+    val overlay: Boolean = false,    // display over other apps: background start for the projection activity/service
 ) {
     fun has(cap: String): Boolean = when (cap) {
         "owner" -> owner; "admin" -> admin; "acc" -> acc; "usage" -> usage; "location" -> location
         "notify" -> notify; "battery" -> battery; "home" -> home; "adb" -> adb; "paired" -> paired; "wss" -> wss
-        "adbNet" -> adbNet; "vpn" -> vpn
+        "adbNet" -> adbNet; "vpn" -> vpn; "cast" -> cast; "overlay" -> overlay
         else -> false
     }
     /** The same phone with [caps] gone (what a pause turns off: [Features.PAUSES]). */
@@ -30,14 +32,15 @@ data class Caps(
         owner = owner && "owner" !in caps, admin = admin && "admin" !in caps, acc = acc && "acc" !in caps, usage = usage && "usage" !in caps,
         location = location && "location" !in caps, notify = notify && "notify" !in caps, battery = battery && "battery" !in caps,
         home = home && "home" !in caps, adb = adb && "adb" !in caps, paired = paired && "paired" !in caps, wss = wss && "wss" !in caps,
-        adbNet = adbNet && "adbNet" !in caps, vpn = vpn && "vpn" !in caps)
+        adbNet = adbNet && "adbNet" !in caps, vpn = vpn && "vpn" !in caps, cast = cast && "cast" !in caps,
+        overlay = overlay && "overlay" !in caps)
     fun toMap(): Map<String, Boolean> = Features.CAPS.associateWith { has(it) }
 }
 
 data class Feature(val id: String, val ok: Boolean, val missing: List<String>)
 
 object Features {
-    val CAPS = listOf("owner", "admin", "acc", "usage", "location", "notify", "battery", "home", "adb", "paired", "wss", "adbNet", "vpn")
+    val CAPS = listOf("owner", "admin", "acc", "usage", "location", "notify", "battery", "home", "adb", "paired", "wss", "adbNet", "vpn", "cast", "overlay")
 
     /** id -> alternatives; one alternative with every cap granted makes the feature usable. Order = display order. */
     val TABLE: List<Pair<String, List<List<String>>>> = listOf(
@@ -51,6 +54,8 @@ object Features {
         "usage" to listOf(listOf("usage")),
         "location" to listOf(listOf("location")),
         "screen" to listOf(listOf("acc")),
+        // fast cast: MediaProjection H.264 bundle auto-granted at setup (AutoGrant.castGrant), or self-adb screenrecord
+        "fastScreen" to listOf(listOf("cast", "overlay", "battery", "notify"), listOf("adb")),
         "remote" to listOf(listOf("paired")),
         "noUninstall" to listOf(listOf("owner"), listOf("admin")),
         // owner: DPM; basic: raw Settings writes, which only need WRITE_SECURE_SETTINGS (no live adb, works with Developer options off)
@@ -88,7 +93,7 @@ object Features {
      * access, battery, location, notifications, mic, installs by itself, so the parent can fix the rest from the page), then
      * the taps adb can't do (admin, accessibility), then the rest. Working features after, same order.
      */
-    val PRIORITY = listOf("remote", "autoGrant", "noUninstall", "block", "limits", "usage", "location", "screen", "launcherLock",
+    val PRIORITY = listOf("remote", "autoGrant", "noUninstall", "block", "limits", "usage", "location", "screen", "fastScreen", "launcherLock",
         "launcher", "adbShell", "dns", "lockLocation", "debloat", "pcAdb", "tailscale")
     fun byPriority(list: List<Feature>): List<Feature> =
         list.sortedWith(compareBy<Feature> { it.ok }.thenBy { PRIORITY.indexOf(it.id).let { i -> if (i < 0) PRIORITY.size else i } })

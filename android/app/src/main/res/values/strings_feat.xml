@@ -39,6 +39,11 @@
     <string name="ft_location_d">Track the phone and safe zones.</string>
     <string name="ft_screen">Screen view and control</string>
     <string name="ft_screen_d">Parents view the screen remotely (Android 11 and up).</string>
+    <string name="ft_fastScreen">Fast screen cast (more FPS)</string>
+    <string name="ft_fastScreen_d">Screen cast permissions are set up automatically for smooth 15-30 FPS video, with no tap on this phone each time.</string>
+    <string name="feat_cap_cast">fast screen cast permission</string>
+    <string name="feat_cast_ok">Fast screen cast is set up.</string>
+    <string name="feat_cast_body">Android gives this permission only through adb: run the setup once from a computer (scripts/setup.sh). After that, screen cast is fast with no tap on this phone.</string>
     <string name="ft_remote">Remote parent control</string>
     <string name="ft_remote_d">Parent page over Wi-Fi, Tailscale or the relay, or a Telegram bot.</string>
     <string name="ft_noUninstall">Uninstall protection</string>

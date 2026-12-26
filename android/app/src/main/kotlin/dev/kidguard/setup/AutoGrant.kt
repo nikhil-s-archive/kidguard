@@ -14,6 +14,7 @@ import android.util.Log
 object AutoGrant {
     private const val EVERY_MS = 30 * 60_000L
     @Volatile private var lastTry = 0L
+    @Volatile private var lastCastTry = 0L
     @Volatile private var running = false
     @Volatile var left = 0          // missing permissions at the last tick (state `autoGrant.left`)
     @Volatile var lastAt = 0L       // last real attempt
@@ -36,17 +37,13 @@ object AutoGrant {
             if (!Policy.isOwner(ctx) && !Basic.adminActive(ctx)) add("dpm set-active-admin --user current ${Policy.admin(ctx).flattenToShortString()}")
             if (!Usage.granted(ctx)) add("appops set $p GET_USAGE_STATS allow")
             if (!NotifDots.granted(ctx, fresh = true)) add("cmd notification allow_listener $p/$p.NotifDots")
-            if (!Basic.batteryOk(ctx)) add("dumpsys deviceidle whitelist +$p")
-            // "Background restricted" (Settings > Battery > Restrict) stops jobs + alarms even when whitelisted
-            if (Build.VERSION.SDK_INT >= 28 && runCatching { ctx.getSystemService(android.app.ActivityManager::class.java).isBackgroundRestricted }.getOrDefault(false))
-                add("cmd appops set $p RUN_ANY_IN_BACKGROUND allow")
+            addAll(castGrant(ctx))   // fast screen cast bundle: PROJECT_MEDIA + overlay + notifications + battery/background
             // Tailscale too, once the parent uses it (else it goes quiet in Doze: Ts.dozeHit)
             if ((Store.of(ctx).tsWanted || Store.of(ctx).rules.tsKeep) && Ts.dozeHit(ctx)) add("dumpsys deviceidle whitelist +${TsLogic.PKG}")
             if (!Basic.locationOk(ctx)) {
                 add("pm grant $p android.permission.ACCESS_FINE_LOCATION"); add("pm grant $p android.permission.ACCESS_COARSE_LOCATION")
                 if (Build.VERSION.SDK_INT >= 29) add("pm grant $p android.permission.ACCESS_BACKGROUND_LOCATION")
             }
-            if (!Basic.notifyOk(ctx)) add("pm grant $p android.permission.POST_NOTIFICATIONS")
             // "listen around" (SOS) must work at once: a child in trouble can't be asked to allow the mic (owner, 2026-11-15). Same list as Policy.apply.
             addAll(micGrant(ctx))
             if ((Store.of(ctx).rules.pinShot || Store.of(ctx).baseRules.watch.cam) && ctx.checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -55,9 +52,53 @@ object AutoGrant {
             addAll(Calls.shellNeeds(ctx))   // call screening: contacts + call log + the CALL_SCREENING role
             // self-update without the child (Update.installQuiet); the setup steps grant it too
             if (!ctx.packageManager.canRequestPackageInstalls()) add("appops set $p REQUEST_INSTALL_PACKAGES allow")
-            // fast screen cast without Developer options (Proj): phones set up before this grant get it here, once
-            if (!Proj.projectMediaAllowed(ctx)) add("appops set $p PROJECT_MEDIA allow")
         }
+    }
+
+    /**
+     * Fast screen cast auto-setup (owner 2026-12-26): every grant the 15-30 FPS MediaProjection path needs, as one
+     * bundle the setup paths and this self-heal both apply. PROJECT_MEDIA is set for the package and the uid (some
+     * OEMs honor only one form); SYSTEM_ALERT_WINDOW lets the projection activity / foreground service start from
+     * the background; notifications + battery/background keep the casting service alive. Empty = already set up.
+     */
+    fun castGrant(ctx: Context): List<String> {
+        val p = ctx.packageName
+        return buildList {
+            if (!Proj.projectMediaAllowed(ctx)) {
+                add("appops set $p PROJECT_MEDIA allow")
+                add("appops set --uid $p PROJECT_MEDIA allow")
+            }
+            if (!android.provider.Settings.canDrawOverlays(ctx)) add("appops set $p SYSTEM_ALERT_WINDOW allow")
+            if (!Basic.notifyOk(ctx)) add("pm grant $p android.permission.POST_NOTIFICATIONS")
+            if (!Basic.batteryOk(ctx)) add("dumpsys deviceidle whitelist +$p")
+            // "Background restricted" (Settings > Battery > Restrict) stops jobs + alarms even when whitelisted
+            if (Build.VERSION.SDK_INT >= 28 && runCatching { ctx.getSystemService(android.app.ActivityManager::class.java).isBackgroundRestricted }.getOrDefault(false))
+                add("cmd appops set $p RUN_ANY_IN_BACKGROUND allow")
+        }
+    }
+
+    /** True when the fast-cast bundle is fully granted (MediaProjection H.264 can start with no dialog). */
+    fun castReady(ctx: Context): Boolean = castGrant(ctx).isEmpty()
+
+    /**
+     * A screen-cast session just started and the fast path is not set up: repair it now instead of waiting for the
+     * 30 min tick (throttled, background: the current session keeps its fallback, the next one gets H.264).
+     */
+    fun castSoon(ctx: Context) {
+        if (Flavor.HOME || running || SelfSetup.running) return
+        val now = System.currentTimeMillis()
+        if (now - lastCastTry < 10 * 60_000L || castReady(ctx)) return
+        lastCastTry = now
+        soon(); Guard.running?.kick()
+    }
+
+    /** Right now, on this thread (Features sheet "fast screen cast" fix): apply the cast bundle through our own adb. */
+    fun castNow(ctx: Context): Boolean {
+        val cmds = castGrant(ctx)
+        if (cmds.isEmpty()) return true
+        if (Flavor.HOME || !SelfAdb.hasKey(ctx) || !SelfAdb.canOpen(ctx) && !SelfAdb.ready(ctx)) return false
+        runCatching { SelfAdb.run(ctx.applicationContext, cmds.joinToString("; ")) }.onFailure { Log.w("KidGuard", "cast grant", it) }
+        return castReady(ctx)
     }
 
     /** Shell commands that give KidGuard the mic (runtime permission + HyperOS/MIUI-style app op), empty when it has it. */

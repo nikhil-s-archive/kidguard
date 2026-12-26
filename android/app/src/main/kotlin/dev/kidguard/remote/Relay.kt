@@ -368,6 +368,7 @@ class Relay(private val g: Guard) {
 
     private fun startLive(base: String, rid: String, token: String) {
         if (!liveOn.compareAndSet(false, true)) return
+        AutoGrant.castSoon(g)   // fast-cast permissions missing: auto-setup them now for the next session
         Thread({
             try { liveLoop(base, rid, token) } catch (e: Throwable) { Log.w("KidGuard", "live", e) }
             finally { liveOn.set(false) }
