@@ -56,7 +56,7 @@ class SelfAdbManager(ctx: Context) : AbsAdbConnectionManager() {
             c = cf.inputStream().use { CertificateFactory.getInstance("X.509").generateCertificate(it) }
         }
         if (k == null || c == null) {
-            val kp = KeyPairGenerator.getInstance("RSA").apply { initialize(2048, SecureRandom.getInstance("SHA1PRNG")) }.generateKeyPair()
+            val kp = KeyPairGenerator.getInstance("RSA").apply { initialize(2048, SecureRandom()) }.generateKeyPair()
             val alg = "SHA512withRSA"
             val name = X500Name("CN=KidGuard")
             val from = Date(); val to = Date(System.currentTimeMillis() + 365L * 86400_000)
@@ -85,14 +85,14 @@ class SelfAdbManager(ctx: Context) : AbsAdbConnectionManager() {
 
 /** Finds the local adbd's pairing / connect port through mDNS. [port] is 0 until seen. */
 class AdbPortFinder(ctx: Context, private val type: String) {
-    private val nsd = ctx.applicationContext.getSystemService(NsdManager::class.java)
+    private val nsd = runCatching { ctx.applicationContext.getSystemService(NsdManager::class.java) }.getOrNull()
     @Volatile var port = 0
     private var service: String? = null
     private var active = false
     private val ui = Handler(Looper.getMainLooper())
 
     private val listener = object : NsdManager.DiscoveryListener {
-        override fun onStartDiscoveryFailed(t: String?, e: Int) { Log.w(TAG, "$type start failed $e") }
+        override fun onStartDiscoveryFailed(t: String?, e: Int) { Log.w(TAG, "$type start failed $e"); active = false }
         override fun onStopDiscoveryFailed(t: String?, e: Int) {}
         override fun onDiscoveryStarted(t: String?) {}
         override fun onDiscoveryStopped(t: String?) {}
@@ -102,8 +102,9 @@ class AdbPortFinder(ctx: Context, private val type: String) {
 
     @Suppress("DEPRECATION")
     private fun resolve(s: NsdServiceInfo, tries: Int) {
+        val mgr = nsd ?: return
         runCatching {
-            nsd.resolveService(s, object : NsdManager.ResolveListener {
+            mgr.resolveService(s, object : NsdManager.ResolveListener {
                 override fun onResolveFailed(i: NsdServiceInfo?, e: Int) { if (active && tries < 5) ui.postDelayed({ resolve(s, tries + 1) }, 400) }
                 override fun onServiceResolved(i: NsdServiceInfo) {
                     // other phones on the Wi-Fi advertise too: only take the one on this device
@@ -113,8 +114,8 @@ class AdbPortFinder(ctx: Context, private val type: String) {
         }
     }
 
-    fun start() { if (active) return; active = true; runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener) } }
-    fun stop() { if (!active) return; active = false; port = 0; runCatching { nsd.stopServiceDiscovery(listener) } }
+    fun start() { if (active) return; val mgr = nsd ?: return; active = true; runCatching { mgr.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener) }.onFailure { active = false; Log.w(TAG, "$type discover", it) } }
+    fun stop() { if (!active) return; active = false; port = 0; runCatching { nsd?.stopServiceDiscovery(listener) } }
 
     private fun isLocal(a: InetAddress?): Boolean {
         if (a == null) return false
@@ -330,7 +331,7 @@ object SelfSetup {
             Log.i(AdbPortFinder.TAG, "stream open")
             // the library throws "Stream closed" at the end of the output instead of returning -1
             val finished = java.util.concurrent.atomic.AtomicBoolean(false)
-            Thread { Thread.sleep(25000); if (!finished.get()) runCatching { s.close() } }.apply { isDaemon = true }.start()   // never hang forever
+            Thread { runCatching { Thread.sleep(25000) }; if (!finished.get()) runCatching { s.close() } }.apply { isDaemon = true }.start()   // never hang forever
             val input = s.openInputStream(); val bo = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
             try { while (true) { val n = input.read(buf); if (n < 0) break; bo.write(buf, 0, n) } } catch (_: java.io.IOException) { }
             finished.set(true); runCatching { s.close() }
@@ -628,15 +629,18 @@ object SelfSetup {
 
     private fun base(ctx: Context) = Notification.Builder(ctx, CH).setSmallIcon(R.drawable.ic_key).setOnlyAlertOnce(true)
 
-    /** Shows "Nhập mã ghép" with an inline reply field. */
+    /** Shows "Nhập mã ghép" with an inline reply field. Guarded so a blocked/restricted notification never crashes setup. */
     fun askCodeNotification(ctx: Context) {
-        val pi = PendingIntent.getBroadcast(ctx, 1, Intent(ctx, PairCodeReceiver::class.java).setAction(ACTION_CODE).setPackage(ctx.packageName),
-            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val ri = RemoteInput.Builder(KEY_CODE).setLabel(ctx.getString(R.string.ss_code_label)).build()
-        val act = Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_key), ctx.getString(R.string.ss_code_action), pi).addRemoteInput(ri).build()
-        nm(ctx).notify(NID, base(ctx).setContentTitle(ctx.getString(R.string.ss_code_title))
-            .setContentText(ctx.getString(R.string.ss_code_text))
-            .setAutoCancel(false).setOngoing(true).addAction(act).build())
+        if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        runCatching {
+            val pi = PendingIntent.getBroadcast(ctx, 1, Intent(ctx, PairCodeReceiver::class.java).setAction(ACTION_CODE).setPackage(ctx.packageName),
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val ri = RemoteInput.Builder(KEY_CODE).setLabel(ctx.getString(R.string.ss_code_label)).build()
+            val act = Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_key), ctx.getString(R.string.ss_code_action), pi).addRemoteInput(ri).build()
+            nm(ctx).notify(NID, base(ctx).setContentTitle(ctx.getString(R.string.ss_code_title))
+                .setContentText(ctx.getString(R.string.ss_code_text))
+                .setAutoCancel(false).setOngoing(true).addAction(act).build())
+        }.onFailure { Log.w(AdbPortFinder.TAG, "code notification", it) }
     }
 
     private fun notifyProgress(ctx: Context, text: String?) {

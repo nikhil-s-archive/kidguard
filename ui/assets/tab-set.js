@@ -367,8 +367,8 @@ function setTab(b) {
     toast((r && r.result === "queued" ? "send|" : "ok|") + t(r && r.result === "queued" ? "dev.queued" : "dev.unpaired", nm));
     if (k !== cur) return;
     if (!self && d.name !== "relay" && k.via === "lan" && k.relay && st.relay) relayRenew(k, nm);   // the relay link is shared by every parent: offer a new one
-    if (self) {   // this browser's token is gone: back to pairing, never a dead page
-      gen++; clearInterval(timer); screenStop(); earStop(); cur = null; kids = kids.filter(o => o !== k); save(kids); navDown(0); return setTimeout(boot, 800);
+    if (self) {   // this browser's token is gone: remove cleanly and go back to pairing / list
+      gen++; return forgetGone(k);
     }
     st.devices = st.devices.filter(o => o !== d); lastSig = ""; render();
   });
@@ -444,7 +444,7 @@ function setTab(b) {
   clearInterval(pairTick.i); pairTick.i = setInterval(pairTick, 1000); pairTick();
   $("#unpair").onclick = async () => {
     const k = cur, r = await cmd({ type: "unpairAll" }, undefined, [t("ask.unpairAll"), t("askOk.unpairAll"), true, t("unp.word")]);
-    if (r && r.result === "ok") forgetGone(k); else if (r && r.result === "queued") markGonePending(k);
+    if (r && (r.result === "ok" || r.result === "queued")) forgetGone(k);
   };
   $("#forget").onclick = forgetKid;
   if ($("#f-tsk")) $("#f-tsk").onchange = e => { if (!edit) return; edit.tsKeep = e.target.checked; changed(); };
@@ -468,7 +468,7 @@ function setTab(b) {
   if ($("#selfClose")) $("#selfClose").onclick = () => cmd({ type: "selfOpen", on: false }, t("sfo.closed"), false).then(() => setTimeout(refresh, 3000));
   $("#release").onclick = async () => {
     const k = cur, r = await cmd({ type: "release" }, t("rel.done"), [t("rel.ask"), t("rel.ok"), true, t("rel.word")]);
-    if (r && r.result === "ok") forgetGone(k); else if (r && r.result === "queued") markGonePending(k);
+    if (r && (r.result === "ok" || r.result === "queued")) forgetGone(k);
   };
 }
 

@@ -127,7 +127,7 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
                 } else out += Step(s(c, R.string.basic_loc_bg), s(c, R.string.basic_loc_bg_d), false, id = "loc_bg") {
                     host?.let {
                         if (Build.VERSION.SDK_INT >= 30) it.openOwn(Intents.appDetails(c))
-                        it.act.requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 42)
+                        else runCatching { it.act.requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 42) }
                     }
                 }
                 if (Build.VERSION.SDK_INT >= 33) out += Step(s(c, R.string.basic_notif), s(c, R.string.basic_notif_d), Basic.notifyOk(c), id = "notif") {
@@ -192,7 +192,7 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
         val silent = p.getBoolean(perms[0], false) && perms.none { act.shouldShowRequestPermissionRationale(it) }
         if (silent) return open(Intents.appDetails(act))
         p.edit().putBoolean(perms[0], true).apply()
-        act.requestPermissions(perms, code)
+        runCatching { act.requestPermissions(perms, code) }
     }
     private fun steps(): List<Step> = stepsFor(act, this)
 
@@ -233,15 +233,17 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
     }
 
     private fun restrictedCheck(c: Context, go: () -> Unit) {
-        if (Build.VERSION.SDK_INT >= 33 && Acc.restricted(c)) {
-            Modal(act, ui).show(
-                R.drawable.li_shield, Modal.Tone.WARN,
-                act.getString(R.string.acc_restricted_push_t),
-                act.getString(R.string.acc_restricted_push_b),
-                ok = act.getString(R.string.acc_restricted_open),
-                cancel = act.getString(R.string.acc_restricted_try),
-                onCancel = { go() },
-            ) { openRestricted(); true }
+        if (Build.VERSION.SDK_INT >= 33 && Acc.restricted(c) && !act.isFinishing && !act.isDestroyed) {
+            runCatching {
+                Modal(act, ui).show(
+                    R.drawable.li_shield, Modal.Tone.WARN,
+                    act.getString(R.string.acc_restricted_push_t),
+                    act.getString(R.string.acc_restricted_push_b),
+                    ok = act.getString(R.string.acc_restricted_open),
+                    cancel = act.getString(R.string.acc_restricted_try),
+                    onCancel = { go() },
+                ) { openRestricted(); true }
+            }.onFailure { go() }
         } else go()
     }
 
@@ -257,11 +259,12 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
 
     /** Called from MainActivity.onResume: advances guided permission push if the previous step is now done, or prompts once on initial launch. */
     fun onResumeCheck() {
+        if (act.isFinishing || act.isDestroyed) return
         if (chooserPending() || isComplete(act)) { pushMode = false; pushedStepId = null; return }
         if (pushMode && pushedStepId != null) {
             val prev = steps().firstOrNull { it.id == pushedStepId }
             if (prev == null || prev.done) {
-                pushNext()
+                act.window?.decorView?.post { if (!act.isFinishing && !act.isDestroyed && pushMode) pushNext() }
             } else {
                 pushMode = false
                 pushedStepId = null
@@ -271,13 +274,18 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
         if (!autoPrompted) {
             autoPrompted = true
             if (Build.VERSION.SDK_INT >= 33 && Acc.restricted(act)) {
-                Modal(act, ui).show(
-                    R.drawable.li_shield, Modal.Tone.WARN,
-                    act.getString(R.string.acc_restricted_push_t),
-                    act.getString(R.string.acc_restricted_push_b),
-                    ok = act.getString(R.string.acc_restricted_open),
-                    cancel = act.getString(R.string.cancel),
-                ) { pushMode = true; pushedStepId = "restricted"; openRestricted(); true }
+                act.window?.decorView?.post {
+                    if (act.isFinishing || act.isDestroyed) return@post
+                    runCatching {
+                        Modal(act, ui).show(
+                            R.drawable.li_shield, Modal.Tone.WARN,
+                            act.getString(R.string.acc_restricted_push_t),
+                            act.getString(R.string.acc_restricted_push_b),
+                            ok = act.getString(R.string.acc_restricted_open),
+                            cancel = act.getString(R.string.cancel),
+                        ) { pushMode = true; pushedStepId = "restricted"; openRestricted(); true }
+                    }
+                }
             }
         }
     }

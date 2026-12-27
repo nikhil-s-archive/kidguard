@@ -221,6 +221,7 @@ class SelfSetupActivity : Activity() {
     }
 
     private fun tick() {
+        if (isFinishing || isDestroyed) return
         stepMarks()
         val pp = SelfSetup.pairingPort; val cp = SelfSetup.connectPort
         portInfo.text = (if (pp > 0) getString(R.string.ssa_pair_seen, pp) else getString(R.string.ssa_pair_none)) + " " +
@@ -244,7 +245,7 @@ class SelfSetupActivity : Activity() {
             SelfSetup.done = false
             // the parent is holding the phone: show the pairing code + QR on the next screen for 10 minutes (A4.1)
             if (!pairMode && !Store.of(this).everPaired) Store.of(this).codeRevealUntil = System.currentTimeMillis() + 10 * 60_000L
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK))
+            runCatching { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)) }
             finish(); return
         }
         ui.postDelayed(::tick, 1000)

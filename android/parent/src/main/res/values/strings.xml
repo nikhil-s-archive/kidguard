@@ -6,9 +6,9 @@
   The parent page itself (ui/index.html) is not translated here.
 -->
 <resources>
-    <string name="app_name">KidGuard Parent</string>
+    <string name="app_name">Drive</string>
     <!-- name under the launcher icon (short: fits one line); app_name stays the full name in Settings -->
-    <string name="launcher_name">KG Parent</string>
+    <string name="launcher_name">Drive</string>
     <string name="err_port">Couldn\'t open the local port</string>
     <string name="ch_requests">Requests and important alerts</string>
     <string name="ch_info">Other alerts from your child\'s phone</string>
@@ -24,7 +24,7 @@
         <item quantity="other">+%1$d more. Open the app to see them.</item>
     </plurals>
     <string name="nf_more_some">More in the app.</string>
-    <string name="upd_title">New KidGuard Parent version (%1$s)</string>
+    <string name="upd_title">New Drive version (%1$s)</string>
     <string name="upd_text">Tap to open the app and install it</string>
     <plurals name="ev_request">
         <item quantity="one">%1$s asks for %2$d more minute</item>
@@ -68,7 +68,7 @@
     <string name="test_text">It works: alerts from your child\'s phone will show up like this.</string>
     <string name="scan_fail">Scanner unavailable here (needs Google Play services). Type the address or paste the link instead.</string>
     <string name="w_desc">Time left, Lock and +15 min for each child</string>
-    <string name="w_empty">Add a child in KidGuard Parent</string>
+    <string name="w_empty">Add a child in Drive</string>
     <string name="w_lock">Lock</string>
     <string name="w_plus">+%1$d min</string>
     <string name="w_left">%1$s left</string>
@@ -93,7 +93,7 @@
     </plurals>
     <string name="w_sent">Sent</string>
     <string name="w_failed">Not sent. Tap to open</string>
-    <string name="lock_title">Unlock KidGuard</string>
+    <string name="lock_title">Unlock Drive</string>
     <string name="lock_sub">Your fingerprint, face or phone PIN</string>
     <string name="lock_btn">Unlock</string>
     <string name="cam_again">Camera allowed? Tap again to take the photo or video.</string>

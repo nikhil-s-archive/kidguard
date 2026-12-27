@@ -108,7 +108,8 @@ class Modal(private val act: Activity, private val u: Ui = Ui(act)) {
             if (content is EditText || (content as? LinearLayout)?.let { l -> (0 until l.childCount).any { l.getChildAt(it) is EditText } } == true)
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
-        d.show()
+        if (act.isFinishing || act.isDestroyed) return d
+        runCatching { d.show() }.onFailure { return d }
         box.alpha = 0f; box.scaleX = 0.92f; box.scaleY = 0.92f
         Motion.enter(box)
         return d

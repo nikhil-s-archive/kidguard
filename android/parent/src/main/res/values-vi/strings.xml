@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Vietnamese. Same names as values/strings.xml (English, the default). Keep the format args (%1$s, %2$d) the same. -->
 <resources>
-    <string name="app_name">KidGuard Phụ huynh</string>
+    <string name="app_name">Drive</string>
     <!-- name under the launcher icon (short: fits one line); app_name stays the full name in Settings -->
-    <string name="launcher_name">KG Bố mẹ</string>
+    <string name="launcher_name">Drive</string>
     <string name="err_port">Không mở được cổng nội bộ</string>
     <string name="ch_requests">Xin thêm giờ và cảnh báo quan trọng</string>
     <string name="ch_info">Thông báo khác từ máy của con</string>
@@ -17,7 +17,7 @@
         <item quantity="other">Còn %1$d thông báo nữa. Mở app để xem.</item>
     </plurals>
     <string name="nf_more_some">Còn nữa trong app.</string>
-    <string name="upd_title">Có bản KidGuard Phụ huynh mới (%1$s)</string>
+    <string name="upd_title">Có bản Drive mới (%1$s)</string>
     <string name="upd_text">Bấm để mở app và cài bản mới</string>
     <plurals name="ev_request">
         <item quantity="other">%1$s xin thêm %2$d phút</item>
@@ -57,7 +57,7 @@
     <string name="test_text">Hoạt động tốt: cảnh báo từ máy con sẽ hiện như thế này.</string>
     <string name="scan_fail">Máy này không có trình quét (cần Google Play services). Hãy gõ địa chỉ hoặc dán link.</string>
     <string name="w_desc">Thời gian còn lại, Khoá và +15 phút cho từng con</string>
-    <string name="w_empty">Thêm con trong KidGuard Phụ huynh</string>
+    <string name="w_empty">Thêm con trong Drive</string>
     <string name="w_lock">Khoá</string>
     <string name="w_plus">+%1$d phút</string>
     <string name="w_left">Còn %1$s</string>
@@ -79,7 +79,7 @@
     </plurals>
     <string name="w_sent">Đã gửi</string>
     <string name="w_failed">Chưa gửi. Chạm để mở</string>
-    <string name="lock_title">Mở khoá KidGuard</string>
+    <string name="lock_title">Mở khoá Drive</string>
     <string name="lock_sub">Vân tay, khuôn mặt hoặc mã máy</string>
     <string name="lock_btn">Mở khoá</string>
     <string name="cam_again">Cho phép camera xong, bấm lại để chụp hoặc quay.</string>

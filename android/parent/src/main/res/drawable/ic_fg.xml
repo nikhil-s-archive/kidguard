@@ -1,7 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Lucide icon "shield" (ISC License, lucide.dev), white on the adaptive background -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="24" android:viewportHeight="24">
-    <group android:scaleX="0.5" android:scaleY="0.5" android:pivotX="12" android:pivotY="12">
-        <path android:pathData="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
-    </group>
+<!-- Clean geometric three-tone Drive-style triangle emblem on white adaptive background (centered in 66dp safe zone) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Green left leg -->
+    <path
+        android:fillColor="#34A853"
+        android:pathData="M46.5,30 L25.5,66.4 L33,79.4 L54,43 Z" />
+    <!-- Amber right leg -->
+    <path
+        android:fillColor="#FBBC04"
+        android:pathData="M46.5,30 L61.5,30 L82.5,66.4 L67.5,66.4 Z" />
+    <!-- Blue bottom bar -->
+    <path
+        android:fillColor="#4285F4"
+        android:pathData="M40.5,66.4 L82.5,66.4 L75,79.4 L33,79.4 Z" />
+    <!-- Subtle inner shadow accents at fold seams -->
+    <path
+        android:fillColor="#1E8E3E"
+        android:pathData="M40.5,66.4 L33,79.4 L43.5,66.4 Z" />
+    <path
+        android:fillColor="#EA8600"
+        android:pathData="M46.5,30 L54,43 L57,37.8 Z" />
+    <path
+        android:fillColor="#1967D2"
+        android:pathData="M67.5,66.4 L82.5,66.4 L79.5,71.6 Z" />
 </vector>

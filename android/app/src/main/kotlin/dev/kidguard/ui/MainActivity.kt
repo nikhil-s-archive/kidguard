@@ -844,16 +844,22 @@ class MainActivity : Activity() {
 
     /** Runs a queued [EXTRA_ASK_PERM] / [FixPerms.pendingFix] action from MainActivity's foreground task. */
     private fun handleAskPerm(id: String) {
+        if (isFinishing || isDestroyed) return
         val st = Store.of(this)
         when (id) {
             FixPerms.ADB_ASK, "cast" -> FixPerms.openAdb(this)   // cast: guided setup pairing auto-grants the fast-cast bundle
             "admin" -> SelfGate.run(this, ui2) { Intents.startFirst(this, *Intents.forCap(this, id).toTypedArray()) }
             "restricted" -> SelfGate.run(this, ui2) { runCatching { startActivity(Acc.appInfo(this)) } }
-            "location_bg" -> if (android.os.Build.VERSION.SDK_INT >= 29) {
-                if (st.everPaired && android.os.Build.VERSION.SDK_INT >= 30) st.selfOpenUntil = System.currentTimeMillis() + CmdGate.SELF_OPEN_MS
-                requestPermissions(arrayOf(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_ASK_PERM)
+            "location_bg" -> if (android.os.Build.VERSION.SDK_INT >= 30) {
+                SelfGate.run(this, ui2) {
+                    if (st.everPaired) st.selfOpenUntil = System.currentTimeMillis() + CmdGate.SELF_OPEN_MS
+                    runCatching { startActivity(Intents.appDetails(this)) }
+                }
+            } else if (android.os.Build.VERSION.SDK_INT >= 29) {
+                launched = true
+                runCatching { requestPermissions(arrayOf(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_ASK_PERM) }
             }
-            else -> FixPerms.runtime(this, id)?.let { requestPermissions(it, REQ_ASK_PERM) }
+            else -> FixPerms.runtime(this, id)?.let { launched = true; runCatching { requestPermissions(it, REQ_ASK_PERM) } }
                 ?: SelfGate.run(this, ui2) { Intents.startFirst(this, *Intents.forCap(this, id).toTypedArray()) }
         }
     }
