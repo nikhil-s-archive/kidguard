@@ -184,8 +184,10 @@ class MainActivity : Activity() {
         kidG.addView(u.listRow(getString(R.string.main_log), R.drawable.li_scroll_text) { sheet.dismiss(); showLog() })
         // shared folder (Files.kt): FilesActivity = what was sent / received + the picker button
         kidG.addView(u.listRow(getString(R.string.files_menu), R.drawable.li_send) { sheet.dismiss(); ChatActivity.open(this@MainActivity, true) })
-        revealBtn = u.button(getString(R.string.main_reveal), R.drawable.li_link, true) {}
-        holdToRun(revealBtn, 5_000) { Store.of(this).codeRevealUntil = System.currentTimeMillis() + 10 * 60_000; refresh() }
+        // one tap shows the pairing code + QR for 10 min (owner 2026-12-27: no 5 s hold)
+        revealBtn = u.button(getString(R.string.main_reveal), R.drawable.li_link, true) {
+            Store.of(this).codeRevealUntil = System.currentTimeMillis() + 10 * 60_000; refresh()
+        }
         pairCard.addView(revealBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         recoverBtn = u.listRow(getString(R.string.main_recover), R.drawable.li_link, chevron = false) {}
         holdToRun(recoverBtn, 10_000) {
@@ -796,13 +798,14 @@ class MainActivity : Activity() {
             if ((1 until g.childCount).any { g.getChildAt(it).visibility == View.VISIBLE }) View.VISIBLE else View.GONE
     }
 
-    /** Black-on-white QR (white even in dark mode, so phone cameras read it), with the standard quiet zone. */
-    private fun qrBitmap(text: String, px: Int): Bitmap {
+    /** Black-on-white QR (white even in dark mode, so phone cameras read it), with the standard quiet zone.
+     *  Null when it can't be drawn (bad link / encoder error): the code still shows, the screen must not crash. */
+    private fun qrBitmap(text: String, px: Int): Bitmap? = runCatching {
         val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, px, px,
             mapOf(com.google.zxing.EncodeHintType.MARGIN to 2))
         val pixels = IntArray(m.width * m.height) { if (m.get(it % m.width, it / m.width)) Color.BLACK else Color.WHITE }
-        return Bitmap.createBitmap(pixels, m.width, m.height, Bitmap.Config.ARGB_8888)
-    }
+        Bitmap.createBitmap(pixels, m.width, m.height, Bitmap.Config.ARGB_8888)
+    }.onFailure { android.util.Log.w("KidGuard", "pairing QR", it) }.getOrNull()
 
     override fun onResume() {
         super.onResume()
@@ -984,8 +987,8 @@ class MainActivity : Activity() {
             val far = RelayPairLogic.offers(s.everPaired, Flavor.HOME, s.relayUrl, s.relayId, s.relayToken, Relay.DEFAULT_URL)
             val link = RelayPairLogic.qrLink(c, lan, far)
             if (far && c != nudgedFor) { nudgedFor = c; Guard.running?.pairNudge() }   // offer this code on the relay now (pair from anywhere)
-            if (link != qrFor) { qrFor = link; link?.let { qr.setImageBitmap(qrBitmap(it, dp(208))) } }
-            qr.visibility = if (link != null) View.VISIBLE else View.GONE
+            if (link != qrFor) { qrFor = link; qr.setImageBitmap(link?.let { qrBitmap(it, dp(208)) }) }
+            qr.visibility = if (link != null && qr.drawable != null) View.VISIBLE else View.GONE
             hint.text = when {
                 far -> getString(R.string.main_hint_any)   // one QR: same Wi-Fi or not
                 link != null -> getString(R.string.main_hint_qr_paired, lan)

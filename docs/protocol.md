@@ -1196,7 +1196,7 @@ Rules, NEW optional fields (phone ignores bad entries; limits enforced on the ph
   Weekly numbers = today + the 6 days of `history`. Release wipes the counters with the prefs and the chats with `tgOff`.
 
 ## v0.6 other changes
-- Before the first pairing the child screen hides the code and QR; a parent reveals them with a 5 s long-press (10 min).
+- Before the first pairing the child screen hides the code and QR; a parent reveals them with one tap (10 min).
   `/api/hello` still says `pairing: true`. Paired with no PIN set: a 10 s long-press on the child screen opens pairing
   (10 min, logged "Mở ghép lại từ máy con") so a parent who lost every token is not locked out.
 - `state.apps` also lists installed non-system apps without a launcher icon (they can be suspended too).

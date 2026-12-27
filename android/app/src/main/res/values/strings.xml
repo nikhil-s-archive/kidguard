@@ -459,7 +459,7 @@
     <string name="main_pair_more">Pair another device</string>
     <string name="main_my_rules">My rules</string>
     <string name="main_log">Change log</string>
-    <string name="main_reveal">Parents: show the pairing code (hold 5 seconds)</string>
+    <string name="main_reveal">Parents: show the pairing code and QR</string>
     <string name="main_recover">Lost access? Re-pair (hold 10 s)</string>
     <string name="main_recover_at">The pairing code appears at %1$s</string>
     <string name="log_recover_req">This phone asked to reopen pairing (opens in 24 hours)</string>
@@ -490,7 +490,7 @@
     <string name="st_last_listen">Last listened: %1$s (%2$s)</string>
     <string name="main_hint_qr_paired">On the parent\'s phone (same Wi-Fi): scan the QR code with the camera, or open a browser at:\n%1$s\nthen enter the code above.\nThis phone is already paired, so \"Pair from anywhere\" doesn\'t work. Not on the same Wi-Fi? Ask a paired parent for an invite (Settings › Connection › Invite another parent).</string>
     <string name="main_hint_nowifi_paired">This code only works when the parent\'s phone is on the same Wi-Fi as the kid\'s (no Wi-Fi yet).\nThis phone is already paired, so \"Pair from anywhere\" doesn\'t work. Not on the same Wi-Fi? Ask a paired parent for an invite (Settings › Connection › Invite another parent).</string>
-    <string name="main_hint_hidden">Not paired yet. A parent holds the \"show the pairing code\" button below for 5 seconds.</string>
+    <string name="main_hint_hidden">Not paired yet. A parent taps the \"show the pairing code\" button below.</string>
     <string name="main_hint_managed">Your parent manages this phone at:\n%1$s</string>
     <string name="main_no_wifi">(no Wi-Fi yet)</string>
     <string name="pin_need_title">PIN needed</string>
@@ -1071,7 +1071,7 @@
     <string name="hm_sc_fail">This shortcut can\'t open now</string>
     <string name="hm_sc_app">Shortcut broken, opened the app instead</string>
     <string name="main_need_pair_title">%1$s: pair with a parent first</string>
-    <string name="main_need_pair_body">This phone isn\'t paired with a parent\'s phone, so it can\'t send the message.\n\nTo pair: a parent holds \"Parents: show the pairing code\" at the top of this screen for 5 seconds, then scans the code.</string>
+    <string name="main_need_pair_body">This phone isn\'t paired with a parent\'s phone, so it can\'t send the message.\n\nTo pair: a parent taps \"Parents: show the pairing code and QR\" at the top of this screen, then scans the code.</string>
     <string name="nlog_title">Notification history</string>
     <string name="nlog_clear">Clear all</string>
     <string name="nlog_clear_body">Deletes the list on this phone. It can\'t be undone.</string>

@@ -83,10 +83,10 @@ class FeaturesTest {
     @Test fun lostByPause() {
         val c = Caps(owner = true, acc = true, adb = true, adbNet = true, vpn = true, paired = true)
         assertEquals(listOf("screen"), Features.lost(c, "acc"))                 // block / limits keep working through owner
-        assertEquals(listOf("adbShell", "autoGrant", "pcAdb"), Features.lost(c, "dev"))  // debloat stays (owner)
+        assertEquals(listOf("fastScreen", "adbShell", "autoGrant", "pcAdb"), Features.lost(c, "dev"))  // debloat stays (owner); fastScreen was on adb alone, no cast bundle
         assertEquals(listOf("pcAdb"), Features.lost(c, "tcp"))
         assertEquals(listOf("tailscale"), Features.lost(c, "vpn"))
-        assertEquals(listOf("debloat", "adbShell", "autoGrant", "pcAdb"), Features.lost(Caps(adb = true, adbNet = true), "dev"))
+        assertEquals(listOf("debloat", "fastScreen", "adbShell", "autoGrant", "pcAdb"), Features.lost(Caps(adb = true, adbNet = true), "dev"))
         assertEquals(listOf("block", "screen"), Features.lost(Caps(acc = true, admin = true), "acc"))
         assertTrue(Features.lost(Caps(), "acc").isEmpty())                      // nothing works, nothing lost
     }
