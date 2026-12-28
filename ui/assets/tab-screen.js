@@ -3,7 +3,7 @@
 // Runs independently of the 4 s state poll (refresh() never redraws the screen tab).
 // on: the kid the parent pressed "Start viewing" for (owner 2026-11-20: opening the tab must not start it; leaving the tab ends it)
 // k: the kid frames are being asked from now (screenStop tells that phone to stop at once)
-const scr = { rec: null, gen: 0, url: null, seq: 0, frames: [], lat: 0, liveT: null, view: true, fs: false, hud: true, err: "", msg: "", off: false, blob: null, idle: false, on: null, k: null, pc: null, dc: null, p2p: null, noP2p: "", q: (() => { try { return localStorage.getItem("kg_scr_q") || "auto"; } catch { return "auto"; } })(), aud: "off", audErr: "", dec: null, decCodec: "", decTs: 0, hWaitKey: true, h264Has: false, hErrs: 0, hErrAt: 0, kfAt: 0, noH264: false, aCtx: null, aGain: null, aDest: null, aNext: 0, aSt: null, aAc: null, mAc: null, noMjpeg: "" };   // off: the last frame answer was "screen off"
+const scr = { rec: null, gen: 0, url: null, seq: 0, frames: [], lat: 0, liveT: null, view: true, fs: false, hud: true, err: "", msg: "", off: false, blob: null, idle: false, on: null, k: null, pc: null, dc: null, p2p: null, noP2p: "", q: (() => { try { return localStorage.getItem("kg_scr_q") || "auto"; } catch { return "auto"; } })(), boost: false, boostSt: "off", aud: "off", audErr: "", dec: null, decCodec: "", decTs: 0, hWaitKey: true, h264Has: false, hErrs: 0, hErrAt: 0, kfAt: 0, noH264: false, aCtx: null, aGain: null, aDest: null, aNext: 0, aSt: null, aAc: null, mAc: null, noMjpeg: "" };   // off: the last frame answer was "screen off"
 // Nobody touched the page for 5 min: stop asking for frames (the kid's phone keeps capturing and uploading as long as we ask,
 // and its "a parent is watching" notice stays up). One button brings the picture back.
 const SCR_IDLE = 300000;
@@ -25,7 +25,7 @@ function scrEl() { const cv = $("#s-cv"); return cv && !cv.hidden && cv.width ? 
 function scrHasPic() { const cv = $("#s-cv"); return !!(scr.blob || (scr.h264Has && cv && cv.width)); }
 scr.canH264 = () => !scr.noH264 && typeof VideoDecoder === "function" && typeof EncodedVideoChunk === "function";
 scr.wantCodec = () => scr.canH264() ? "h264" : "jpeg";
-scr.liveMsg = (kf = false) => ({ t: "live", ...(scr.aud === "mic" ? { aud: "mic" } : {}), q: scr.q, codec: scr.wantCodec(), ...(kf ? { kf: 1 } : {}) });
+scr.liveMsg = (kf = false) => ({ t: "live", ...(scr.aud === "mic" ? { aud: "mic" } : {}), ...(scr.boost ? { smooth: true } : {}), q: scr.q, codec: scr.wantCodec(), ...(kf ? { kf: 1 } : {}) });
 scr.parseAvc = d => {
   for (let i = 0; i + 7 < d.length; i++) {
     let off = 0;
@@ -274,6 +274,19 @@ scr.lanAudStart = async (k, gen) => {
 scr.lanParms = rtt => scr.q === "hd" ? [1280, 82] : scr.q === "sd" ? [720, 66] : scr.q === "low" ? [540, 52]
   : rtt < 110 ? [960, 78] : rtt < 250 ? [760, 68] : [600, 56];
 scr.audErrText = e => e ? tc("scr.ae.", e.replace(/ /g, "_"), errText(e)) : "";
+scr.setBoost = on => {
+  scr.boost = !!on; scr.boostSt = scr.boost ? "asking" : "off";
+  scr.noH264 = false; scr.hErrs = 0; actAt = Date.now();
+  if (scr.dc && scr.dc.readyState === "open") {
+    try { scr.dc.send(JSON.stringify({ t: "smooth", v: scr.boost })); } catch {}
+  } else if (scr.ws && scr.ws.readyState === 1) {
+    try { scr.ws.send(JSON.stringify(scr.liveMsg(true))); } catch {}
+  } else if (scr.on === cur) {
+    screenStop(); screenStart();
+  }
+  toast("ok|" + t(scr.boost ? "scr.boostOn" : "scr.boostOff"));
+  screenCtl();
+};
 scr.setQ = q => {
   scr.q = q; actAt = Date.now();
   try { localStorage.setItem("kg_scr_q", q); } catch {}
@@ -344,6 +357,7 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
       scr.hErrs = 0;
       try {
         dc.send(JSON.stringify({ t: "codec", v: scr.wantCodec() }));
+        if (scr.boost) dc.send(JSON.stringify({ t: "smooth", v: true }));
         if (scr.q !== "auto") dc.send(JSON.stringify({ t: "q", v: scr.q }));
         if (scr.aud === "mic") dc.send(JSON.stringify({ t: "aud", v: "mic" }));
       } catch {}
@@ -357,6 +371,12 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
           if (m.t === "bye") { clearInterval(idleT); scr.p2pStop(false); }
           else if (m.t === "caps") { scr.dcAud = Array.isArray(m.aud) ? m.aud : null; scr.dcMic = !!(scr.dcAud && scr.dcAud.includes("mic")); }
           else if (m.t === "audSt") { if (m.mode === "mic") scr.dcMic = true; scr.audErr = m.ok ? "" : (m.err || ""); screenCtl(); }
+          else if (m.t === "smoothSt") {
+            scr.boostSt = m.st || (m.on ? "on" : "off");
+            if (m.st === "asking") toast("info|" + t("scr.boostAsk"));
+            else if (m.st === "denied") { scr.boost = false; toast("warn|" + errText("denied")); }
+            screenCtl();
+          }
         } catch {}
         return;
       }
@@ -391,6 +411,7 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
     if (!alive() || scr.p2p !== me) return scr.p2pStop(false);
     const body = { op: "offer", id: me.id, kind: "scr", sdp: pc.localDescription.sdp };
     if (scr.aud === "mic") body.aud = "mic";
+    if (scr.boost) body.smooth = true;
     const r = await vcApi(me, "/call", "POST", body);
     let c = r.call, fails = 0;
     while (alive() && scr.p2p === me && !idle()) {
@@ -622,6 +643,15 @@ function screenCtl() {
   const fw = $("#s-fs-wake"); if (fw) fw.hidden = !off;
   const vw = $("#s-view"); if (vw && vw.checked !== scr.view) vw.checked = scr.view;
   const fq = $("#s-fs-q"); if (fq) { fq.textContent = t("scr.q." + scr.q); fq.classList.toggle("on", scr.q === "hd"); }
+  const bTxt = t(scr.boost ? "scr.boostStop" : "scr.boost"), bIc = ic("zap");
+  for (const bb of [$("#s-boost"), $("#s-fs-boost")]) {
+    if (!bb) continue;
+    if (bb.innerHTML !== bIc) bb.innerHTML = bIc;
+    bb.classList.toggle("on", scr.boost);
+    bb.setAttribute("aria-pressed", String(scr.boost));
+    bb.setAttribute("aria-label", bTxt);
+    bb.title = bTxt;
+  }
   const canAud = (!st || st.scrAud) && typeof vcOk === "function" && vcOk(cur);
   const micOn = scr.aud === "mic", audTxt = t(micOn ? "cam.sndOff" : "cam.sndOn"), audIc = ic(micOn ? "mic" : "mic-off");
   for (const ab of [$("#s-aud-btn"), $("#s-fs-aud")]) {
@@ -651,7 +681,7 @@ scr.go = async () => {
   scr.on = cur; scr.idle = false; scr.view = true; scr.fs = true; scr.hud = true; scr.aud = "off"; scr.noH264 = false; scr.hErrs = 0; actAt = Date.now();
   screenCtl(); screenStart();
 };
-scr.end = () => { scr.on = null; scr.fs = false; scr.hud = true; scr.aud = "off"; scr.audErr = ""; screenStop(); const img = $("#s-img"); if (img) img.removeAttribute("src"); screenMsg(""); screenStat(); screenCtl(); };
+scr.end = () => { scr.on = null; scr.fs = false; scr.hud = true; scr.boost = false; scr.boostSt = "off"; scr.aud = "off"; scr.audErr = ""; screenStop(); const img = $("#s-img"); if (img) img.removeAttribute("src"); screenMsg(""); screenStat(); screenCtl(); };
 
 function screenTab(b) {
   b.innerHTML = `<div class="card"><div class="row"><h2 class="sp" style="margin:0">${ic("smartphone")} ${t("scr.h")}</h2>
@@ -661,6 +691,7 @@ function screenTab(b) {
     <div class="row" style="margin-top:10px;gap:8px"><label class="row sp"><input type="checkbox" id="s-view" ${scr.view ? "checked" : ""}> ${ic("eye")} ${t("scr.view")}</label><button type="button" id="s-fs-open" class="sm">${ic("external-link")}</button><button type="button" id="s-stop" class="sm">${ic("square")} ${t("scr.stop")}</button></div>
     <div class="scr-live-bar">
       ${chipRow([chipBtn('data-sq="auto"', t("scr.q.auto"), scr.q === "auto"), chipBtn('data-sq="hd"', t("scr.q.hd"), scr.q === "hd"), chipBtn('data-sq="sd"', t("scr.q.sd"), scr.q === "sd"), chipBtn('data-sq="low"', t("scr.q.low"), scr.q === "low")], { id: "s-q", scroll: true, aria: t("scr.q.h") })}
+      <button type="button" id="s-boost" class="ic-only" aria-pressed="false" aria-label="${esc(t("scr.boost"))}" title="${esc(t("scr.boost"))}">${ic("zap")}</button>
       <button type="button" id="s-aud-btn" class="ic-only" aria-pressed="false" aria-label="${esc(t("cam.sndOn"))}">${ic("mic-off")}</button>
     </div>
     <div class="mute" id="s-aud-st" role="status" hidden style="margin-top:4px"></div>
@@ -677,6 +708,7 @@ function screenTab(b) {
       <div class="fs-bar">
         <button type="button" id="s-rec-fs" class="ic-only" aria-pressed="false" hidden></button>
         <button type="button" id="s-fs-q" aria-label="${esc(t("scr.q.h"))}"></button>
+        <button type="button" id="s-fs-boost" class="ic-only" aria-pressed="false" aria-label="${esc(t("scr.boost"))}" title="${esc(t("scr.boost"))}">${ic("zap")}</button>
         <button type="button" id="s-fs-aud" class="ic-only" aria-pressed="false" aria-label="${esc(t("cam.sndOn"))}">${ic("mic-off")}</button>
         <span id="s-fs-nav" class="row" style="gap:6px;flex:none"><button type="button" data-key="back" class="ic-only" aria-label="${esc(t("back"))}">${ic("arrow-left")}</button><button type="button" data-key="home" class="ic-only" aria-label="${esc(t("key.home"))}">${ic("circle")}</button><button type="button" data-key="recents" class="ic-only" aria-label="${esc(t("key.recents"))}">${ic("square")}</button></span>
         <button type="button" id="s-fs-wake" class="ic-only" aria-label="${esc(t("wake.done").split(" ")[0])}" title="${esc(t("wake.done").split(" ")[0])}" hidden>${ic("sun")}</button>
@@ -711,6 +743,8 @@ function screenTab(b) {
   $("#s-fs-stop").onclick = scr.end;
   $("#s-fs-view").onclick = () => { scr.view = !scr.view; scr.hud = true; box.classList.toggle("view", scr.view); screenCtl(); };
   $("#s-fs-q").onclick = () => { const L = ["auto", "hd", "sd", "low"]; scr.setQ(L[(L.indexOf(scr.q) + 1) % L.length]); };
+  $("#s-boost").onclick = () => scr.setBoost(!scr.boost);
+  $("#s-fs-boost").onclick = () => scr.setBoost(!scr.boost);
   $("#s-aud-btn").onclick = () => scr.setAud(scr.aud === "mic" ? "off" : "mic");
   $("#s-fs-aud").onclick = () => scr.setAud(scr.aud === "mic" ? "off" : "mic");
   document.querySelectorAll("#s-q [data-sq]").forEach(x => { x.onclick = () => scr.setQ(x.dataset.sq); });

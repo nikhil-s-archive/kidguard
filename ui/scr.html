@@ -10,7 +10,7 @@
 "use strict";
 const O = JSON.parse(KG.offer() || "null");
 let pc = null, dc = null, over = false;
-let qMode = "auto", audMode = (O && O.aud === "mic") ? "mic" : "", audOn = false, lastAErr = (O && O.audErr) || "";
+let qMode = "auto", boostMode = !!(O && O.smooth), audMode = (O && O.aud === "mic") ? "mic" : "", audOn = false, lastAErr = (O && O.audErr) || "";
 const wantAud = () => audMode === "mic";
 const wait = ms => new Promise(r => setTimeout(r, ms));
 function sendJson(obj) { try { if (dc && dc.readyState === "open") dc.send(JSON.stringify(obj)); } catch {} }
@@ -38,12 +38,14 @@ async function gather(p) {
 async function pump(ch) {
   let idleMs = 3;
   while (!over && ch.readyState === "open") {
-    if (ch.bufferedAmount > 320000) { await wait(6); continue; }
+    if (ch.bufferedAmount > (boostMode ? 512000 : 320000)) { await wait(6); continue; }
     let r;
     try { r = await fetch("/frame?q=" + encodeURIComponent(qMode) + "&buf=" + (ch.bufferedAmount | 0), { cache: "no-store" }); } catch { break; }
     if (!r.ok) break;
     const busy = r.headers.get("X-KG-Busy") === "1";
     const more = r.headers.get("X-KG-More") === "1";
+    const sm = r.headers.get("X-KG-Smooth") || "off";
+    if (sm === "on" && !boostMode) boostMode = true;
     const buf = await r.arrayBuffer();
     if (over || ch.readyState !== "open") break;
     if (buf.byteLength > 2) {
@@ -100,6 +102,11 @@ async function pumpAud(ch) {
         if (m.t === "in" && m.i) KG.input(JSON.stringify(m.i));
         else if (m.t === "q" && m.v) qMode = String(m.v);
         else if (m.t === "codec" && m.v && KG.setCodec) KG.setCodec(String(m.v));
+        else if (m.t === "smooth" && KG.setSmooth) {
+          boostMode = !!m.v;
+          const res = JSON.parse(KG.setSmooth(boostMode) || "{}");
+          sendJson({ t: "smoothSt", on: boostMode, st: res.st || "off" });
+        }
         else if (m.t === "kf" && KG.reqKeyFrame) KG.reqKeyFrame();
         else if (m.t === "aud") {
           const v = m.v === "mic" ? "mic" : "off";

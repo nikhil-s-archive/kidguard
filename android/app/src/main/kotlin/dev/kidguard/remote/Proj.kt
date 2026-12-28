@@ -82,9 +82,9 @@ object Proj {
         ops.checkOpNoThrow("android:project_media", Process.myUid(), ctx.packageName) == AppOpsManager.MODE_ALLOWED
     }.getOrDefault(false)
 
-    /** Capture source for this session; see [ProjLogic.h264Source]. */
-    fun h264Source(ctx: Context, codec: String, adbCan: Boolean): String = ProjLogic.h264Source(
-        codec, projectMediaAllowed(ctx), isOn(), state, askedAt, deniedAt, System.currentTimeMillis(), ProjH264.failed, adbCan)
+    /** Capture source for this session; [forceProj] = parent explicitly tapped Boost (use Android MediaProjection directly). */
+    fun h264Source(ctx: Context, codec: String, adbCan: Boolean, forceProj: Boolean = false): String = ProjLogic.h264Source(
+        codec, projectMediaAllowed(ctx) || forceProj, isOn(), state, askedAt, deniedAt, System.currentTimeMillis(), ProjH264.failed, adbCan)
 
     /**
      * Starts a projection only when PROJECT_MEDIA was granted at setup (or one is already running).

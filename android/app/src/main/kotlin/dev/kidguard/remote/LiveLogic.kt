@@ -11,6 +11,8 @@ object ProjLogic {
     const val ACC_SHOT_API = 30
     /** Target frame rate for live screen casting across H.264 and fallback paths. */
     const val CAST_FPS = 30
+    /** Target frame rate when Boost mode (direct Android MediaProjection H.264) is active. */
+    const val BOOST_FPS = 60
     /** Min ms between two real frames from the projection (~60 fps). */
     const val GAP_MS = 16L
     /** Projection stops this long after the last capture (the parent stopped viewing). */
@@ -157,15 +159,32 @@ object LiveLogic {
         }
     }
 
-    /** Max queued H.264 packets before dropping to the next keyframe (~400 ms at 30 fps avoids jitter storms). */
-    fun h264QueueCap(projActive: Boolean, adbActive: Boolean): Int = when {
+    /** Max queued H.264 packets before dropping to the next keyframe (~266-400 ms avoids jitter storms). */
+    fun h264QueueCap(projActive: Boolean, adbActive: Boolean, boost: Boolean = false): Int = when {
+        projActive && boost -> 16
         projActive -> 12
         adbActive -> 16
         else -> 8
     }
 
     /** Resolves H.264 encode size (fixed per quality mode) and dynamic target bitrate from queue backlog. */
-    fun h264Profile(mode: String, bufferedBytes: Long = 0L): H264Profile = when (mode) {
+    fun h264Profile(mode: String, bufferedBytes: Long = 0L, boost: Boolean = false): H264Profile = if (boost) {
+        when (mode) {
+            "hd" -> H264Profile(1280, ProjLogic.BOOST_FPS, when {
+                bufferedBytes <= 220_000L -> 4_000_000
+                bufferedBytes <= 460_000L -> 2_400_000
+                else -> 1_200_000
+            })
+            "sd" -> H264Profile(720, ProjLogic.BOOST_FPS, if (bufferedBytes <= 300_000L) 1_500_000 else 850_000)
+            "low" -> H264Profile(540, ProjLogic.CAST_FPS, 600_000)
+            else -> H264Profile(1080, ProjLogic.BOOST_FPS, when {
+                bufferedBytes <= 180_000L -> 3_000_000
+                bufferedBytes <= 360_000L -> 1_800_000
+                bufferedBytes <= 560_000L -> 1_000_000
+                else -> 550_000
+            })
+        }
+    } else when (mode) {
         "hd" -> H264Profile(1280, ProjLogic.CAST_FPS, when {
             bufferedBytes <= 160_000L -> 2_400_000
             bufferedBytes <= 340_000L -> 1_400_000

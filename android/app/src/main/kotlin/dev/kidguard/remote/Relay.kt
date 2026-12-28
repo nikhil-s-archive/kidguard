@@ -455,7 +455,7 @@ class Relay(private val g: Guard) {
 
         fun enqueueH264(pkt: ByteArray, key: Boolean) {
             synchronized(txLock) {
-                val cap = LiveLogic.h264QueueCap(ProjH264.active, AdbH264.active)   // ~400 ms at 30 fps avoids jitter keyframe storms
+                val cap = LiveLogic.h264QueueCap(ProjH264.active, AdbH264.active, liveSmooth)   // ~266-400 ms avoids jitter keyframe storms
                 if (txQueue.size >= cap) {
                     txQueue.clear()
                     txQueuedBytes = 0L
@@ -514,20 +514,36 @@ class Relay(private val g: Guard) {
             }, "relay-scr-aud").apply { isDaemon = true; start() }
         }
         fun syncSmooth(on: Boolean) {
-            // Legacy "smooth" flag from the page is ignored: projection is used only when setup granted
-            // PROJECT_MEDIA (or one is already running), never by opening a consent dialog mid-view.
-            liveSmooth = false
-            if (!on) liveProjWanted = false
+            if (on) {
+                val was = liveSmooth
+                liveSmooth = true
+                liveProjWanted = true
+                liveCodec = "h264"
+                if (!was) {
+                    ProjH264.reset()
+                    AutoGrant.castSoon(g)
+                    Proj.ensure(g)   // parent explicitly tapped Boost: use Android inbuilt MediaProjection
+                }
+            } else {
+                liveSmooth = false
+                liveProjWanted = false
+                ProjH264.update(h264Tag, liveQ, queuedBytesNow(), false)
+                if (android.os.Build.VERSION.SDK_INT >= 30 && Proj.isOn()) {
+                    ProjH264.stop(h264Tag)
+                    Proj.stop(g)
+                }
+            }
         }
         fun h264On(): Boolean = AdbH264.active || ProjH264.active
         fun stopH264() { AdbH264.stop(h264Tag); ProjH264.stop(h264Tag) }
         fun syncH264() {
-            val source = if (!liveStop && !ScrCall.active) Proj.h264Source(g, liveCodec, AdbH264.can(g)) else "jpeg"
+            val source = if (!liveStop && !ScrCall.active) Proj.h264Source(g, liveCodec, AdbH264.can(g), liveSmooth) else "jpeg"
             val wantAdb = source == "adb"
             val wantProj = source == "proj"
             liveProjWanted = wantProj
-            liveSmooth = wantProj
-            if (wantProj && !Proj.isOn()) Proj.ensureAllowed(g)   // no-op without the setup grant
+            if (wantProj && !Proj.isOn()) {
+                if (liveSmooth) Proj.ensure(g) else Proj.ensureAllowed(g)   // consent dialog only when parent tapped Boost
+            }
             val cb: (ByteArray, Boolean) -> Unit = { pkt, key ->
                 if (!liveStop && ws.open && liveCodec == "h264") enqueueH264(pkt, key)
             }
@@ -545,8 +561,8 @@ class Relay(private val g: Guard) {
                         if (ProjH264.active) ProjH264.stop(h264Tag)
                     } else if (!ProjH264.active) {
                         synchronized(txLock) { txQueue.clear(); txPendingJpeg = null; txAwaitingKey = true; txQueuedBytes = 0L }
-                        ProjH264.start(g, h264Tag, liveQ, cb)
-                    } else ProjH264.update(h264Tag, liveQ, queuedBytesNow())
+                        ProjH264.start(g, h264Tag, liveQ, liveSmooth, cb)
+                    } else ProjH264.update(h264Tag, liveQ, queuedBytesNow(), liveSmooth)
                 }
                 else -> if (h264On()) {
                     stopH264()
@@ -585,7 +601,7 @@ class Relay(private val g: Guard) {
                 var gap = 0L
                 if (h264On()) {
                     gap = 80L
-                } else if (Proj.state == "asking" && Proj.projectMediaAllowed(g) && !ProjH264.failed && liveCodec == "h264") {
+                } else if (Proj.state == "asking" && (liveSmooth || Proj.projectMediaAllowed(g)) && !ProjH264.failed && liveCodec == "h264") {
                     gap = 30L
                 } else {
                     val p = LiveLogic.scrProfile(liveQ, queuedBytesNow())

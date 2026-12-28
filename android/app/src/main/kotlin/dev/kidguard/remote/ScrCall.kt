@@ -59,7 +59,7 @@ object ScrCall {
     val active get() = cur.isNotEmpty()
     fun wantsProj(): Boolean {
         val ctx = app ?: return false
-        return active && codec == "h264" && Proj.h264Source(ctx, codec, AdbH264.can(ctx)) == "proj"
+        return active && codec == "h264" && Proj.h264Source(ctx, codec, AdbH264.can(ctx), smooth) == "proj"
     }
 
     /** From [Call.fromRelay] when `call.kind == "scr"`. */
@@ -75,12 +75,14 @@ object ScrCall {
                     return
                 }
                 val aud = c.optString("aud").takeIf { it == "mic" } ?: ""
+                val boost = c.optBoolean("smooth", false)
                 AutoGrant.castSoon(g)   // fast-cast permissions missing: auto-setup them now for the next session
                 cur = id; offer = c; app = g.applicationContext; audMode = aud; audErr = ""
-                smooth = false
+                smooth = boost
                 codec = "h264"
                 AdbH264.reset()
                 ProjH264.reset()
+                if (boost && !Proj.isOn()) Proj.ensure(g.applicationContext)   // parent explicitly pressed Boost
                 curQ = "auto"; curBuf = 0L; lastEnsureSmooth = 0L
                 synchronized(frameLock) { lastSig = -1L; lastAt = 0L; lastErr = ""; lastQ = ""; lastFrameRef = null; lastRawPkt = ByteArray(0) }
                 synchronized(pktLock) { pendingPkt = null; h264Queue.clear(); awaitingKey = true; pendingBusy = false }
@@ -167,19 +169,20 @@ object ScrCall {
     private fun h264Active(): Boolean = AdbH264.active || ProjH264.active
     private fun h264Stop(tag: String) { AdbH264.stop(tag); ProjH264.stop(tag) }
     private fun h264Key(tag: String) { if (AdbH264.active) AdbH264.requestKeyFrame(tag) else ProjH264.requestKeyFrame(tag) }
-    private fun h264Update(tag: String) { AdbH264.update(tag, curQ, curBuf); ProjH264.update(tag, curQ, curBuf) }
+    private fun h264Update(tag: String) { AdbH264.update(tag, curQ, curBuf); ProjH264.update(tag, curQ, curBuf, smooth) }
 
     private fun syncEncoder(ctx: Context, id: String) {
         val tag = "scr:$id"
-        val source = if (cur == id) Proj.h264Source(ctx, codec, AdbH264.can(ctx)) else "jpeg"
+        val source = if (cur == id) Proj.h264Source(ctx, codec, AdbH264.can(ctx), smooth) else "jpeg"
         val wantAdb = source == "adb"
         val wantProj = source == "proj"
-        smooth = wantProj
-        if (wantProj && !Proj.isOn()) Proj.ensureAllowed(ctx)   // no-op without the setup grant: never a surprise dialog
+        if (wantProj && !Proj.isOn()) {
+            if (smooth) Proj.ensure(ctx) else Proj.ensureAllowed(ctx)   // consent dialog only when parent explicitly pressed Boost
+        }
         val onH264: (ByteArray, Boolean) -> Unit = { pkt, key ->
             if (cur == id && codec == "h264") {
                 synchronized(pktLock) {
-                    val cap = LiveLogic.h264QueueCap(ProjH264.active, AdbH264.active)   // ~400 ms at 30 fps avoids jitter keyframe storms
+                    val cap = LiveLogic.h264QueueCap(ProjH264.active, AdbH264.active, smooth)   // ~266-400 ms avoids jitter keyframe storms
                     if (h264Queue.size >= cap) {
                         h264Queue.clear()
                         awaitingKey = true
@@ -207,8 +210,8 @@ object ScrCall {
                     if (ProjH264.active) ProjH264.stop(tag)
                 } else if (!ProjH264.active) {
                     synchronized(pktLock) { pendingPkt = null; h264Queue.clear(); awaitingKey = true }
-                    ProjH264.start(ctx, tag, curQ, onH264)
-                } else ProjH264.update(tag, curQ, curBuf)
+                    ProjH264.start(ctx, tag, curQ, smooth, onH264)
+                } else ProjH264.update(tag, curQ, curBuf, smooth)
             }
             else -> {
                 if (h264Active()) {
@@ -228,7 +231,7 @@ object ScrCall {
                 val busy: Boolean
                 if (h264Active()) {
                     busy = false
-                } else if (Proj.state == "asking" && Proj.projectMediaAllowed(ctx) && !ProjH264.failed && codec == "h264") {
+                } else if (Proj.state == "asking" && (smooth || Proj.projectMediaAllowed(ctx)) && !ProjH264.failed && codec == "h264") {
                     busy = false
                 } else {
                     val pkt = nextPacket(curQ, curBuf)
@@ -240,7 +243,7 @@ object ScrCall {
                         if (busy) synchronized(pktLock) { if (pendingPkt == null) pendingBusy = true }
                     }
                 }
-                val gap = if (h264Active()) 80L else if (Proj.state == "asking" && Proj.projectMediaAllowed(ctx) && !ProjH264.failed && codec == "h264") 30L else if (busy && !Proj.isOn()) 30L else Acc.frameGapMs()
+                val gap = if (h264Active()) 80L else if (Proj.state == "asking" && (smooth || Proj.projectMediaAllowed(ctx)) && !ProjH264.failed && codec == "h264") 30L else if (busy && !Proj.isOn()) 30L else Acc.frameGapMs()
                 val wait = (gap - (System.currentTimeMillis() - t0)).coerceAtLeast(4L)
                 try { Thread.sleep(wait) } catch (_: InterruptedException) { break }
             }
@@ -341,12 +344,27 @@ object ScrCall {
             }
         }
         @JavascriptInterface fun setSmooth(on: Boolean): String {
-            smooth = false
-            return """{"ok":false,"st":"off"}"""
+            val id = cur; if (id.isEmpty()) return """{"ok":false,"st":"off"}"""
+            smooth = on
+            if (on) {
+                codec = "h264"
+                ProjH264.reset()
+                AdbH264.stop("scr:$id")
+                AutoGrant.castSoon(ctx)
+                val p = Proj.ensure(ctx)
+                ProjH264.update("scr:$id", curQ, curBuf, true)
+                return JSONObject().put("ok", true).put("st", if (p != null) "on" else Proj.state).toString()
+            }
+            ProjH264.update("scr:$id", curQ, curBuf, false)
+            if (Build.VERSION.SDK_INT >= 30 && Proj.isOn()) {
+                ProjH264.stop("scr:$id")
+                Proj.stop(ctx)
+            }
+            return """{"ok":true,"st":"off"}"""
         }
         @JavascriptInterface fun setCodec(c: String) {
             val id = cur; if (id.isEmpty()) return
-            val next = if (c == "h264" && (Proj.projectMediaAllowed(ctx) || Proj.isOn() || AdbH264.can(ctx) || !ProjH264.failed)) "h264" else "jpeg"
+            val next = if (c == "h264" && (smooth || Proj.projectMediaAllowed(ctx) || Proj.isOn() || AdbH264.can(ctx) || !ProjH264.failed)) "h264" else "jpeg"
             if (next == codec) return
             codec = next
             synchronized(pktLock) { pendingPkt = null; h264Queue.clear(); awaitingKey = true }

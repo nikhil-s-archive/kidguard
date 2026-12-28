@@ -25,19 +25,21 @@ object ProjH264 {
     fun reset() { failedUntil = 0L }
     @Volatile private var ownerTag = ""
     @Volatile private var qMode = "auto"
+    @Volatile private var boostMode = false
     @Volatile private var bufBytes = 0L
     @Volatile private var keyReq = false
 
     private var worker: Thread? = null
     private var codecRef: MediaCodec? = null
 
-    fun start(ctx: Context, tag: String, mode: String, onFrame: (pkt: ByteArray, key: Boolean) -> Unit): Boolean {
+    fun start(ctx: Context, tag: String, mode: String, boost: Boolean = false, onFrame: (pkt: ByteArray, key: Boolean) -> Unit): Boolean {
         if (!Proj.isOn() || failed) return false
         synchronized(this) {
-            if (active && ownerTag == tag) { qMode = mode; return true }
+            if (active && ownerTag == tag) { qMode = mode; boostMode = boost; return true }
             stopLocked()
             ownerTag = tag
             qMode = mode
+            boostMode = boost
             bufBytes = 0L
             keyReq = true
             active = true
@@ -47,10 +49,11 @@ object ProjH264 {
         return true
     }
 
-    fun update(tag: String, mode: String, buf: Long) {
+    fun update(tag: String, mode: String, buf: Long, boost: Boolean = boostMode) {
         if (!active || ownerTag != tag) return
         qMode = mode
         bufBytes = buf
+        boostMode = boost
     }
 
     fun requestKeyFrame(tag: String = ownerTag) {
@@ -142,7 +145,7 @@ object ProjH264 {
         try {
             while (active && ownerTag == tag && Proj.isOn()) {
                 val now = System.currentTimeMillis()
-                val p = LiveLogic.h264Profile(qMode, bufBytes)
+                val p = LiveLogic.h264Profile(qMode, bufBytes, boostMode)
                 if (codec == null || now - lastCheck >= 400L) {
                     lastCheck = now
                     val (rw, rh) = Proj.displaySize(ctx)
@@ -165,7 +168,7 @@ object ProjH264 {
                     keyReq = false
                     runCatching { c.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }
                 }
-                val idx = try { c.dequeueOutputBuffer(info, 10_000L) } catch (_: Throwable) { break }
+                val idx = try { c.dequeueOutputBuffer(info, 8_000L) } catch (_: Throwable) { break }
                 if (idx >= 0) {
                     try {
                         val ob = c.getOutputBuffer(idx)
