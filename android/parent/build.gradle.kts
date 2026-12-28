@@ -31,8 +31,22 @@ android {
         targetSdk = 34
         versionCode = (property("kg.code") as String).toInt()
         versionName = property("kg.version") as String
-        fcm.forEach { (k, v) -> resValue("string", k, v) }
-        buildConfigField("String", "FCM_APP_ID", "\"" + (fcm["google_app_id"] ?: "") + "\"")
+    }
+    // free = kidguard-parent.apk (no subscription). sub = kidguard-parents-sub.apk (2-hour trial, then GitHub code check).
+    flavorDimensions += "tier"
+    productFlavors {
+        create("free") {
+            dimension = "tier"
+            fcm.forEach { (k, v) -> resValue("string", k, v) }
+            buildConfigField("String", "FCM_APP_ID", "\"" + (fcm["google_app_id"] ?: "") + "\"")
+            buildConfigField("boolean", "SUB_REQUIRED", "false")
+        }
+        create("sub") {
+            dimension = "tier"
+            applicationIdSuffix = ".sub"
+            buildConfigField("String", "FCM_APP_ID", "\"\"")
+            buildConfigField("boolean", "SUB_REQUIRED", "true")
+        }
     }
     buildFeatures { buildConfig = true; resValues = true }
     signingConfigs {

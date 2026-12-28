@@ -186,6 +186,7 @@ object Notif {
 class AnswerReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, i: Intent) {
         val c = ctx.applicationContext   // App: notification text in the chosen language
+        if (Sub.isLocked(c)) return
         val k = Notif.kidOf(c, i.getStringExtra(Notif.EXTRA_KID)) ?: return
         val req = i.getStringExtra("req")?.takeIf { it.isNotEmpty() && it.length <= 64 } ?: return
         val ok = i.getBooleanExtra("ok", false)
@@ -212,6 +213,7 @@ class AnswerReceiver : BroadcastReceiver() {
 class AnswerJob : JobService() {
     override fun onStartJob(p: JobParameters): Boolean {
         val c = applicationContext
+        if (Sub.isLocked(c)) return false
         val x = p.extras
         Thread({
             var again = false

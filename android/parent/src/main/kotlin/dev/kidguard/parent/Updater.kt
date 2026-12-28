@@ -20,6 +20,7 @@ object Updater {
     }
 
     fun check(a: MainActivity) {
+        if (BuildConfig.SUB_REQUIRED) { a.push(JSONObject().put("st", "ok")); return }
         if (busy) return
         busy = true
         a.push(JSONObject().put("st", "checking"))
@@ -39,6 +40,7 @@ object Updater {
     }
 
     fun install(a: MainActivity, tag: String) {
+        if (BuildConfig.SUB_REQUIRED) return
         if (busy || !Regex("\\d{1,4}(\\.\\d{1,4}){1,3}").matches(tag)) return
         if (!a.packageManager.canRequestPackageInstalls()) {
             // user must allow installs from this app first; the page asks again after they come back

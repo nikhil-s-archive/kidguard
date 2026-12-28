@@ -120,6 +120,7 @@ class Proxy(private val ctx: Context, val port: Int) {
     private fun forward(r: Req): Res {
         val (target, rest) = Logic.parseKidPath(r.path) ?: return Res.json("{\"error\":\"bad target\"}", 400)
         if (!Logic.allowedRequest(Store.kids(ctx), target, r.method, rest)) return Res.json("{\"error\":\"unknown target\"}", 403)
+        if (Sub.isLocked(ctx) && !SubLogic.allowProxyPath(r.method, rest)) return Res.json("{\"error\":\"subscription required\"}", 402)
         val q = if (r.rawQuery.isNotEmpty()) "?" + r.rawQuery else ""
         val other = Logic.otherRelay(target)
         val url = (if (altRelay && other != null) other else target) + rest + q

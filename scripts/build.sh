@@ -27,11 +27,12 @@ node scripts/check-need.mjs     # every command / rule key newer than the baseli
 node scripts/check-setup.mjs     # the 4 setup paths grant the same things
 node scripts/check-assets.mjs   # every ui/assets file wired in index.html + relay; i18n keys in both languages
 scripts/check-js.sh              # page-script runtime bugs node --check misses (const reassign, ...)
-(cd android && ./gradlew -q ${OPTS[@]+"${OPTS[@]}"} testKidDebugUnitTest assembleKidRelease assembleHomeRelease :parent:testDebugUnitTest :parent:assembleRelease)
+(cd android && ./gradlew -q ${OPTS[@]+"${OPTS[@]}"} testKidDebugUnitTest assembleKidRelease assembleHomeRelease :parent:testFreeDebugUnitTest :parent:assembleFreeRelease :parent:assembleSubRelease)
 mkdir -p build
 cp android/app/build/outputs/apk/kid/release/app-kid-release.apk build/kidguard.apk
 cp android/app/build/outputs/apk/home/release/app-home-release.apk build/kidguard-home.apk
-cp android/parent/build/outputs/apk/release/parent-release.apk build/kidguard-parent.apk
+cp android/parent/build/outputs/apk/free/release/parent-free-release.apk build/kidguard-parent.apk
+cp android/parent/build/outputs/apk/sub/release/parent-sub-release.apk build/kidguard-parents-sub.apk
 # parent watch app for Wear OS (watch/wearos, own Gradle project + own key app/wear-signing.jks, own version wear.*);
 # shipped in every release so the guide links releases/latest/download/kidguard-wear.apk. No key on this machine
 # (CI, a fresh clone): skipped, the release then lacks it (release-check says so).
@@ -46,8 +47,8 @@ C=$(sed -n 's/^kg.code=//p' android/gradle.properties)
 rm -f build/*.sha256 build/kidguard-[0-9]*.apk build/kidguard-home-[0-9]*.apk build/kidguard-parent-[0-9]*.apk
 sha() { shasum -a 256 "build/$1" | awk '{print $1}'; }
 WEAR=""; [ -f build/kidguard-wear.apk ] && WEAR=$(printf ', "kidguard-wear.apk": "%s"' "$(sha kidguard-wear.apk)")
-printf '{"version": "%s", "code": %s, "files": {"kidguard.apk": "%s", "kidguard-home.apk": "%s", "kidguard-parent.apk": "%s"%s}}\n' \
-  "$V" "$C" "$(sha kidguard.apk)" "$(sha kidguard-home.apk)" "$(sha kidguard-parent.apk)" "$WEAR" > build/version.json
+printf '{"version": "%s", "code": %s, "files": {"kidguard.apk": "%s", "kidguard-home.apk": "%s", "kidguard-parent.apk": "%s", "kidguard-parents-sub.apk": "%s"%s}}\n' \
+  "$V" "$C" "$(sha kidguard.apk)" "$(sha kidguard-home.apk)" "$(sha kidguard-parent.apk)" "$(sha kidguard-parents-sub.apk)" "$WEAR" > build/version.json
 printf '%s\n' "$V" > build/version.txt
 perl -pi -e 's#<span class="ver">v[0-9.]*</span>#<span class="ver">v'"$V"'</span>#g' \
   website/index.html website/en/index.html website/guide.html website/en/guide.html

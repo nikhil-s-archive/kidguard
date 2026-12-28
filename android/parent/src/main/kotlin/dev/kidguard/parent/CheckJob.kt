@@ -57,6 +57,7 @@ class CheckJob : JobService() {
         }
 
         fun run(c: Context) {
+            if (Sub.isLocked(c)) return
             runCatching { checkUpdate(c) }.onFailure { android.util.Log.w("KGParent", "update check", it) }
             runCatching { Proxy.hub(c).let { h -> if (System.currentTimeMillis() - h.lastCheck > 6 * 3_600_000L) h.checkAsync(0) } }   // the page (UI pack)
             Store.setCheckAt(c, System.currentTimeMillis())
@@ -72,6 +73,7 @@ class CheckJob : JobService() {
 
         /** The check for one kid (also called by an FCM "ev" push, [Push.handle]). */
         fun runKid(c: Context, k: Logic.KidCfg) {
+            if (Sub.isLocked(c)) return
             val cm = c.getSystemService(ConnectivityManager::class.java)
             if (cm.activeNetwork == null) return   // our own phone is offline: nothing to conclude about the kid
             val now = System.currentTimeMillis()
@@ -207,6 +209,7 @@ class CheckJob : JobService() {
 
         /** Once a day: is there a newer release? Notifies once per version; the tap opens the app on "App settings" (in-app download, [Updater]). */
         fun checkUpdate(c: Context) {
+            if (BuildConfig.SUB_REQUIRED) return
             val now = System.currentTimeMillis()
             if (now - Store.updateAt(c) < 24 * 3_600_000L) return
             val u = java.net.URL(Logic.RELEASES).openConnection() as java.net.HttpURLConnection

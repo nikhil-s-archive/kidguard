@@ -95,23 +95,24 @@ jobs:
           echo "Using version: kg.version=$NEW_V (was $CUR_V), kg.code=$NEW_C (repo=$CUR_C, latest_release=${LATEST_CODE:-none})"
       - name: Build APKs
         working-directory: android
-        run: ./gradlew --no-daemon assembleKidRelease assembleHomeRelease :parent:assembleRelease
+        run: ./gradlew --no-daemon assembleKidRelease assembleHomeRelease :parent:assembleFreeRelease :parent:assembleSubRelease
       - name: Package release assets
         run: |
           mkdir -p build
           cp android/app/build/outputs/apk/kid/release/app-kid-release.apk build/kidguard.apk
           cp android/app/build/outputs/apk/home/release/app-home-release.apk build/kidguard-home.apk
-          cp android/parent/build/outputs/apk/release/parent-release.apk build/kidguard-parent.apk
+          cp android/parent/build/outputs/apk/free/release/parent-free-release.apk build/kidguard-parent.apk
+          cp android/parent/build/outputs/apk/sub/release/parent-sub-release.apk build/kidguard-parents-sub.apk
           V=$(sed -n 's/^kg\.version=//p' android/gradle.properties)
           C=$(sed -n 's/^kg\.code=//p' android/gradle.properties)
           sha() { sha256sum "build/$1" | cut -d' ' -f1; }
-          printf '{"version": "%s", "code": %s, "files": {"kidguard.apk": "%s", "kidguard-home.apk": "%s", "kidguard-parent.apk": "%s"}}\n' \
-            "$V" "$C" "$(sha kidguard.apk)" "$(sha kidguard-home.apk)" "$(sha kidguard-parent.apk)" > build/version.json
+          printf '{"version": "%s", "code": %s, "files": {"kidguard.apk": "%s", "kidguard-home.apk": "%s", "kidguard-parent.apk": "%s", "kidguard-parents-sub.apk": "%s"}}\n' \
+            "$V" "$C" "$(sha kidguard.apk)" "$(sha kidguard-home.apk)" "$(sha kidguard-parent.apk)" "$(sha kidguard-parents-sub.apk)" > build/version.json
           printf '%s\n' "$V" > build/version.txt
-          (cd build && for f in kidguard.apk kidguard-home.apk kidguard-parent.apk; do sha256sum "$f" > "$f.sha256"; done)
+          (cd build && for f in kidguard.apk kidguard-home.apk kidguard-parent.apk kidguard-parents-sub.apk; do sha256sum "$f" > "$f.sha256"; done)
       - name: Verify APK signatures and versions
         run: |
-          for f in build/kidguard.apk build/kidguard-home.apk build/kidguard-parent.apk; do
+          for f in build/kidguard.apk build/kidguard-home.apk build/kidguard-parent.apk build/kidguard-parents-sub.apk; do
             echo "=== $f ==="
             keytool -printcert -jarfile "$f" 2>/dev/null | grep -E "Owner:|SHA256:" || true
           done
@@ -130,11 +131,13 @@ jobs:
             build/kidguard.apk
             build/kidguard-home.apk
             build/kidguard-parent.apk
+            build/kidguard-parents-sub.apk
             build/version.json
             build/version.txt
             build/kidguard.apk.sha256
             build/kidguard-home.apk.sha256
             build/kidguard-parent.apk.sha256
+            build/kidguard-parents-sub.apk.sha256
           )
           for try in 1 2 3 4; do
             if gh release view "$TAG" >/dev/null 2>&1; then

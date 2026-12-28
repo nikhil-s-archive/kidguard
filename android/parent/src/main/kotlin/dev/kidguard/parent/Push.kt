@@ -27,6 +27,7 @@ object Push {
 
     /** Registers this phone's FCM token with every relay kid; [removed] relay kids get it unregistered. */
     fun sync(c: Context, removed: List<Logic.KidCfg> = emptyList(), force: Boolean = false) {
+        if (Sub.isLocked(c)) return
         app(c) ?: return
         FirebaseMessaging.getInstance().token.addOnSuccessListener { t -> Thread({ send(c, t, removed, force) }, "kg-push").start() }
             .addOnFailureListener { Log.w("KGParent", "fcm token", it) }
@@ -63,6 +64,7 @@ object Push {
 
     /** Called for every incoming data message. Marks the event seen so the background check does not repeat it. */
     fun handle(c: Context, data: Map<String, String>) {
+        if (Sub.isLocked(c)) return
         if (!Store.notify(c) || !CheckJob.canNotify(c)) return   // not shown = not marked seen: the background check retries
         // "nf": the kid got new notifications (rule watch.notif); no text in the push: read them from its relay
         if (data["kind"] == "nf") { Logic.pushKid(Logic.parseKids(Store.kids(c)), data["kid"])?.let { k -> runCatching { KidNotif.fromRelay(c, k) }.onFailure { Log.w("KGParent", "nf", it) } }; return }

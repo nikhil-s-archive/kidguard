@@ -97,4 +97,18 @@
     <string name="lock_sub">Your fingerprint, face or phone PIN</string>
     <string name="lock_btn">Unlock</string>
     <string name="cam_again">Camera allowed? Tap again to take the photo or video.</string>
+    <string name="sub_title">Subscription required</string>
+    <string name="sub_body">Your %1$d-hour free trial has ended. All features are paused until your subscription is active. Send the unique code below to subscribe, then tap Verify.</string>
+    <string name="sub_body_expired">Your subscription ended on %1$s. All features are paused until you renew. Send the unique code below to renew, then tap Verify.</string>
+    <string name="sub_code_label">Your unique code</string>
+    <string name="sub_verify">Verify</string>
+    <string name="sub_copy">Copy code</string>
+    <string name="sub_close">Close</string>
+    <string name="sub_copied">Code copied</string>
+    <string name="sub_checking">Checking subscription…</string>
+    <string name="sub_activated">Subscription activated! All features are now unlocked.</string>
+    <string name="sub_activated_until">Subscription activated until %1$s.</string>
+    <string name="sub_expired_remote">Your previous subscription period has expired. Please renew and tap Verify again.</string>
+    <string name="sub_not_active">Not active yet. Send this code to activate, then tap Verify.</string>
+    <string name="sub_err_net">Couldn\'t check right now. Check your internet and try again.</string>
 </resources>

@@ -83,4 +83,18 @@
     <string name="lock_sub">Vân tay, khuôn mặt hoặc mã máy</string>
     <string name="lock_btn">Mở khoá</string>
     <string name="cam_again">Cho phép camera xong, bấm lại để chụp hoặc quay.</string>
+    <string name="sub_title">Cần đăng ký gói</string>
+    <string name="sub_body">Bản dùng thử %1$d giờ đã hết hạn. Tất cả tính năng tạm dừng cho đến khi kích hoạt gói. Gửi mã riêng bên dưới để đăng ký, sau đó bấm Xác minh.</string>
+    <string name="sub_body_expired">Gói đăng ký đã hết hạn vào %1$s. Tất cả tính năng tạm dừng cho đến khi gia hạn. Gửi mã riêng bên dưới để gia hạn, sau đó bấm Xác minh.</string>
+    <string name="sub_code_label">Mã riêng của bạn</string>
+    <string name="sub_verify">Xác minh</string>
+    <string name="sub_copy">Sao chép mã</string>
+    <string name="sub_close">Đóng</string>
+    <string name="sub_copied">Đã sao chép mã</string>
+    <string name="sub_checking">Đang kiểm tra đăng ký…</string>
+    <string name="sub_activated">Đã kích hoạt! Tất cả tính năng đã mở khoá.</string>
+    <string name="sub_activated_until">Đã kích hoạt đến %1$s.</string>
+    <string name="sub_expired_remote">Thời hạn gói trước đã hết. Hãy gia hạn rồi bấm Xác minh lại.</string>
+    <string name="sub_not_active">Chưa kích hoạt. Hãy gửi mã này để đăng ký rồi bấm Xác minh.</string>
+    <string name="sub_err_net">Không kiểm tra được lúc này. Kiểm tra mạng và thử lại.</string>
 </resources>

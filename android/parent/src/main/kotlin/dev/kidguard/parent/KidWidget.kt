@@ -43,6 +43,10 @@ class KidWidget : AppWidgetProvider() {
     }
 
     private fun press(c: Context, i: Intent) {
+        if (Sub.isLocked(c)) {
+            runCatching { c.startActivity(Intent(c, MainActivity::class.java).putExtra(MainActivity.EXTRA_SUB, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
+            return
+        }
         val k = Notif.kidOf(c, i.getStringExtra(Notif.EXTRA_KID)) ?: return
         val h = Notif.kidHash(k)
         val plus = i.action == ACT_PLUS
