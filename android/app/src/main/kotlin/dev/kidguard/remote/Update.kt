@@ -29,6 +29,9 @@ object UpdateLogic {
     const val LATEST_MANIFEST_URL = "$LATEST/download/${Release.MANIFEST}"
     const val LATEST_APK_URL = "$LATEST/download/kidguard.apk"
     const val DAY_MS = 24 * 3_600_000L
+    const val RETRY_MS = 3_600_000L
+    const val ADB_STAGE = "/data/local/tmp/kg-upd.apk"
+    const val ADB_LOG = "/data/local/tmp/kg-upd.log"
 
     /** "0.9.0" from a `Location: …/releases/tag/v0.9.0` redirect, or null. */
     fun tagFromLocation(loc: String?): String? = Release.tagFromLocation(loc)
@@ -41,6 +44,28 @@ object UpdateLogic {
     }
 
     fun apkUrl(tag: String, name: String) = "$GH/$REPO/releases/download/v$tag/$name"
+    fun apkUrlRaw(tag: String, name: String) = "$GH/$REPO/releases/download/$tag/$name"
+
+    /** Candidate asset URLs for a tag (`v2.9`, `2.9`, then `/releases/latest/download/...`). */
+    fun tagUrls(tag: String, name: String): List<String> =
+        listOf(apkUrl(tag, name), apkUrlRaw(tag, name), "$LATEST/download/$name").distinct()
+
+    /** Parses `pm install -r` output: true = Success, false = Failure/Error/Exception, null = empty / still running. */
+    fun adbInstallResult(out: String?): Boolean? {
+        if (out.isNullOrBlank()) return null
+        val lines = out.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.any { it.equals("Success", ignoreCase = true) }) return true
+        if (lines.any { it.contains("Failure", ignoreCase = true) || it.contains("Exception", ignoreCase = true) || it.contains("Error:", ignoreCase = true) }) return false
+        return null
+    }
+
+    /** Whether [Update.maybe] should start an automatic background check/install right now. */
+    fun shouldCheck(autoUpdate: Boolean, waitingSince: Long, lastDoneAt: Long, triedAt: Long, now: Long, screenOn: Boolean): Boolean {
+        if (!autoUpdate) return false
+        if (waitingSince > 0L) return installNow(false, screenOn, now - waitingSince)
+        if (now - lastDoneAt < DAY_MS) return false
+        return now - triedAt >= RETRY_MS
+    }
 
     /** The OS refuses quiet self-updates for good (HyperOS PKMSImpl.assertCallerAndPackage), not a one-off failure. */
     fun quietDenied(msg: String) = msg.contains("Permission denied", ignoreCase = true)
@@ -115,8 +140,17 @@ object Update {
         return JSONObject().put("latest", latest).put("status", status).put("err", err).put("checkedAt", p.getLong("at", 0)).put("pct", if (status == "downloading") pct else -1)
     }
 
-    /** Automatic APK updates on the kid's phone are disabled; parent installs/updates apps explicitly. */
-    fun maybe(ctx: Context, r: Rules, now: Long) {}
+    /** From the guard tick: at most once a day (retries hourly on failure), on its own thread. */
+    fun maybe(ctx: Context, r: Rules, now: Long) {
+        if (!r.autoUpdate) return
+        // downloaded and checked, waiting for the screen to go off: this runs once a minute then (Guard tick)
+        if (waitingSince > 0) {
+            if (UpdateLogic.installNow(false, screenOn(ctx), now - waitingSince)) start(ctx, false)
+            return
+        }
+        if (!UpdateLogic.shouldCheck(r.autoUpdate, waitingSince, prefs(ctx).getLong("at", 0), triedAt, now, screenOn(ctx))) return
+        triedAt = now; start(ctx, false)
+    }
 
     /** [force] = the parent asked: also install a download that is already waiting (basic: notify again). */
     fun start(ctx: Context, force: Boolean): Boolean {
@@ -132,6 +166,7 @@ object Update {
 
     private fun run(ctx: Context, force: Boolean) {
         status = "checking"; err = ""
+        if (force) prefs(ctx).edit().remove("badTag").apply()   // parent explicitly asked: retry even if an earlier build of this tag was bad
         val tag = check(ctx)
         prefs(ctx).edit().putString("latest", tag).apply()
         latest = tag
@@ -146,11 +181,14 @@ object Update {
             download(ctx, tag, f); prefs(ctx).edit().putString("apkTag", tag).apply()
         }
         try { verifyPackage(ctx, f) } catch (e: IllegalStateException) { prefs(ctx).edit().putString("badTag", tag).apply(); done(); throw e }
-        // an install that needs nobody (owner, or basic mode's quiet self-update) restarts the app: not in the middle of the child's use
+        // an install that needs nobody (owner, basic quiet self-update, or self-adb pm install) restarts the app: not in the middle of the child's use
         // HyperOS refused a quiet self-update once ("MIUILOG- assertCallerAndPackage ... Permission denied", Poco 2026-11-20):
-        // don't try again on this OS build (each try costs a Play Protect scan + a dead session); the child taps instead
+        // don't try again on this OS build (each try costs a Play Protect scan + a dead session); use self-adb or ask instead
+        val owner = Policy.isOwner(ctx)
         val quietOk = prefs(ctx).getString("quietNo", "") != Build.FINGERPRINT
-        val silent = Policy.isOwner(ctx) || (quietOk && Build.VERSION.SDK_INT >= 31 && ctx.packageManager.canRequestPackageInstalls())
+        val quietCan = !owner && quietOk && Build.VERSION.SDK_INT >= 31 && ctx.packageManager.canRequestPackageInstalls()
+        val adbCan = !owner && Shell.can(ctx)
+        val silent = owner || quietCan || adbCan
         val now = System.currentTimeMillis()
         if (silent && !UpdateLogic.installNow(force, screenOn(ctx), if (waitingSince > 0) now - waitingSince else 0)) {
             if (waitingSince == 0L) { waitingSince = now; Log.i(TAG, "update $tag ready, installs when the screen is off") }
@@ -158,8 +196,9 @@ object Update {
         }
         waitingSince = 0
         prefs(ctx).edit().putString("from", current()).commit()   // the new version's first screen says "updated to"
-        if (Policy.isOwner(ctx)) { status = "installing"; installSilently(ctx, f) }
-        else if (silent && installQuiet(ctx, f)) status = ""
+        if (owner) { status = "installing"; installSilently(ctx, f) }
+        else if (quietCan && installQuiet(ctx, f)) status = ""
+        else if (adbCan && installViaAdb(ctx, f)) status = ""
         else {
             status = "ready"
             // the parent asked: open the system "Update?" screen now; a blocked background start opens on next MainActivity
@@ -195,22 +234,32 @@ object Update {
         return c
     }
 
+    private fun openFirst(ctx: Context, urls: List<String>): HttpURLConnection {
+        var last: Throwable? = null
+        for (url in urls) {
+            try { return get(ctx, url) } catch (e: Throwable) { last = e }
+        }
+        throw last ?: IllegalStateException(ctx.getString(R.string.err_generic))
+    }
+
     private fun download(ctx: Context, tag: String, f: File) {
-        val manifestBody = runCatching { get(ctx, UpdateLogic.apkUrl(tag, dev.kidguard.Release.MANIFEST)).inputStream.use { String(it.readBytes()) } }
-            .getOrElse { get(ctx, UpdateLogic.LATEST_MANIFEST_URL).inputStream.use { String(it.readBytes()) } }
+        val manifestConn = openFirst(ctx, UpdateLogic.tagUrls(tag, dev.kidguard.Release.MANIFEST))
+        val manifestBody = try { manifestConn.inputStream.use { String(it.readBytes()) } } finally { manifestConn.disconnect() }
         val want = dev.kidguard.Release.shaIn(manifestBody, "kidguard.apk")
             ?: throw IllegalStateException(ctx.getString(R.string.err_sha_read))
         val tmp = File(f.parentFile, "update.part"); val md = MessageDigest.getInstance("SHA-256")
         try {
-            val c = runCatching { get(ctx, UpdateLogic.apkUrl(tag, "kidguard.apk")) }.getOrElse { get(ctx, UpdateLogic.LATEST_APK_URL) }
-            val total = c.contentLengthLong; var got = 0L
-            c.inputStream.use { i -> tmp.outputStream().use { o ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val n = i.read(buf); if (n < 0) break; md.update(buf, 0, n); o.write(buf, 0, n)
-                    got += n; if (total > 0) pct = (got * 100 / total).toInt().coerceIn(0, 100)
-                }
-            } }
+            val c = openFirst(ctx, UpdateLogic.tagUrls(tag, "kidguard.apk"))
+            try {
+                val total = c.contentLengthLong; var got = 0L
+                c.inputStream.use { i -> tmp.outputStream().use { o ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = i.read(buf); if (n < 0) break; md.update(buf, 0, n); o.write(buf, 0, n)
+                        got += n; if (total > 0) pct = (got * 100 / total).toInt().coerceIn(0, 100)
+                    }
+                } }
+            } finally { c.disconnect() }
         } catch (e: Throwable) { tmp.delete(); throw e }
         if (md.digest().joinToString("") { "%02x".format(it) } != want) { tmp.delete(); throw IllegalStateException(ctx.getString(R.string.upd_err_sha)) }
         if (!tmp.renameTo(f)) throw IllegalStateException(ctx.getString(R.string.upd_err_save))
@@ -222,13 +271,19 @@ object Update {
         val pi = ctx.packageManager.getPackageArchiveInfo(f.path, 0)
         val code = if (Build.VERSION.SDK_INT >= 28) pi?.longVersionCode ?: 0 else (pi?.versionCode ?: 0).toLong()
         if (pi?.packageName != ctx.packageName || code <= BuildConfig.VERSION_CODE) {
-            f.delete(); throw IllegalStateException(ctx.getString(R.string.upd_err_invalid))
+            Log.w(TAG, "update invalid: pkg=${pi?.packageName} code=$code cur=${BuildConfig.VERSION_CODE}")
+            f.delete()
+            val why = if (pi?.packageName != ctx.packageName) " (${pi?.packageName ?: "?"})" else " (code $code <= ${BuildConfig.VERSION_CODE})"
+            throw IllegalStateException(ctx.getString(R.string.upd_err_invalid) + why)
         }
     }
 
     private fun session(ctx: Context, f: File): Pair<PackageInstaller, Int> {
         val pi = ctx.packageManager.packageInstaller
-        val p = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply { setAppPackageName(ctx.packageName) }
+        val p = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(ctx.packageName)
+            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
         val id = pi.createSession(p)
         try { pi.openSession(id).use { s -> f.inputStream().use { i -> s.openWrite("kg", 0, f.length()).use { o -> i.copyTo(o); s.fsync(o) } } } }
         catch (e: Throwable) { runCatching { pi.abandonSession(id) }; throw e }
@@ -243,12 +298,57 @@ object Update {
         listOf(UserManager.DISALLOW_INSTALL_APPS, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES).forEach { runCatching { d.clearUserRestriction(a, it) } }
         try {
             val (pi, id) = session(ctx, f)
-            pi.openSession(id).use { s ->
-                val res = Ts.commitAndWait(ctx, s, "dev.kidguard.SELF_UPDATE")
-                if (res != null) throw IllegalStateException(ctx.getString(R.string.err_install, res))
-            }
+            val res = pi.openSession(id).use { s -> Ts.commitAndWait(ctx, s, "dev.kidguard.SELF_UPDATE") }
+            if (res == ctx.getString(R.string.err_timeout)) { Log.i(TAG, "owner update still running after wait"); status = ""; return }
+            if (res != null) { runCatching { pi.abandonSession(id) }; throw IllegalStateException(ctx.getString(R.string.err_install, res)) }
             status = ""
         } finally { installing = false; runCatching { Policy.apply(ctx, Store.of(ctx).rules) } }
+    }
+
+    /**
+     * Basic mode with self-adb: stage the verified APK in /data/local/tmp and run `pm install -r` detached from our
+     * process (survives the SIGHUP when Android kills KidGuard to replace it). Returns true on success or still-running.
+     */
+    private fun installViaAdb(ctx: Context, f: File): Boolean {
+        val extDir = ctx.getExternalFilesDir(null) ?: return false
+        val extApk = File(extDir, "update.apk")
+        val src = extApk.path.replaceFirst("/storage/emulated/0", "/sdcard")
+        if (!Regex("/[A-Za-z0-9_./-]{1,300}").matches(src) || src.contains("..")) return false
+        return try {
+            f.inputStream().use { i -> extApk.outputStream().use { o -> i.copyTo(o) } }
+            val expected = extApk.length()
+            val staged = SelfAdb.run(ctx, "rm -f ${UpdateLogic.ADB_STAGE} ${UpdateLogic.ADB_LOG} && cp '$src' ${UpdateLogic.ADB_STAGE} && stat -c %s ${UpdateLogic.ADB_STAGE}")
+            val got = staged?.lines()?.lastOrNull()?.trim()?.toLongOrNull() ?: -1L
+            if (got != expected) {
+                Log.w(TAG, "adb update stage mismatch: got=$got expected=$expected")
+                SelfAdb.run(ctx, "rm -f ${UpdateLogic.ADB_STAGE}")
+                return false
+            }
+            status = "installing"
+            SelfAdb.run(ctx, "(trap '' HUP; pm install -r ${UpdateLogic.ADB_STAGE} > ${UpdateLogic.ADB_LOG} 2>&1; rm -f ${UpdateLogic.ADB_STAGE}) </dev/null >/dev/null 2>&1 &")
+            // On success, Android kills this process mid-sleep and Boot restarts the new version.
+            for (i in 0 until 15) {
+                Thread.sleep(2_000)
+                val out = SelfAdb.run(ctx, "cat ${UpdateLogic.ADB_LOG} 2>/dev/null")
+                when (UpdateLogic.adbInstallResult(out)) {
+                    true -> { SelfAdb.run(ctx, "rm -f ${UpdateLogic.ADB_LOG}"); return true }
+                    false -> {
+                        Log.w(TAG, "adb update failed: ${out?.take(200)}")
+                        SelfAdb.run(ctx, "rm -f ${UpdateLogic.ADB_STAGE} ${UpdateLogic.ADB_LOG}")
+                        return false
+                    }
+                    null -> Unit
+                }
+            }
+            Log.i(TAG, "adb update still running after 30 s")
+            true
+        } catch (e: Throwable) {
+            Log.w(TAG, "adb update", e)
+            runCatching { SelfAdb.run(ctx, "rm -f ${UpdateLogic.ADB_STAGE} ${UpdateLogic.ADB_LOG}") }
+            false
+        } finally {
+            runCatching { extApk.delete() }
+        }
     }
 
     /**

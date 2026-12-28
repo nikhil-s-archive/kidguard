@@ -162,12 +162,13 @@ function updCard() {
   const newer = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; } return false; };
   const has = u.latest && newer(u.latest, st.version);
   const v = esc(u.latest);
-  const line = u.status === "checking" ? t("upd.checking") : u.status === "downloading" ? t("upd.dl", v) : u.status === "installing" ? t("upd.inst", v)
+  const line = u.status === "checking" ? t("upd.checking") : u.status === "downloading" ? `${t("upd.dl", v)}${u.pct >= 0 ? ` ${u.pct}%` : ""}` : u.status === "installing" ? t("upd.inst", v)
     : u.status === "ready" ? t("upd.ready", v)
     : u.status === "failed" ? `${ic("triangle-alert")} ${t("errX", esc(u.err || t("upd.unknown")))}` : has ? t("upd.has", v) : t("upd.latest");
   const busy = u.status === "downloading" || u.status === "installing" || u.status === "checking";
   return secP("s-upd", "refresh-cw", t("upd.h"), t("sd.upd"), has ? [t("upd.has", v), "warn"] : [esc(st.version || "?"), "ok"], `
     <p style="overflow-wrap:anywhere">${t("upd.kid", "<b>" + esc(st.version || "?") + "</b>")} · ${line}${u.checkedAt ? ` <span class="mute">· ${t("upd.checked", ago(u.checkedAt))}</span>` : ""}</p>
+    <label class="row"><input type="checkbox" id="f-au" ${edit && edit.autoUpdate ? "checked" : ""}><span class="sp">${t("upd.auto")}</span></label>
     <div class="row" style="margin-top:8px"><button id="updNow" ${busy ? "disabled" : ""}>${ic("refresh-cw")} ${t("upd.now")}</button></div>${uiPackHtml()}`, has || busy || u.status === "failed");
 }
 // paired parent devices (state.devices, phone >= 0.9.8). Our own row: "self" on LAN; on the relay page, sha256(token)[:8].
@@ -462,7 +463,8 @@ function setTab(b) {
   if ($("#wList")) { if (rpS && rpS.k === cur && Date.now() - rpS.at < 30000) wPaint(); else rpLoad(); }
   if ($("#watchGo")) { $("#watchGo").onclick = watchGo; $("#f-wcode").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); watchGo(); } }; $("#f-wcode").oninput = e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6); }; }
   for (const x of document.querySelectorAll(".ftgo")) x.onclick = () => featGo(x.dataset.ft);
-  if ($("#updNow")) $("#updNow").onclick = () => cmd({ type: "update" }, t("upd.sent"), [t("upd.ask"), t("upd.ok")]).then(() => setTimeout(refresh, 4000));
+  if ($("#f-au")) $("#f-au").onchange = e => { if (!edit) return; edit.autoUpdate = e.target.checked; changed(); };
+  if ($("#updNow")) $("#updNow").onclick = () => cmd({ type: "update" }, t("upd.sent"), [t("upd.ask"), t("upd.ok")]).then(() => [2000, 6000, 15000, 30000].forEach(ms => setTimeout(refresh, ms)));
   tgWire();
   if ($("#selfOpen")) $("#selfOpen").onclick = () => cmd({ type: "selfOpen", on: true }, t("sfo.sent"), [t("sfo.ask"), t("sfo.btn"), true]).then(() => [3000, 12000].forEach(ms => setTimeout(refresh, ms)));
   if ($("#selfClose")) $("#selfClose").onclick = () => cmd({ type: "selfOpen", on: false }, t("sfo.closed"), false).then(() => setTimeout(refresh, 3000));

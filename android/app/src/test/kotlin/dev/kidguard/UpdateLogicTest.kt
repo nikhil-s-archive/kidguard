@@ -61,4 +61,34 @@ class UpdateLogicTest {
         assertFalse(UpdateLogic.quietDenied("Hết thời gian chờ"))
         assertFalse(UpdateLogic.quietDenied("INSTALL_FAILED_VERIFICATION_FAILURE"))
     }
+
+    @Test fun tagUrlsHandlePrefixedAndRawTags() {
+        assertEquals(
+            listOf(
+                "https://github.com/nikhil-s-archive/kidguard/releases/download/v2.9/version.json",
+                "https://github.com/nikhil-s-archive/kidguard/releases/download/2.9/version.json",
+                "https://github.com/nikhil-s-archive/kidguard/releases/latest/download/version.json",
+            ),
+            UpdateLogic.tagUrls("2.9", Release.MANIFEST),
+        )
+    }
+
+    @Test fun adbInstallResultParsesPmOutput() {
+        assertEquals(true, UpdateLogic.adbInstallResult("Success\n"))
+        assertEquals(false, UpdateLogic.adbInstallResult("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]"))
+        assertEquals(false, UpdateLogic.adbInstallResult("Error: Unable to open file"))
+        assertNull(UpdateLogic.adbInstallResult(""))
+        assertNull(UpdateLogic.adbInstallResult(null))
+    }
+
+    @Test fun shouldCheckRespectsRuleThrottleAndWaiting() {
+        val t0 = 100 * UpdateLogic.DAY_MS
+        assertFalse(UpdateLogic.shouldCheck(autoUpdate = false, waitingSince = 0L, lastDoneAt = 0L, triedAt = 0L, now = t0, screenOn = false))
+        assertTrue(UpdateLogic.shouldCheck(autoUpdate = true, waitingSince = 0L, lastDoneAt = 0L, triedAt = 0L, now = t0, screenOn = true))
+        assertFalse(UpdateLogic.shouldCheck(autoUpdate = true, waitingSince = 0L, lastDoneAt = t0 - 1_000L, triedAt = 0L, now = t0, screenOn = false))
+        assertFalse(UpdateLogic.shouldCheck(autoUpdate = true, waitingSince = 0L, lastDoneAt = t0 - UpdateLogic.DAY_MS - 1L, triedAt = t0 - 60_000L, now = t0, screenOn = false))
+        assertTrue(UpdateLogic.shouldCheck(autoUpdate = true, waitingSince = 0L, lastDoneAt = t0 - UpdateLogic.DAY_MS - 1L, triedAt = t0 - UpdateLogic.RETRY_MS, now = t0, screenOn = false))
+        assertFalse(UpdateLogic.shouldCheck(autoUpdate = true, waitingSince = t0 - 60_000L, lastDoneAt = t0, triedAt = t0, now = t0, screenOn = true))
+        assertTrue(UpdateLogic.shouldCheck(autoUpdate = true, waitingSince = t0 - 60_000L, lastDoneAt = t0, triedAt = t0, now = t0, screenOn = false))
+    }
 }

@@ -283,6 +283,7 @@ Adb shell appops set $Pkg REQUEST_INSTALL_PACKAGES allow | Out-Null   # self-upd
 Adb shell appops set $Pkg PROJECT_MEDIA allow | Out-Null   # fast cast auto-setup bundle (AutoGrant.castGrant)
 Adb shell appops set --uid $Pkg PROJECT_MEDIA allow | Out-Null   # some OEMs honor only the uid form
 Adb shell pm grant $Pkg android.permission.POST_NOTIFICATIONS | Out-Null   # casting foreground-service notice
+Adb shell cmd appops set $Pkg RUN_ANY_IN_BACKGROUND allow | Out-Null   # keep casting service alive in background
 
 Write-Host "[5/8] Bật dịch vụ Trợ năng"
 $cur = ((Adb shell settings get secure enabled_accessibility_services) -split "`n")[0].Trim()

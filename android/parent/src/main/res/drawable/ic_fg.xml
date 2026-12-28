@@ -1,30 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Clean geometric three-tone Drive-style triangle emblem on white adaptive background (centered in 66dp safe zone) -->
+<!-- Colorful 2x2 interlocking puzzle game emblem on white adaptive background (centered in 66dp safe zone) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Green left leg -->
+    <!-- Top-left piece (coral red) -->
     <path
-        android:fillColor="#34A853"
-        android:pathData="M46.5,30 L25.5,66.4 L33,79.4 L54,43 Z" />
-    <!-- Amber right leg -->
+        android:fillColor="#FF5C5C"
+        android:pathData="M36,29 L54,29 L54,39.1 A4,4 0 1,1 54,43.9 L54,54 L43.9,54 A4,4 0 1,0 39.1,54 L29,54 L29,36 A7,7 0 0,1 36,29 Z" />
+    <!-- Top-right piece (amber yellow) -->
     <path
-        android:fillColor="#FBBC04"
-        android:pathData="M46.5,30 L61.5,30 L82.5,66.4 L67.5,66.4 Z" />
-    <!-- Blue bottom bar -->
+        android:fillColor="#FFB800"
+        android:pathData="M54,29 L72,29 A7,7 0 0,1 79,36 L79,54 L68.9,54 A4,4 0 1,1 64.1,54 L54,54 L54,43.9 A4,4 0 1,0 54,39.1 L54,29 Z" />
+    <!-- Bottom-right piece (vivid blue) -->
     <path
-        android:fillColor="#4285F4"
-        android:pathData="M40.5,66.4 L82.5,66.4 L75,79.4 L33,79.4 Z" />
-    <!-- Subtle inner shadow accents at fold seams -->
+        android:fillColor="#3B82F6"
+        android:pathData="M54,54 L64.1,54 A4,4 0 1,0 68.9,54 L79,54 L79,72 A7,7 0 0,1 72,79 L54,79 L54,68.9 A4,4 0 1,1 54,64.1 L54,54 Z" />
+    <!-- Bottom-left piece (emerald green) -->
     <path
-        android:fillColor="#1E8E3E"
-        android:pathData="M40.5,66.4 L33,79.4 L43.5,66.4 Z" />
+        android:fillColor="#10B981"
+        android:pathData="M29,54 L39.1,54 A4,4 0 1,1 43.9,54 L54,54 L54,64.1 A4,4 0 1,0 54,68.9 L54,79 L36,79 A7,7 0 0,1 29,72 Z" />
+    <!-- Crisp uniform white interlocking seams -->
     <path
-        android:fillColor="#EA8600"
-        android:pathData="M46.5,30 L54,43 L57,37.8 Z" />
-    <path
-        android:fillColor="#1967D2"
-        android:pathData="M67.5,66.4 L82.5,66.4 L79.5,71.6 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:pathData="M54,29 L54,39.1 A4,4 0 1,1 54,43.9 L54,54 L54,64.1 A4,4 0 1,0 54,68.9 L54,79 M29,54 L39.1,54 A4,4 0 1,1 43.9,54 L54,54 L64.1,54 A4,4 0 1,0 68.9,54 L79,54" />
 </vector>

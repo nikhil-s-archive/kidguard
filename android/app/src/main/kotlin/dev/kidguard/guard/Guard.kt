@@ -175,7 +175,7 @@ class Guard : Service() {
         Watchdog.schedule(this)
         runCatching { SelfSetup.resume(this) }   // safety net: apps turned off for a self-setup restart come back
         runCatching { Ring.restoreAfterDeath(this) }
-        work.post { runCatching { Policy.apply(this, store.rules) }; Quick.setEnabled(this, true) }   // off the main thread: DPM calls can block
+        work.post { runCatching { Policy.apply(this, store.rules) }; Quick.setEnabled(this, true); AutoGrant.castSoon(this) }   // off the main thread: DPM / adb calls can block
         @Suppress("DEPRECATION") runCatching {   // location switched off: back on at once (rule lockLocation), not at the next tick
             contentResolver.registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.LOCATION_MODE), false, locObserver)
             contentResolver.registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.LOCATION_PROVIDERS_ALLOWED), false, locObserver)

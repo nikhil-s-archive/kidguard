@@ -150,6 +150,7 @@ class Api(private val g: Guard) {
             }
             p == "/mjpeg" && r.method == "GET" -> {
                 AutoGrant.castSoon(g)   // LAN cast starting: auto-setup fast-cast permissions for the P2P H.264 path
+                if (!Proj.isOn()) Proj.ensureAllowed(g)   // start MediaProjection immediately when PROJECT_MEDIA is already granted
                 val maxSide = (r.query["max"]?.toIntOrNull() ?: 720).coerceIn(320, 1600)
                 val q = (r.query["q"]?.toIntOrNull() ?: 66).coerceIn(20, 90)
                 val maxBytes = (r.query["cap"]?.toIntOrNull() ?: 0).coerceIn(0, 512_000)

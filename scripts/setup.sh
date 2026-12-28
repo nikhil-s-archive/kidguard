@@ -269,6 +269,7 @@ adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1 || true
 adb shell appops set $PKG PROJECT_MEDIA allow >/dev/null 2>&1 || true   # fast cast auto-setup bundle (AutoGrant.castGrant)
 adb shell appops set --uid $PKG PROJECT_MEDIA allow >/dev/null 2>&1 || true   # some OEMs honor only the uid form
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true   # casting foreground-service notice
+adb shell cmd appops set $PKG RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true   # keep casting service alive in background
 
 echo "[5/8] Bật dịch vụ Trợ năng"
 cur=$(adb shell settings get secure enabled_accessibility_services | tr -d '\r' | head -n1)

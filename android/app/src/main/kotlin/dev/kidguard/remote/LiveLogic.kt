@@ -9,6 +9,8 @@ object WakeLogic {
 object ProjLogic {
     /** Below this API level frames come from MediaProjection (Acc.takeScreenshot is API 30+). */
     const val ACC_SHOT_API = 30
+    /** Target frame rate for live screen casting across H.264 and fallback paths. */
+    const val CAST_FPS = 30
     /** Min ms between two real frames from the projection (~60 fps). */
     const val GAP_MS = 16L
     /** Projection stops this long after the last capture (the parent stopped viewing). */
@@ -155,16 +157,23 @@ object LiveLogic {
         }
     }
 
+    /** Max queued H.264 packets before dropping to the next keyframe (~400 ms at 30 fps avoids jitter storms). */
+    fun h264QueueCap(projActive: Boolean, adbActive: Boolean): Int = when {
+        projActive -> 12
+        adbActive -> 16
+        else -> 8
+    }
+
     /** Resolves H.264 encode size (fixed per quality mode) and dynamic target bitrate from queue backlog. */
     fun h264Profile(mode: String, bufferedBytes: Long = 0L): H264Profile = when (mode) {
-        "hd" -> H264Profile(1280, 30, when {
+        "hd" -> H264Profile(1280, ProjLogic.CAST_FPS, when {
             bufferedBytes <= 160_000L -> 2_400_000
             bufferedBytes <= 340_000L -> 1_400_000
             else -> 750_000
         })
-        "sd" -> H264Profile(720, 24, if (bufferedBytes <= 220_000L) 800_000 else 420_000)
-        "low" -> H264Profile(540, 20, 400_000)
-        else -> H264Profile(960, 30, when {
+        "sd" -> H264Profile(720, ProjLogic.CAST_FPS, if (bufferedBytes <= 220_000L) 900_000 else 480_000)
+        "low" -> H264Profile(540, ProjLogic.CAST_FPS, 480_000)
+        else -> H264Profile(960, ProjLogic.CAST_FPS, when {
             bufferedBytes <= 120_000L -> 1_600_000
             bufferedBytes <= 260_000L -> 950_000
             bufferedBytes <= 420_000L -> 550_000

@@ -13,9 +13,11 @@ import android.util.Log
  */
 object AutoGrant {
     private const val EVERY_MS = 30 * 60_000L
+    private const val CAST_RETRY_MS = 60_000L
     @Volatile private var lastTry = 0L
     @Volatile private var lastCastTry = 0L
     @Volatile private var running = false
+    @Volatile private var castRunning = false
     @Volatile var left = 0          // missing permissions at the last tick (state `autoGrant.left`)
     @Volatile var lastAt = 0L       // last real attempt
     @Volatile var err = ""          // "" | "no adb" | "died"
@@ -23,7 +25,7 @@ object AutoGrant {
     fun nextAt(): Long = lastTry + EVERY_MS
 
     /** A parent command touched adb (adbTcp / devOn / adbShell): try again on the next tick. */
-    fun soon() { lastTry = 0L }
+    fun soon() { lastTry = 0L; lastCastTry = 0L }
 
     /** The shell commands for what is missing now (empty = all granted). */
     fun missing(ctx: Context): List<String> {
@@ -81,15 +83,32 @@ object AutoGrant {
     fun castReady(ctx: Context): Boolean = castGrant(ctx).isEmpty()
 
     /**
-     * A screen-cast session just started and the fast path is not set up: repair it now instead of waiting for the
-     * 30 min tick (throttled, background: the current session keeps its fallback, the next one gets H.264).
+     * Auto-setup fast screen cast permissions right away on a background thread (app start, cast start).
+     * Independent of [tick]'s 30 min / 6 h backoff so unrelated missing permissions never block 30 fps casting;
+     * resets [ProjH264] / [AdbH264] cooldowns once granted so the current or next cast uses hardware H.264 immediately.
      */
     fun castSoon(ctx: Context) {
-        if (Flavor.HOME || running || SelfSetup.running) return
+        if (Flavor.HOME || castRunning || running || SelfSetup.running || !SelfAdb.hasKey(ctx)) return
+        if (flight(ctx).getLong("at", 0L) != 0L) return   // previous run died mid-grant: let tick() apply the 6 h backoff
         val now = System.currentTimeMillis()
-        if (now - lastCastTry < 10 * 60_000L || castReady(ctx)) return
+        if (now - lastCastTry < CAST_RETRY_MS || castReady(ctx)) return
         lastCastTry = now
-        soon(); Guard.running?.kick()
+        castRunning = true
+        val app = ctx.applicationContext
+        Thread({
+            try {
+                if (castNow(app)) {
+                    Log.i("KidGuard", "fast screen cast permissions auto-configured")
+                    ProjH264.reset()
+                    AdbH264.reset()
+                    Guard.running?.kick()
+                }
+            } catch (e: Throwable) {
+                Log.w("KidGuard", "cast auto-setup", e)
+            } finally {
+                castRunning = false
+            }
+        }, "cast-grant").apply { isDaemon = true; start() }
     }
 
     /** Right now, on this thread (Features sheet "fast screen cast" fix): apply the cast bundle through our own adb. */

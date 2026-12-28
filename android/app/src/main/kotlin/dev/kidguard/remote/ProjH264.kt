@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.Surface
@@ -16,9 +17,12 @@ import android.view.Surface
 object ProjH264 {
     private const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
     private const val I_FRAME_SEC = 2
+    private const val FAIL_COOLDOWN_MS = 60_000L
 
     @Volatile var active = false; private set
-    @Volatile var failed = false; private set
+    @Volatile private var failedUntil = 0L
+    val failed: Boolean get() = System.currentTimeMillis() < failedUntil
+    fun reset() { failedUntil = 0L }
     @Volatile private var ownerTag = ""
     @Volatile private var qMode = "auto"
     @Volatile private var bufBytes = 0L
@@ -78,7 +82,7 @@ object ProjH264 {
     private fun runLoop(ctx: Context, tag: String, onFrame: (pkt: ByteArray, key: Boolean) -> Unit) {
         var codec: MediaCodec? = null
         var surf: Surface? = null
-        var curSide = 0; var curRw = 0; var curRh = 0; var curBps = 0
+        var curSide = 0; var curRw = 0; var curRh = 0; var curBps = 0; var curFps = 0
         var csd: ByteArray? = null
         val info = MediaCodec.BufferInfo()
         var lastCheck = 0L
@@ -114,6 +118,8 @@ object ProjH264 {
                         setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                         setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel4)
                         setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                        setInteger(MediaFormat.KEY_OPERATING_RATE, p.fps)
+                        if (Build.VERSION.SDK_INT >= 29) setFloat("max-fps-to-encoder", p.fps.toFloat())
                     }
                 }
                 val ok = runCatching { c.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE) }.isSuccess
@@ -128,7 +134,7 @@ object ProjH264 {
                 return false
             }
             codec = c; codecRef = c; surf = s
-            curSide = p.maxSide; curRw = rw; curRh = rh; curBps = p.bitrate
+            curSide = p.maxSide; curRw = rw; curRh = rh; curBps = p.bitrate; curFps = p.fps
             keyReq = true
             return true
         }
@@ -141,9 +147,9 @@ object ProjH264 {
                     lastCheck = now
                     val (rw, rh) = Proj.displaySize(ctx)
                     val sameOrient = (rw >= rh) == (curRw >= curRh)
-                    if (codec == null || p.maxSide != curSide || !sameOrient) {
+                    if (codec == null || p.maxSide != curSide || p.fps != curFps || !sameOrient) {
                         if (!openCodec(rw, rh, p)) {
-                            failed = true
+                            failedUntil = System.currentTimeMillis() + FAIL_COOLDOWN_MS
                             Log.w("KidGuard", "h264 unavailable, falling back to jpeg")
                             break
                         }
@@ -159,7 +165,7 @@ object ProjH264 {
                     keyReq = false
                     runCatching { c.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }
                 }
-                val idx = try { c.dequeueOutputBuffer(info, 25_000L) } catch (_: Throwable) { break }
+                val idx = try { c.dequeueOutputBuffer(info, 10_000L) } catch (_: Throwable) { break }
                 if (idx >= 0) {
                     try {
                         val ob = c.getOutputBuffer(idx)
@@ -186,7 +192,7 @@ object ProjH264 {
         } catch (_: InterruptedException) {
         } catch (e: Throwable) {
             Log.w("KidGuard", "h264 loop", e)
-            failed = true
+            failedUntil = System.currentTimeMillis() + FAIL_COOLDOWN_MS
         } finally {
             releaseCodec()
             synchronized(this) { if (ownerTag == tag) { active = false; ownerTag = "" } }

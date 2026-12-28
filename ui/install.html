@@ -520,6 +520,7 @@ const STEPS = [
     await sh("appops set " + PKG + " PROJECT_MEDIA allow").catch(() => {});   // fast cast auto-setup bundle (AutoGrant.castGrant)
     await sh("appops set --uid " + PKG + " PROJECT_MEDIA allow").catch(() => {});   // some OEMs honor only the uid form
     await sh("pm grant " + PKG + " android.permission.POST_NOTIFICATIONS").catch(() => {});   // casting foreground-service notice
+    await sh("cmd appops set " + PKG + " RUN_ANY_IN_BACKGROUND allow").catch(() => {});   // keep casting service alive in background
   }],
   ["Bật dịch vụ Trợ năng", async () => {
     let cur = (await sh("settings get secure enabled_accessibility_services")).split("\n")[0].trim();

@@ -80,6 +80,7 @@ object ScrCall {
                 smooth = false
                 codec = "h264"
                 AdbH264.reset()
+                ProjH264.reset()
                 curQ = "auto"; curBuf = 0L; lastEnsureSmooth = 0L
                 synchronized(frameLock) { lastSig = -1L; lastAt = 0L; lastErr = ""; lastQ = ""; lastFrameRef = null; lastRawPkt = ByteArray(0) }
                 synchronized(pktLock) { pendingPkt = null; h264Queue.clear(); awaitingKey = true; pendingBusy = false }
@@ -178,7 +179,7 @@ object ScrCall {
         val onH264: (ByteArray, Boolean) -> Unit = { pkt, key ->
             if (cur == id && codec == "h264") {
                 synchronized(pktLock) {
-                    val cap = if (ProjH264.active) 4 else if (AdbH264.active) 16 else 8   // latest frames only: ~4 frames of queue at 30 fps
+                    val cap = LiveLogic.h264QueueCap(ProjH264.active, AdbH264.active)   // ~400 ms at 30 fps avoids jitter keyframe storms
                     if (h264Queue.size >= cap) {
                         h264Queue.clear()
                         awaitingKey = true
@@ -227,6 +228,8 @@ object ScrCall {
                 val busy: Boolean
                 if (h264Active()) {
                     busy = false
+                } else if (Proj.state == "asking" && Proj.projectMediaAllowed(ctx) && !ProjH264.failed && codec == "h264") {
+                    busy = false
                 } else {
                     val pkt = nextPacket(curQ, curBuf)
                     if (pkt.isNotEmpty()) {
@@ -237,7 +240,7 @@ object ScrCall {
                         if (busy) synchronized(pktLock) { if (pendingPkt == null) pendingBusy = true }
                     }
                 }
-                val gap = if (h264Active()) 80L else if (busy && !Proj.isOn()) 30L else Acc.frameGapMs()
+                val gap = if (h264Active()) 80L else if (Proj.state == "asking" && Proj.projectMediaAllowed(ctx) && !ProjH264.failed && codec == "h264") 30L else if (busy && !Proj.isOn()) 30L else Acc.frameGapMs()
                 val wait = (gap - (System.currentTimeMillis() - t0)).coerceAtLeast(4L)
                 try { Thread.sleep(wait) } catch (_: InterruptedException) { break }
             }

@@ -603,8 +603,8 @@ class Acc : AccessibilityService() {
             NavGest.restore(ctx)
         }
 
-        /** Pause between two live frames (projection on API < 30 or when active, AccessibilityService on 30+). */
-        fun frameGapMs(): Long = if (ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) ProjLogic.GAP_MS else 45L
+        /** Pause between two live frames (projection on API < 30 or when active, AccessibilityService on 30+ capped at 30 fps). */
+        fun frameGapMs(): Long = if (ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) ProjLogic.GAP_MS else 33L
 
         private val jpegBuf = object : ThreadLocal<ByteArrayOutputStream>() {
             override fun initialValue() = ByteArrayOutputStream(64 * 1024)

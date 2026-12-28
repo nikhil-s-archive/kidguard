@@ -104,7 +104,7 @@ scr.h264Play = (key, nal) => {
     }
   }
   if (!scr.dec || scr.dec.state !== "configured") return;
-  if (!key && scr.dec.decodeQueueSize > 4) { scr.hWaitKey = true; scr.h264ReqKf(); return; }
+  if (!key && scr.dec.decodeQueueSize > 8) { scr.hWaitKey = true; scr.h264ReqKf(); return; }
   try {
     scr.decTs = (scr.decTs || 0) + 33333;
     scr.dec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: scr.decTs, data: nal }));

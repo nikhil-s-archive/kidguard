@@ -447,6 +447,7 @@ object SelfSetup {
         // basic mode: what Device Owner would grant itself (location incl. background, notifications...) is granted here,
         // the same list AutoGrant runs later; errors ignored (the checklist still shows what is left)
         if (basic) for (c in runCatching { AutoGrant.missing(app) }.getOrDefault(emptyList())) runCatching { Log.i(AdbPortFinder.TAG, "autogrant: $c -> " + sh(c)) }
+        else if (!Flavor.HOME) for (c in runCatching { AutoGrant.castGrant(app) }.getOrDefault(emptyList())) runCatching { Log.i(AdbPortFinder.TAG, "castgrant: $c -> " + sh(c)) }
         if (soft.isNotEmpty()) {
             message = soft.joinToString("\n"); stopDiscovery()
             notifyFinal(app, app.getString(R.string.ss_failed, message)); runCatching { m.disconnect() }; Guard.start(app); return
@@ -470,10 +471,11 @@ object SelfSetup {
         runCatching { sh("pm grant $PKG android.permission.RECORD_AUDIO"); sh("appops set $PKG RECORD_AUDIO allow") }   // "listen" after an SOS: never ask the child then
         if (!Flavor.HOME) runCatching { sh("pm grant $PKG android.permission.READ_CALL_LOG"); sh("pm grant $PKG android.permission.READ_CONTACTS") }   // Calls card: recent calls + unknown caller
         runCatching { sh("appops set $PKG REQUEST_INSTALL_PACKAGES allow") }   // self-update without asking (basic mode)
-        // fast cast auto-setup bundle (AutoGrant.castGrant): PROJECT_MEDIA package + uid, casting notice permission
+        // fast cast auto-setup bundle (AutoGrant.castGrant): PROJECT_MEDIA package + uid, casting notice permission, background allowed
         runCatching { sh("appops set $PKG PROJECT_MEDIA allow") }
         runCatching { sh("appops set --uid $PKG PROJECT_MEDIA allow") }
         runCatching { sh("pm grant $PKG android.permission.POST_NOTIFICATIONS") }
+        runCatching { sh("cmd appops set $PKG RUN_ANY_IN_BACKGROUND allow") }
     }
 
     /** Adds our service to enabled_accessibility_services and turns accessibility on. Returns the error text, or null when both writes went through. */

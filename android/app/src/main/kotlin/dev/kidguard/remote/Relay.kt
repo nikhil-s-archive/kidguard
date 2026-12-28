@@ -432,6 +432,7 @@ class Relay(private val g: Guard) {
     private fun wsLiveLoop(): Boolean {
         liveOk = System.currentTimeMillis(); liveStop = false; liveQ = "auto"; liveCodec = "h264"
         AdbH264.reset()
+        ProjH264.reset()
         var activeAud = ""; var audThread: Thread? = null
         val txLock = Object()
         val txQueue = ArrayDeque<Pair<ByteArray, Boolean>>()
@@ -454,7 +455,7 @@ class Relay(private val g: Guard) {
 
         fun enqueueH264(pkt: ByteArray, key: Boolean) {
             synchronized(txLock) {
-                val cap = if (ProjH264.active) 4 else if (AdbH264.active) 16 else 8   // latest frames only: ~4 frames of queue at 30 fps
+                val cap = LiveLogic.h264QueueCap(ProjH264.active, AdbH264.active)   // ~400 ms at 30 fps avoids jitter keyframe storms
                 if (txQueue.size >= cap) {
                     txQueue.clear()
                     txQueuedBytes = 0L
@@ -584,6 +585,8 @@ class Relay(private val g: Guard) {
                 var gap = 0L
                 if (h264On()) {
                     gap = 80L
+                } else if (Proj.state == "asking" && Proj.projectMediaAllowed(g) && !ProjH264.failed && liveCodec == "h264") {
+                    gap = 30L
                 } else {
                     val p = LiveLogic.scrProfile(liveQ, queuedBytesNow())
                     val f = Acc.captureCapped(p.maxSide, p.quality, webp = false, p.maxBytes)
