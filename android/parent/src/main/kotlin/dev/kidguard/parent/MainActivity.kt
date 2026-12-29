@@ -20,11 +20,6 @@ import android.widget.Toast
 
 /** JS bridge `window.KGApp`. Only the page served from our own 127.0.0.1 origin is ever loaded in the WebView. */
 class Bridge(private val a: MainActivity) {
-    private fun subGate(): Boolean {
-        if (!Sub.isLocked(a.applicationContext)) return false
-        a.runOnUiThread { a.openSubDialog() }
-        return true
-    }
     @JavascriptInterface fun subLocked(): String = Sub.isLocked(a.applicationContext).toString()
     @JavascriptInterface fun subInfo(): String = Sub.infoJson(a.applicationContext)
     @JavascriptInterface fun subSetAccount(user: String) { Sub.setAccount(a.applicationContext, user) }
@@ -34,13 +29,12 @@ class Bridge(private val a: MainActivity) {
     /** "true": this app picks files (file chooser) and saves downloads (blob / data / same-origin) to Downloads. */
     @JavascriptInterface fun files() = "true"
     // blob download: the page's JS (see MainActivity.onDownloadStart) hands the bytes over in chunks
-    @JavascriptInterface fun dlBegin(name: String, mime: String): String = if (subGate()) "" else Downloads.begin(a, name, mime)
-    @JavascriptInterface fun dlChunk(id: String, b64: String): Boolean = !Sub.isLocked(a.applicationContext) && Downloads.chunk(id, b64)
-    @JavascriptInterface fun dlEnd(id: String, ok: String) { if (subGate()) return; Downloads.end(a, id, ok == "true") }
+    @JavascriptInterface fun dlBegin(name: String, mime: String): String = Downloads.begin(a, name, mime)
+    @JavascriptInterface fun dlChunk(id: String, b64: String): Boolean = Downloads.chunk(id, b64)
+    @JavascriptInterface fun dlEnd(id: String, ok: String) { Downloads.end(a, id, ok == "true") }
     /** The kid list survives a proxy port change (localStorage is per origin). */
     @JavascriptInterface fun getKids(): String = Store.kids(a)
     @JavascriptInterface fun setKids(json: String) {
-        if (subGate()) return
         if (json.length > 100_000) return
         val old = Logic.parseKids(Store.kids(a))
         Store.setKids(a, org.json.JSONArray(json).toString())   // throws (ignored by WebView) on invalid JSON
@@ -56,7 +50,6 @@ class Bridge(private val a: MainActivity) {
      * granted but the app's notifications are off, opens the system page. Returns "ok" | "asked" | "settings".
      */
     @JavascriptInterface fun askNotif(): String {
-        if (subGate()) return "sub"
         if (CheckJob.canNotify(a.applicationContext)) return "ok"
         val needPerm = Build.VERSION.SDK_INT >= 33 && a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         if (needPerm && !Store.notifAsked(a)) {
@@ -80,10 +73,9 @@ class Bridge(private val a: MainActivity) {
             .put("sdk", Build.VERSION.SDK_INT).toString()
     }
     /** Posts a test notification: "ok" | "blocked" (permission or the app's notifications are off). */
-    @JavascriptInterface fun sendTest(): String = if (subGate()) "sub" else if (Notif.test(a.applicationContext)) "ok" else "blocked"
+    @JavascriptInterface fun sendTest(): String = if (Notif.test(a.applicationContext)) "ok" else "blocked"
     /** The system's one-tap "let KidGuard run in the background" dialog; the full battery page when that is refused. */
     @JavascriptInterface fun openBatterySettings() {
-        if (subGate()) return
         a.runOnUiThread {
             val ok = runCatching { a.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + a.packageName))) }.isSuccess
             if (!ok) runCatching { a.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
@@ -93,7 +85,6 @@ class Bridge(private val a: MainActivity) {
     @JavascriptInterface fun getLock() = org.json.JSONObject().put("on", Store.appLock(a)).put("secure", AppLock.secure(a)).toString()
     /** On: at once. Off: only after the phone's lock (else the kid just switches it off); the page redraws via kgLock(). */
     @JavascriptInterface fun setLock(v: String) {
-        if (subGate()) return
         a.runOnUiThread {
             if (v == "true") { Store.setAppLock(a, true); AppLock.ok(); a.lockChanged() }
             else if (!AppLock.secure(a)) { Store.setAppLock(a, false); a.lockChanged() }
@@ -101,25 +92,23 @@ class Bridge(private val a: MainActivity) {
         }
     }
     @JavascriptInterface fun setNotify(v: String) {
-        if (subGate()) return
         Store.setNotify(a, v == "true")
         Push.sync(a.applicationContext)   // notify off = unregister from the relay too
         if (v == "true" && Build.VERSION.SDK_INT >= 33 && a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             a.runOnUiThread { a.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) }
     }
     @JavascriptInterface fun getHistoryDays() = Store.historyDays(a).toString()
-    @JavascriptInterface fun setHistoryDays(n: String) { if (subGate()) return; Store.setHistoryDays(a, n.toIntOrNull() ?: 0) }
+    @JavascriptInterface fun setHistoryDays(n: String) { Store.setHistoryDays(a, n.toIntOrNull() ?: 0) }
     /** Rule templates (page "Mẫu luật"); same reason as getKids. */
     @JavascriptInterface fun getTpl(): String = Store.tpl(a)
-    @JavascriptInterface fun setTpl(json: String) { if (subGate()) return; Store.setTpl(a, json) }
+    @JavascriptInterface fun setTpl(json: String) { Store.setTpl(a, json) }
     /** Evening summary setting: `{"on": false, "at": "20:00"}` / set with on = "true"|"false" and at = "HH:mm". */
     @JavascriptInterface fun getDigest(): String = org.json.JSONObject().put("on", Store.digestOn(a)).put("at", Store.digestAt(a)).toString()
-    @JavascriptInterface fun setDigest(on: String, at: String) { if (subGate()) return; Store.setDigest(a, on == "true", at) }
+    @JavascriptInterface fun setDigest(on: String, at: String) { Store.setDigest(a, on == "true", at) }
     @JavascriptInterface fun getNotify() = Store.notify(a).toString()
     /** "Show my kid's notifications" ([KidNotif]); off also unregisters the relay nudge (Push sends nf: false). */
     @JavascriptInterface fun getKidNotif() = Store.kidNotif(a).toString()
     @JavascriptInterface fun setKidNotif(v: String) {
-        if (subGate()) return
         Store.setKidNotif(a, v == "true")
         Push.sync(a.applicationContext)
     }
@@ -129,37 +118,35 @@ class Bridge(private val a: MainActivity) {
     @JavascriptInterface fun getLang(): String = Lang.get(a)
     /** Unknown codes are ignored. Same code = no-op. The activity declares configChanges=locale, so the WebView is never recreated. */
     @JavascriptInterface fun setLang(code: String) {
-        if (subGate()) return
         if (Langs.valid(code)) Lang.set(a.applicationContext, code)
     }
     /** "true" when notifications are on in the app and allowed by Android. */
     @JavascriptInterface fun notifOn() = (Store.notify(a) && CheckJob.canNotify(a.applicationContext)).toString()
     /** Android's own notification settings page for this app. */
     @JavascriptInterface fun openNotifSettings() {
-        if (subGate()) return
         a.runOnUiThread { runCatching { a.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, a.packageName)) } }
     }
     /**
      * Opens Google's code scanner (Play services; no camera permission). The text arrives as `kgScan({text})`; `kgScan({st:"cancel"})`
      * when closed, `kgScan({st:"fail"})` when the scanner is unavailable (the app also shows a toast). Page validates the text.
      */
-    @JavascriptInterface fun scanQr() { if (subGate()) return; a.runOnUiThread { a.scanQr() } }
+    @JavascriptInterface fun scanQr() { a.runOnUiThread { a.scanQr() } }
     /** Picks a photo (system picker, no storage permission) and reads a QR code in it; answers like [scanQr]. */
-    @JavascriptInterface fun scanImg() { if (subGate()) return; a.runOnUiThread { a.scanImg() } }
+    @JavascriptInterface fun scanImg() { a.runOnUiThread { a.scanImg() } }
     @JavascriptInterface fun appVersion(): String = BuildConfig.VERSION_NAME
     /** The page's LAN heal (core.js relocate): the kid's address found on this Wi-Fi (NSD) and proven with its token,
      *  "" = still looking (ask again), "none" = nothing / no Wi-Fi. The page still checks /api/hello before switching. */
     @JavascriptInterface fun lanFind(id: String): String = Lan.peek(a.applicationContext, id)
     /** The page moved a kid to [url] after /api/hello matched: the background check and notification actions use it too. */
-    @JavascriptInterface fun lanMoved(id: String, url: String) { if (subGate()) return; Lan.learned(a.applicationContext, id, url) }
+    @JavascriptInterface fun lanMoved(id: String, url: String) { Lan.learned(a.applicationContext, id, url) }
     /** Checks GitHub now; progress and result arrive as `kgUpd({st: checking|ok|new|fail, tag})` on the page. */
-    @JavascriptInterface fun checkUpdate() { if (subGate()) return; Updater.check(a) }
+    @JavascriptInterface fun checkUpdate() { Updater.check(a) }
     /** Called by the "Check and update now" button: checks and auto-installs the parent app update too. */
-    @JavascriptInterface fun updateParentNow() { if (subGate()) return; Updater.check(a, autoInstall = true) }
+    @JavascriptInterface fun updateParentNow() { Updater.check(a, autoInstall = true) }
     /** "Update the page" button: fetch a newer UI pack now (android/shared/UiPack.kt); the page polls `/ui/pack.json` for the result. "ok" | "busy". */
-    @JavascriptInterface fun uiUpdate(): String = if (subGate()) "sub" else if (Proxy.hub(a).checkAsync(0)) "ok" else "busy"
+    @JavascriptInterface fun uiUpdate(): String = if (Proxy.hub(a).checkAsync(0)) "ok" else "busy"
     /** Downloads release [tag] and opens the system installer: `kgUpd({st: perm|dl(pct)|inst|dlfail, tag})`. */
-    @JavascriptInterface fun installUpdate(tag: String) { if (subGate()) return; Updater.install(a, tag) }
+    @JavascriptInterface fun installUpdate(tag: String) { Updater.install(a, tag) }
     /** "true" once after the update notification was tapped: the page opens "App settings". */
     @JavascriptInterface fun takeSettings(): String = if (MainActivity.openSettings) { MainActivity.openSettings = false; "true" } else "false"
     /** A notification tap asked for one kid: `{"target","id"}` once (then ""), so the page opens that kid instead of the list. */
@@ -286,7 +273,6 @@ class MainActivity : Activity() {
         }
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
-                if (Sub.isLocked(applicationContext)) { runOnUiThread { openSubDialog() }; return true }
                 if (r.url.toString().startsWith("$origin/")) return false
                 // https links the page shows (Google Maps, OSM copyright) open outside: the Maps app, or the browser
                 if (r.url.scheme == "https" && r.hasGesture()) runCatching {
@@ -377,7 +363,11 @@ class MainActivity : Activity() {
     fun push(o: org.json.JSONObject) { runOnUiThread { web?.evaluateJavascript("window.kgUpd && kgUpd(" + o + ")", null) } }
     fun openSubDialog(force: Boolean = false) {
         Sub.showDialog(this, force) {
-            web?.evaluateJavascript("window.__kgSubUnlocked && window.__kgSubUnlocked(); if (typeof reScreen === 'function' && reScreen) reScreen();", null)
+            web?.post {
+                val js = "try{window.__kgSubUnlocked&&window.__kgSubUnlocked();if(document.getElementById('subCard')&&typeof appSettings==='function')appSettings();else if(document.querySelector('[data-sec=\"s-sub\"]')&&typeof render==='function')render();}catch(e){}"
+                web?.evaluateJavascript(js, null)
+                web?.invalidate()
+            }
             CheckJob.schedule(applicationContext)
             Push.sync(applicationContext)
         }
@@ -463,7 +453,7 @@ class MainActivity : Activity() {
         @Volatile var proxy: Proxy? = null; @Volatile var openKid: String? = null; @Volatile var openSettings = false
         const val EXTRA_SETTINGS = "kg.settings"
         const val EXTRA_SUB = "kg.sub"
-        // Injected only in the `sub` flavor: no popup on launch; shows a gold crown badge at top of every feature while locked and opens Go Premium on click.
-        private const val SUB_GUARD_JS = """(function(){if(window.__kgSubWired)return;window.__kgSubWired=true;var SEL="button,a,[role=button],input,select,textarea,label,summary,.nav button,.tab,.row,.tile,.app,.li,.chip,.pill,.ftgo,.kid,.kg-crown,[data-go],[data-tab],[data-ft],[data-unp],[data-needupd],[data-sq]";var MARK=".card,.sec,.cl,.tile,.nav button,.tab,button.pri,.ftgo";var SVG='<svg viewBox="0 0 24 24" width="12" height="12" fill="#FFFFFF" aria-hidden="true"><path d="M3 18h18v2H3v-2zm0-2l2-9 4.5 4L12 5l2.5 6L19 7l2 9H3z"/></svg>';var obs=null,t=0;function locked(){return window.KGApp&&KGApp.subLocked&&KGApp.subLocked()==="true";}function css(){if(document.getElementById("kg-sub-css"))return;var s=document.createElement("style");s.id="kg-sub-css";s.textContent=".kg-crown-host{position:relative!important}.kg-crown{position:absolute;top:6px;right:6px;z-index:30;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:999px;background:linear-gradient(135deg,#FCD34D,#D97706);box-shadow:0 1px 4px rgba(0,0,0,.35);cursor:pointer;line-height:0;pointer-events:auto}";document.head.appendChild(s);}function stamp(){if(!locked())return;css();var els=document.querySelectorAll(MARK);for(var i=0;i<els.length;i++){var el=els[i];if(el.querySelector(":scope > .kg-crown"))continue;el.classList.add("kg-crown-host");var c=document.createElement("span");c.className="kg-crown";c.title="Premium";c.innerHTML=SVG;el.appendChild(c);}}function sched(){clearTimeout(t);t=setTimeout(stamp,80);}window.__kgSubUnlocked=function(){if(obs){try{obs.disconnect();}catch(e){}obs=null;}var s=document.getElementById("kg-sub-css");if(s)s.remove();var cs=document.querySelectorAll(".kg-crown");for(var i=0;i<cs.length;i++)cs[i].remove();var hs=document.querySelectorAll(".kg-crown-host");for(var j=0;j<hs.length;j++)hs[j].classList.remove("kg-crown-host");};function b(e){if(!locked())return;if(e.target&&e.target.closest&&e.target.closest(SEL)){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();if(KGApp.subShow)KGApp.subShow();}}document.addEventListener("click",b,true);document.addEventListener("submit",b,true);document.addEventListener("change",b,true);if(locked()){stamp();if(typeof MutationObserver==="function"){obs=new MutationObserver(sched);obs.observe(document.body||document.documentElement,{childList:true,subtree:true});}}})();"""
+        // Injected only in the `sub` flavor: no popup on launch; crowns + click gate only on premium features (screencast, camera, one-way audio, location, files, remote actions).
+        private const val SUB_GUARD_JS = """(function(){if(window.__kgSubWired)return;window.__kgSubWired=true;var SEL='[data-tab="screen"],[data-go="screen"],[data-tab="seen"],[data-go="seen"],[data-tab="where"],[data-go="where"],[data-tab="files"],[data-go="files"],#scrGo,#s-go,#s-rec,#s-rec-fs,#s-q-btn,#s-fs-q,#s-aud-btn,#s-fs-aud,#s-fs-wake,#s-save,#s-save-fs,#camGo,#camNow,#snapGo,#snapNow,#snapHistGo,#seenCam button,#seenListenCard button,#seenNotif button,#seenSms button,#ear1,#vcGo,[data-sos="ear"],#earRec,#loc,#loc2,[data-sos="where"],[data-ci="where"],#lostOn,#lostBtn,#lock,#ring,#wake,#reboot,.kg-crown';var MARK='[data-tab="screen"],[data-go="screen"],[data-tab="seen"],[data-go="seen"],[data-tab="where"],[data-go="where"],[data-tab="files"],[data-go="files"],#scrGo,#camGo,#camNow,#snapGo,#snapNow,#vcGo,#ear1,#loc,#loc2,#lock,#ring,#wake';var SVG='<svg viewBox="0 0 24 24" width="11" height="11" fill="#FFFFFF" aria-hidden="true"><path d="M3 18h18v2H3v-2zm0-2l2-9 4.5 4L12 5l2.5 6L19 7l2 9H3z"/></svg>';var obs=null,t=0;function locked(){return window.KGApp&&KGApp.subLocked&&KGApp.subLocked()==="true";}function css(){if(document.getElementById("kg-sub-css"))return;var s=document.createElement("style");s.id="kg-sub-css";s.textContent=".kg-crown-host{position:relative!important}.kg-crown{position:absolute;top:4px;right:4px;z-index:30;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:linear-gradient(135deg,#FBBF24,#D97706);box-shadow:0 1px 4px rgba(0,0,0,.35);cursor:pointer;line-height:0;pointer-events:auto}";document.head.appendChild(s);}function stamp(){if(!locked())return;css();var els=document.querySelectorAll(MARK);for(var i=0;i<els.length;i++){var el=els[i];if(el.querySelector(":scope > .kg-crown"))continue;el.classList.add("kg-crown-host");var c=document.createElement("span");c.className="kg-crown";c.title="Premium";c.innerHTML=SVG;el.appendChild(c);}}function sched(){clearTimeout(t);t=setTimeout(stamp,80);}window.__kgSubUnlocked=function(){if(obs){try{obs.disconnect();}catch(e){}obs=null;}var s=document.getElementById("kg-sub-css");if(s)s.remove();var cs=document.querySelectorAll(".kg-crown");for(var i=0;i<cs.length;i++)cs[i].remove();var hs=document.querySelectorAll(".kg-crown-host");for(var j=0;j<hs.length;j++)hs[j].classList.remove("kg-crown-host");};function b(e){if(!locked())return;if(e.target&&e.target.closest&&e.target.closest(SEL)){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();if(KGApp.subShow)KGApp.subShow();}}document.addEventListener("click",b,true);if(locked()){stamp();if(typeof MutationObserver==="function"){obs=new MutationObserver(sched);obs.observe(document.body||document.documentElement,{childList:true,subtree:true});}}})();"""
     }
 }

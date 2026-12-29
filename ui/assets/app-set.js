@@ -71,7 +71,6 @@ const subUi = {
   body(s) {
     return `<p class="${s.locked ? "err" : "mute"}">${subUi.statusText(s)}</p>
       ${s.sessionMaster ? "" : `<p class="mute">${s.account ? t("sub.acc", esc(s.account)) : t("sub.noAcc")}</p>`}
-      ${s.code ? `<p class="mute">${t("sub.code", `<code>${esc(s.code)}</code>`)}</p>` : ""}
       <button type="button" class="pri" id="subManage">${ic("crown")} ${t("sub.manage")}</button>`;
   },
   card() {

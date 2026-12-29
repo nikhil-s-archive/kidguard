@@ -4,19 +4,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SubTest {
-    @Test fun codeGenerationAndValidation() {
-        val code = SubLogic.makeCode(ByteArray(12) { it.toByte() })
-        assertTrue(code, Regex("^KG-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$").matches(code))
-        assertEquals(code, SubLogic.cleanCode("  ${code.lowercase()}  "))
-        assertEquals("", SubLogic.cleanCode("KG-0000-1111-OOOO"))   // ambiguous chars rejected
-        assertEquals("", SubLogic.cleanCode("../etc/passwd"))
-        assertEquals(
-            "https://raw.githubusercontent.com/nikhil-s-archive/kidguard/subscriptions/subs/$code",
-            SubLogic.verifyUrl(code),
-        )
-        assertTrue(SubLogic.verifyUrl(code, 42L).endsWith("/subs/$code?t=42"))
-    }
-
     @Test fun activeBodyAcceptsEmptyAndNotesOnlyRejectsExplicitRevoke() {
         assertTrue(SubLogic.isActiveBody(""))
         assertTrue(SubLogic.isActiveBody("   "))
@@ -122,6 +109,9 @@ class SubTest {
     }
 
     @Test fun proxyBlocksActionsAndStreamsWhenLocked() {
+        assertTrue(SubLogic.allowProxyPath("POST", "/auth/login"))
+        assertTrue(SubLogic.allowProxyPath("POST", "/auth/register"))
+        assertTrue(SubLogic.allowProxyPath("PUT", "/auth/kids"))
         assertTrue(SubLogic.allowProxyPath("GET", "/api/state"))
         assertTrue(SubLogic.allowProxyPath("GET", "/c/0123456789abcdef/state"))
         assertFalse(SubLogic.allowProxyPath("POST", "/api/cmd"))

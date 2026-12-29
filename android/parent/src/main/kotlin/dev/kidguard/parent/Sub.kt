@@ -2,18 +2,23 @@ package dev.kidguard.parent
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.provider.Settings
 import android.text.InputType
 import android.util.Log
 import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -22,23 +27,23 @@ import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.SecureRandom
+import java.util.UUID
 
 /**
  * Subscription + 30-min trial manager for the `sub` flavor (`kidguard-parents-sub.apk`).
  * Free flavor (`BuildConfig.SUB_REQUIRED == false`) short-circuits to unlocked everywhere.
  *
- * - Never shows a popup on launch; call [showDialog] when the user taps a feature while locked
+ * - Never shows a popup on launch; call [showDialog] when the user taps a premium feature while locked
  *   (or with `force = true` from Settings -> Subscription).
- * - Links active subscriptions to the signed-in parent account username when present, while keeping
- *   the trial clock and redeemed coupons device-wide so signing out cannot reset them.
- * - Verifies a unique per-install code against `subs/<CODE>` (or `accounts/<USERNAME>`) on the GitHub `subscriptions` branch.
+ * - Links active subscriptions to the signed-in parent account username (`accounts/<USERNAME>` on GitHub
+ *   `subscriptions` branch), while keeping the trial clock and redeemed coupons device-wide.
+ * - Reusable master key unlocks this phone in memory until the app closes (never saved or linked to an account).
  */
 object Sub {
     private const val PREFS = "kg_sub"
     private const val K_FIRST = "firstLaunchAt"
     private const val K_MAX = "maxSeenAt"
-    private const val K_CODE = "code"
+    private const val K_DEVICE_ID = "deviceId"
     private const val K_ACCOUNT = "account"
     private const val K_SUB_OWNER = "subOwner"
     private const val K_ACCOUNTS_SUB = "accountsSub"
@@ -55,11 +60,19 @@ object Sub {
     /** In-memory master-key unlock bound to this phone's device id (never saved to prefs or linked to an account). */
     @Volatile private var sessionDeviceId: String? = null
 
+    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
     private fun deviceId(c: Context): String {
         val aid = runCatching {
             Settings.Secure.getString(c.contentResolver, Settings.Secure.ANDROID_ID)
         }.getOrNull()?.trim().orEmpty()
-        return aid.ifEmpty { code(c) }
+        if (aid.isNotEmpty()) return aid
+        val p = prefs(c)
+        val saved = p.getString(K_DEVICE_ID, null).orEmpty()
+        if (saved.isNotEmpty()) return saved
+        val id = UUID.randomUUID().toString()
+        p.edit().putString(K_DEVICE_ID, id).commit()
+        return id
     }
 
     fun isSessionUnlocked(c: Context): Boolean =
@@ -67,8 +80,6 @@ object Sub {
 
     /** Clears the in-memory master-key unlock when the app is closed. */
     fun clearSession() { sessionDeviceId = null }
-
-    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun accountsMap(p: SharedPreferences): JSONObject =
         runCatching { JSONObject(p.getString(K_ACCOUNTS_SUB, null) ?: "{}") }.getOrElse { JSONObject() }
@@ -106,7 +117,7 @@ object Sub {
         }
     }
 
-    /** Call once from `MainActivity.onCreate`: records first launch time and ensures a unique user code exists. */
+    /** Call once from `MainActivity.onCreate`: records first launch time (never opens a popup). */
     fun init(c: Context) {
         if (!BuildConfig.SUB_REQUIRED) return
         val p = prefs(c)
@@ -121,22 +132,7 @@ object Sub {
             ed.putLong(K_MAX, now)
             dirty = true
         }
-        if (SubLogic.cleanCode(p.getString(K_CODE, null)).isEmpty()) {
-            val bytes = ByteArray(12).also { SecureRandom().nextBytes(it) }
-            ed.putString(K_CODE, SubLogic.makeCode(bytes))
-            dirty = true
-        }
         if (dirty) ed.commit()
-    }
-
-    fun code(c: Context): String {
-        val p = prefs(c)
-        val existing = SubLogic.cleanCode(p.getString(K_CODE, null))
-        if (existing.isNotEmpty()) return existing
-        val bytes = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        val generated = SubLogic.makeCode(bytes)
-        p.edit().putString(K_CODE, generated).commit()
-        return generated
     }
 
     fun account(c: Context): String = SubLogic.cleanAccount(prefs(c).getString(K_ACCOUNT, null))
@@ -223,7 +219,6 @@ object Sub {
             .put("trialMinLeft", trialLeft)
             .put("untilMs", if (rec.sub) rec.until else 0L)
             .put("untilDate", if (rec.sub && rec.until > 0L) SubLogic.formatDateUtc(rec.until) else "")
-            .put("code", code(c))
             .put("account", account(c))
             .toString()
     }
@@ -246,11 +241,9 @@ object Sub {
     }
 
     /**
-     * Checks GitHub `subscriptions` branch for `subs/<CODE>`, and if 404 and an account is linked,
-     * also checks `accounts/<USERNAME>`.
-     * While an active (lifetime or unexpired) subscription is saved locally, returns `"active"` immediately
-     * without any network request.
-     * Results: `"active"` | `"expired"` | `"not_found"` | `"inactive"` | `"already_used"` | `"error"`.
+     * Checks GitHub `subscriptions` branch for `accounts/<USERNAME>`.
+     * While an active (lifetime or unexpired) subscription is saved locally, returns `"active"` immediately.
+     * Results: `"active"` | `"no_account"` | `"expired"` | `"not_found"` | `"inactive"` | `"already_used"` | `"error"`.
      */
     fun verify(c: Context): String {
         if (!BuildConfig.SUB_REQUIRED) return "active"
@@ -260,38 +253,28 @@ object Sub {
         val rec = readRecord(p)
         if (rec.sub && (rec.until <= 0L || maxSeen < rec.until)) return "active"
         val prevSig = rec.sig
-        val userCode = code(c)
-        val acc = account(c)
-        val bust = now / 1000L
-        val urls = buildList {
-            add(SubLogic.verifyUrl(userCode, bust))
-            SubLogic.accountVerifyUrl(acc, bust)?.let { add(it) }
-        }
+        val url = SubLogic.accountVerifyUrl(account(c), now / 1000L) ?: return "no_account"
         return try {
-            var lastStatus = "not_found"
-            for (url in urls) {
-                val (http, body) = fetchUrl(url)
-                when (http) {
-                    200 -> {
-                        val grant = SubLogic.parseGrant(body, maxSeen)
-                        return if (!grant.active) "inactive"
-                        else if (!SubLogic.canActivate(grant, prevSig, maxSeen)) {
-                            if (grant.days > 0 && grant.sig == prevSig) "already_used" else "expired"
-                        } else {
-                            val ed = p.edit()
-                            saveRecord(ed, p, now, maxSeen, grant.untilMs, grant.sig)
-                            ed.commit()
-                            "active"
-                        }
-                    }
-                    404 -> lastStatus = "not_found"
-                    else -> {
-                        Log.w("KGSub", "verify HTTP $http")
-                        return "error"
+            val (http, body) = fetchUrl(url)
+            when (http) {
+                200 -> {
+                    val grant = SubLogic.parseGrant(body, maxSeen)
+                    if (!grant.active) "inactive"
+                    else if (!SubLogic.canActivate(grant, prevSig, maxSeen)) {
+                        if (grant.days > 0 && grant.sig == prevSig) "already_used" else "expired"
+                    } else {
+                        val ed = p.edit()
+                        saveRecord(ed, p, now, maxSeen, grant.untilMs, grant.sig)
+                        ed.commit()
+                        "active"
                     }
                 }
+                404 -> "not_found"
+                else -> {
+                    Log.w("KGSub", "verify HTTP $http")
+                    "error"
+                }
             }
-            lastStatus
         } catch (e: Throwable) {
             Log.w("KGSub", "verify failed", e)
             "error"
@@ -355,10 +338,17 @@ object Sub {
         }
     }
 
+    private fun hideKeyboard(a: Activity, v: View) {
+        runCatching {
+            val imm = a.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(v.windowToken, 0)
+        }
+    }
+
     /**
-     * Shows the Go Premium dialog.
+     * Shows the styled Go Premium dialog (uses vector icons & colors, zero emojis).
      * - When `force == false` (feature-tap gating), returns immediately if not locked.
-     * - When `force == true` (opened from Settings -> Subscription), shows current status/trial/account/code.
+     * - When `force == true` (opened from Settings -> Subscription), shows current status/trial/account.
      */
     fun showDialog(a: Activity, force: Boolean = false, onUnlocked: (() -> Unit)? = null) {
         if (!BuildConfig.SUB_REQUIRED || a.isFinishing || a.isDestroyed) return
@@ -367,129 +357,287 @@ object Sub {
         if (showing?.get()?.isShowing == true) return
         val p = prefs(a)
         val rec = readRecord(p)
-        val userCode = code(a)
         val acc = account(a)
         val now = System.currentTimeMillis()
         val maxSeen = maxOf(now, p.getLong(K_MAX, 0L))
         val first = p.getLong(K_FIRST, 0L)
         val active = rec.sub && (rec.until <= 0L || maxSeen < rec.until)
         val session = isSessionUnlocked(a)
+
+        val dark = (a.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val d = a.resources.displayMetrics.density
-        val pad = (18 * d).toInt()
-        val scroll = ScrollView(a)
-        val box = LinearLayout(a).apply {
+        fun dp(v: Float) = (v * d).toInt()
+
+        // Palette
+        val bgCard = if (dark) 0xFF1C1C22.toInt() else 0xFFFFFFFF.toInt()
+        val bgSub = if (dark) 0xFF26262F.toInt() else 0xFFF4F4F8.toInt()
+        val fgPrimary = if (dark) 0xFFF5F5F7.toInt() else 0xFF111827.toInt()
+        val fgMuted = if (dark) 0xFFA1A1AA.toInt() else 0xFF6B7280.toInt()
+        val strokeSub = if (dark) 0xFF343440.toInt() else 0xFFE5E7EB.toInt()
+        val goldDark = 0xFFD97706.toInt()
+        val goldBright = 0xFFFBBF24.toInt()
+        val goldFill = if (dark) 0x2BF59E0B else 0x18F59E0B
+        val greenBg = if (dark) 0x2810B981 else 0x1810B981
+        val greenFg = if (dark) 0xFF34D399.toInt() else 0xFF047857.toInt()
+        val amberBg = if (dark) 0x28F59E0B else 0x18F59E0B
+        val amberFg = if (dark) 0xFFFBBF24.toInt() else 0xFFB45309.toInt()
+        val redBg = if (dark) 0x28EF4444 else 0x18EF4444
+        val redFg = if (dark) 0xFFF87171.toInt() else 0xFFB91C1C.toInt()
+
+        val outer = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, (10 * d).toInt(), pad, (8 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 24 * d
+                setColor(bgCard)
+                setStroke(dp(1f).coerceAtLeast(1), strokeSub)
+            }
+            setPadding(dp(18f), dp(18f), dp(18f), dp(16f))
         }
+
+        val dlg = AlertDialog.Builder(a).create()
+
+        // Header: Gold crown badge + title + close button
+        val header = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12f))
+        }
+        val crownCircle = FrameLayout(a).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(goldBright, goldDark),
+            ).apply { shape = GradientDrawable.OVAL }
+        }
+        val crownIv = ImageView(a).apply {
+            setImageResource(R.drawable.ic_crown)
+            setColorFilter(Color.WHITE)
+            setPadding(dp(9f), dp(9f), dp(9f), dp(9f))
+        }
+        crownCircle.addView(crownIv, FrameLayout.LayoutParams(dp(42f), dp(42f), Gravity.CENTER))
+        header.addView(crownCircle, LinearLayout.LayoutParams(dp(42f), dp(42f)))
+
+        val titleCol = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), 0, dp(8f), 0)
+        }
+        titleCol.addView(TextView(a).apply {
+            text = a.getString(R.string.sub_title_crown)
+            textSize = 19f
+            setTextColor(fgPrimary)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        titleCol.addView(TextView(a).apply {
+            text = if (acc.isNotEmpty()) a.getString(R.string.sub_account_label, acc)
+            else a.getString(R.string.sub_account_none)
+            textSize = 12f
+            setTextColor(fgMuted)
+        })
+        header.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        val closeIcon = ImageView(a).apply {
+            setImageResource(R.drawable.ic_close)
+            setColorFilter(fgMuted)
+            setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(bgSub)
+            }
+            contentDescription = a.getString(R.string.sub_close)
+            setOnClickListener { dlg.dismiss() }
+        }
+        header.addView(closeIcon, LinearLayout.LayoutParams(dp(34f), dp(34f)))
+        outer.addView(header)
+
+        // Scrollable content body
+        val scroll = ScrollView(a).apply { isVerticalScrollBarEnabled = false }
+        val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(box)
 
-        val msg = TextView(a).apply {
-            text = when {
-                session -> a.getString(R.string.sub_body_master)
-                active && rec.until > 0L -> a.getString(R.string.sub_activated_until, SubLogic.formatDateUtc(rec.until))
-                active -> a.getString(R.string.sub_activated)
-                rec.sub && rec.until > 0L -> a.getString(R.string.sub_body_expired, SubLogic.formatDateUtc(rec.until))
-                !locked -> a.getString(R.string.sub_body_trial, SubLogic.minutesLeft(first, maxSeen, now))
-                else -> a.getString(R.string.sub_body, SubLogic.TRIAL_MIN)
-            }
-            textSize = 13.5f
+        // Status banner with vector icon
+        val (stBg, stFg, stIcon, stText) = when {
+            session -> listOf(greenBg, greenFg, R.drawable.ic_check_circle, a.getString(R.string.sub_body_master))
+            active && rec.until > 0L -> listOf(greenBg, greenFg, R.drawable.ic_check_circle, a.getString(R.string.sub_activated_until, SubLogic.formatDateUtc(rec.until)))
+            active -> listOf(greenBg, greenFg, R.drawable.ic_check_circle, a.getString(R.string.sub_activated))
+            rec.sub && rec.until > 0L -> listOf(redBg, redFg, R.drawable.ic_lock, a.getString(R.string.sub_body_expired, SubLogic.formatDateUtc(rec.until)))
+            !locked -> listOf(amberBg, amberFg, R.drawable.ic_clock, a.getString(R.string.sub_body_trial, SubLogic.minutesLeft(first, maxSeen, now)))
+            else -> listOf(redBg, redFg, R.drawable.ic_lock, a.getString(R.string.sub_body, SubLogic.TRIAL_MIN))
         }
-        box.addView(msg)
-
-        if (acc.isNotEmpty()) {
-            val accTv = TextView(a).apply {
-                text = a.getString(R.string.sub_account_label, acc)
-                textSize = 12.5f
-                setPadding(0, (6 * d).toInt(), 0, 0)
-                setTextColor(0xFFD97706.toInt())
-                setTypeface(typeface, Typeface.BOLD)
+        val statusCard = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            background = GradientDrawable().apply {
+                cornerRadius = 14 * d
+                setColor(stBg as Int)
+                setStroke(dp(1f).coerceAtLeast(1), ((stFg as Int) and 0x00FFFFFF) or 0x44000000)
             }
-            box.addView(accTv)
+        }
+        statusCard.addView(ImageView(a).apply {
+            setImageResource(stIcon as Int)
+            setColorFilter(stFg as Int)
+        }, LinearLayout.LayoutParams(dp(20f), dp(20f)))
+        statusCard.addView(TextView(a).apply {
+            text = stText as String
+            textSize = 12.5f
+            setTextColor(stFg as Int)
+            setPadding(dp(10f), 0, 0, 0)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(statusCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(12f)
+        })
+
+        // Linked account chip
+        val accChip = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12f), dp(9f), dp(12f), dp(9f))
+            background = GradientDrawable().apply {
+                cornerRadius = 12 * d
+                setColor(bgSub)
+                setStroke(dp(1f).coerceAtLeast(1), strokeSub)
+            }
+        }
+        accChip.addView(ImageView(a).apply {
+            setImageResource(R.drawable.ic_user_sub)
+            setColorFilter(if (acc.isNotEmpty()) goldDark else fgMuted)
+        }, LinearLayout.LayoutParams(dp(18f), dp(18f)))
+        accChip.addView(TextView(a).apply {
+            text = if (acc.isNotEmpty()) a.getString(R.string.sub_account_label, acc)
+            else a.getString(R.string.sub_account_none)
+            textSize = 13f
+            setTextColor(if (acc.isNotEmpty()) fgPrimary else fgMuted)
+            setTypeface(typeface, if (acc.isNotEmpty()) Typeface.BOLD else Typeface.NORMAL)
+            setPadding(dp(9f), 0, 0, 0)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (!session) {
+            box.addView(accChip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            })
         }
 
         // Plans: Yearly ₹2,500 / Monthly ₹300 / Daily ₹50
         var selectedIdx = 0
         val planViews = ArrayList<LinearLayout>()
+        val planChecks = ArrayList<ImageView>()
         fun paintPlans() {
             planViews.forEachIndexed { idx, v ->
                 val sel = idx == selectedIdx
                 v.background = GradientDrawable().apply {
-                    cornerRadius = 12 * d
-                    setColor(if (sel) 0x22D97706 else 0x10808080)
-                    setStroke((if (sel) 2 else 1) * d.toInt().coerceAtLeast(1), if (sel) 0xFFD97706.toInt() else 0x33808080)
+                    cornerRadius = 14 * d
+                    setColor(if (sel) goldFill else bgSub)
+                    setStroke(dp(if (sel) 2f else 1f).coerceAtLeast(1), if (sel) goldDark else strokeSub)
+                }
+                planChecks[idx].apply {
+                    if (sel) {
+                        setImageResource(R.drawable.ic_check_circle)
+                        setColorFilter(goldDark)
+                    } else {
+                        setImageResource(R.drawable.ic_clock)
+                        setColorFilter(Color.TRANSPARENT)
+                    }
+                    background = if (sel) null else GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setStroke(dp(1.5f).coerceAtLeast(1), fgMuted)
+                    }
                 }
             }
         }
-        val plansWrap = LinearLayout(a).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, (12 * d).toInt(), 0, (4 * d).toInt())
-        }
+
         SubLogic.PLANS.forEachIndexed { idx, plan ->
-            val label = when (plan.id) {
-                "yearly" -> a.getString(R.string.sub_plan_yearly)
-                "monthly" -> a.getString(R.string.sub_plan_monthly)
-                else -> a.getString(R.string.sub_plan_daily)
+            val (label, sub) = when (plan.id) {
+                "yearly" -> a.getString(R.string.sub_plan_yearly) to a.getString(R.string.sub_plan_yearly_sub)
+                "monthly" -> a.getString(R.string.sub_plan_monthly) to a.getString(R.string.sub_plan_monthly_sub)
+                else -> a.getString(R.string.sub_plan_daily) to a.getString(R.string.sub_plan_daily_sub)
             }
             val row = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding((14 * d).toInt(), (11 * d).toInt(), (14 * d).toInt(), (11 * d).toInt())
+                setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
                 isClickable = true
                 setOnClickListener { selectedIdx = idx; paintPlans() }
             }
-            val nameTv = TextView(a).apply {
+            val checkIv = ImageView(a)
+            row.addView(checkIv, LinearLayout.LayoutParams(dp(20f), dp(20f)))
+
+            val left = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10f), 0, dp(8f), 0)
+            }
+            val nameRow = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            nameRow.addView(TextView(a).apply {
                 text = label
-                textSize = 15f
+                textSize = 14.5f
+                setTextColor(fgPrimary)
                 setTypeface(typeface, Typeface.BOLD)
+            })
+            if (plan.id == "yearly") {
+                nameRow.addView(TextView(a).apply {
+                    text = a.getString(R.string.sub_best_value)
+                    textSize = 9.5f
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, Typeface.BOLD)
+                    setPadding(dp(6f), dp(2f), dp(6f), dp(2f))
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(goldBright, goldDark),
+                    ).apply { cornerRadius = 999 * d }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    leftMargin = dp(6f)
+                })
             }
-            val priceTv = TextView(a).apply {
+            left.addView(nameRow)
+            left.addView(TextView(a).apply {
+                text = sub
+                textSize = 11.5f
+                setTextColor(fgMuted)
+            })
+            row.addView(left, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+            row.addView(TextView(a).apply {
                 text = plan.price
-                textSize = 16f
+                textSize = 15.5f
+                setTextColor(goldDark)
                 setTypeface(typeface, Typeface.BOLD)
-                setTextColor(0xFFD97706.toInt())
-            }
-            row.addView(nameTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(priceTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = (8 * d).toInt()
-            }
-            plansWrap.addView(row, lp)
+            })
+            box.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            })
             planViews.add(row)
+            planChecks.add(checkIv)
         }
         paintPlans()
-        box.addView(plansWrap)
 
-        // Unique user code for manual GitHub activation
-        val codeLabel = TextView(a).apply {
-            text = a.getString(R.string.sub_code_label)
-            textSize = 12f
-            setPadding(0, (6 * d).toInt(), 0, (4 * d).toInt())
-            alpha = 0.7f
-        }
-        val codeView = TextView(a).apply {
-            text = userCode
-            textSize = 15f
-            typeface = Typeface.MONOSPACE
-            setTypeface(typeface, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setTextIsSelectable(true)
-            setPadding((10 * d).toInt(), (9 * d).toInt(), (10 * d).toInt(), (9 * d).toInt())
+        // Coupon / master key section at bottom
+        val couponBox = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             background = GradientDrawable().apply {
-                cornerRadius = 10 * d
-                setColor(0x14808080)
-                setStroke((1 * d).toInt().coerceAtLeast(1), 0x33808080)
+                cornerRadius = 14 * d
+                setColor(bgSub)
+                setStroke(dp(1f).coerceAtLeast(1), strokeSub)
             }
         }
-        box.addView(codeLabel)
-        box.addView(codeView)
-
-        // Bottom coupon code input + Activate button
-        val couponLabel = TextView(a).apply {
+        val couponHead = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6f))
+        }
+        couponHead.addView(ImageView(a).apply {
+            setImageResource(R.drawable.ic_ticket)
+            setColorFilter(goldDark)
+        }, LinearLayout.LayoutParams(dp(16f), dp(16f)))
+        couponHead.addView(TextView(a).apply {
             text = a.getString(R.string.sub_coupon_label)
             textSize = 12f
-            setPadding(0, (14 * d).toInt(), 0, (4 * d).toInt())
-            alpha = 0.75f
-        }
+            setTextColor(fgMuted)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(6f), 0, 0, 0)
+        })
+        couponBox.addView(couponHead)
+
         val couponRow = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -499,99 +647,166 @@ object Sub {
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             typeface = Typeface.MONOSPACE
-            textSize = 14f
+            textSize = 13.5f
+            setTextColor(fgPrimary)
+            setHintTextColor(fgMuted)
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+            background = GradientDrawable().apply {
+                cornerRadius = 10 * d
+                setColor(bgCard)
+                setStroke(dp(1f).coerceAtLeast(1), strokeSub)
+            }
         }
         val couponBtn = Button(a).apply {
             text = a.getString(R.string.sub_coupon_btn)
             isAllCaps = false
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(14f), 0, dp(14f), 0)
+            minimumHeight = dp(38f)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(goldBright, goldDark),
+            ).apply { cornerRadius = 10 * d }
         }
-        couponRow.addView(couponInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        couponRow.addView(couponBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        box.addView(couponLabel)
-        box.addView(couponRow)
+        couponRow.addView(couponInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = dp(8f)
+        })
+        couponRow.addView(couponBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38f)))
+        couponBox.addView(couponRow)
+        box.addView(couponBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(4f)
+        })
 
         val statusView = TextView(a).apply {
-            textSize = 13f
-            setPadding(0, (8 * d).toInt(), 0, 0)
-            text = ""
+            textSize = 12.5f
+            setTextColor(redFg)
+            setPadding(dp(2f), dp(8f), dp(2f), 0)
+            visibility = View.GONE
         }
         box.addView(statusView)
 
-        val dlg = AlertDialog.Builder(a)
-            .setTitle(a.getString(R.string.sub_title_crown))
-            .setView(scroll)
-            .setPositiveButton(R.string.sub_verify, null)
-            .setNeutralButton(R.string.sub_copy, null)
-            .setNegativeButton(R.string.sub_close, null)
-            .create()
+        outer.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        fun finishUnlock(app: Context) {
-            val u = subUntil(app)
-            val okMsg = if (u > 0L) a.getString(R.string.sub_activated_until, SubLogic.formatDateUtc(u))
-            else a.getString(R.string.sub_activated)
-            Toast.makeText(a, okMsg, Toast.LENGTH_LONG).show()
-            dlg.dismiss()
+        // Action row: Verify + Close
+        val btnRow = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12f), 0, 0)
+        }
+        val closeBtn = Button(a).apply {
+            text = a.getString(R.string.sub_close)
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(fgPrimary)
+            setTypeface(typeface, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = 12 * d
+                setColor(bgSub)
+                setStroke(dp(1f).coerceAtLeast(1), strokeSub)
+            }
+            setOnClickListener { hideKeyboard(a, couponInput); dlg.dismiss() }
+        }
+        val verifyBtn = Button(a).apply {
+            text = a.getString(R.string.sub_verify)
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(0xFF0EA5E9.toInt(), 0xFF2563EB.toInt()),
+            ).apply { cornerRadius = 12 * d }
+            val icRef = a.getDrawable(R.drawable.ic_refresh)?.mutate()
+            icRef?.setTint(Color.WHITE)
+            icRef?.setBounds(0, 0, dp(16f), dp(16f))
+            setCompoundDrawables(icRef, null, null, null)
+            compoundDrawablePadding = dp(6f)
+        }
+        btnRow.addView(closeBtn, LinearLayout.LayoutParams(0, dp(44f), 1f).apply { rightMargin = dp(8f) })
+        btnRow.addView(verifyBtn, LinearLayout.LayoutParams(0, dp(44f), 1.35f))
+        outer.addView(btnRow)
+
+        dlg.setView(outer)
+        dlg.setOnShowListener {
+            dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
+
+        fun say(text: String, color: Int = redFg) {
+            statusView.text = text
+            statusView.setTextColor(color)
+            statusView.visibility = View.VISIBLE
+        }
+
+        fun finishUnlock(toastMsg: String) {
+            hideKeyboard(a, couponInput)
+            Toast.makeText(a, toastMsg, Toast.LENGTH_LONG).show()
+            runCatching { dlg.dismiss() }
             onUnlocked?.invoke()
         }
 
-        dlg.setOnShowListener {
-            dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                val cm = a.getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("code", userCode))
-                Toast.makeText(a, R.string.sub_copied, Toast.LENGTH_SHORT).show()
-            }
-            couponBtn.setOnClickListener {
-                val entered = couponInput.text?.toString().orEmpty().trim()
-                if (entered.isEmpty()) { statusView.text = a.getString(R.string.sub_coupon_invalid); return@setOnClickListener }
-                if (checking) return@setOnClickListener
-                checking = true
-                couponBtn.isEnabled = false
-                statusView.text = a.getString(R.string.sub_coupon_checking)
-                val app = a.applicationContext
-                Thread({
-                    val res = redeemCoupon(app, entered)
-                    a.runOnUiThread {
-                        checking = false
-                        if (a.isFinishing || a.isDestroyed) return@runOnUiThread
-                        couponBtn.isEnabled = true
-                        when (res) {
-                            "master" -> {
-                                Toast.makeText(a, R.string.sub_master_ok, Toast.LENGTH_LONG).show()
-                                dlg.dismiss()
-                                onUnlocked?.invoke()
-                            }
-                            "active" -> finishUnlock(app)
-                            "used" -> statusView.text = a.getString(R.string.sub_coupon_used)
-                            "expired" -> statusView.text = a.getString(R.string.sub_expired_remote)
-                            "invalid" -> statusView.text = a.getString(R.string.sub_coupon_invalid)
-                            else -> statusView.text = a.getString(R.string.sub_err_net)
+        couponBtn.setOnClickListener {
+            val entered = couponInput.text?.toString().orEmpty().trim()
+            if (entered.isEmpty()) { say(a.getString(R.string.sub_coupon_invalid)); return@setOnClickListener }
+            if (checking) return@setOnClickListener
+            checking = true
+            couponBtn.isEnabled = false
+            say(a.getString(R.string.sub_coupon_checking), amberFg)
+            val app = a.applicationContext
+            Thread({
+                val res = redeemCoupon(app, entered)
+                a.runOnUiThread {
+                    checking = false
+                    if (a.isFinishing || a.isDestroyed) return@runOnUiThread
+                    couponBtn.isEnabled = true
+                    when (res) {
+                        "master" -> finishUnlock(a.getString(R.string.sub_master_ok))
+                        "active" -> {
+                            val u = subUntil(app)
+                            finishUnlock(
+                                if (u > 0L) a.getString(R.string.sub_activated_until, SubLogic.formatDateUtc(u))
+                                else a.getString(R.string.sub_activated),
+                            )
                         }
+                        "used" -> say(a.getString(R.string.sub_coupon_used))
+                        "expired" -> say(a.getString(R.string.sub_expired_remote))
+                        "invalid" -> say(a.getString(R.string.sub_coupon_invalid))
+                        else -> say(a.getString(R.string.sub_err_net))
                     }
-                }, "kg-sub-coupon").start()
-            }
-            val verifyBtn = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
-            verifyBtn.setOnClickListener {
-                if (checking) return@setOnClickListener
-                checking = true
-                verifyBtn.isEnabled = false
-                statusView.text = a.getString(R.string.sub_checking)
-                val app = a.applicationContext
-                Thread({
-                    val res = verify(app)
-                    a.runOnUiThread {
-                        checking = false
-                        if (a.isFinishing || a.isDestroyed) return@runOnUiThread
-                        verifyBtn.isEnabled = true
-                        when (res) {
-                            "active" -> finishUnlock(app)
-                            "expired", "already_used" -> statusView.text = a.getString(R.string.sub_expired_remote)
-                            "not_found", "inactive" -> statusView.text = a.getString(R.string.sub_not_active)
-                            else -> statusView.text = a.getString(R.string.sub_err_net)
-                        }
-                    }
-                }, "kg-sub-verify").start()
-            }
+                }
+            }, "kg-sub-coupon").start()
         }
+
+        verifyBtn.setOnClickListener {
+            if (checking) return@setOnClickListener
+            checking = true
+            verifyBtn.isEnabled = false
+            say(a.getString(R.string.sub_checking), amberFg)
+            val app = a.applicationContext
+            Thread({
+                val res = verify(app)
+                a.runOnUiThread {
+                    checking = false
+                    if (a.isFinishing || a.isDestroyed) return@runOnUiThread
+                    verifyBtn.isEnabled = true
+                    when (res) {
+                        "active" -> {
+                            val u = subUntil(app)
+                            finishUnlock(
+                                if (u > 0L) a.getString(R.string.sub_activated_until, SubLogic.formatDateUtc(u))
+                                else a.getString(R.string.sub_activated),
+                            )
+                        }
+                        "no_account" -> say(a.getString(R.string.sub_no_account))
+                        "expired", "already_used" -> say(a.getString(R.string.sub_expired_remote))
+                        "not_found", "inactive" -> say(a.getString(R.string.sub_not_active))
+                        else -> say(a.getString(R.string.sub_err_net))
+                    }
+                }
+            }, "kg-sub-verify").start()
+        }
+
         dlg.setOnDismissListener { showing = null }
         showing = WeakReference(dlg)
         dlg.show()

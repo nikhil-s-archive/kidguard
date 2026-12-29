@@ -17,11 +17,10 @@ object SubLogic {
     private const val COUPON_SALT = "kgsub:"
     /** Salted SHA-256 hash of the reusable phone-bound session master key (`sha256("kgsub:" + normalizedKey)`). */
     private const val MASTER_KEY_HASH = "65555e631a41f9b68248bc44f77fa4bd1c5f2e8fdf4e703e3961bed7d3c494ba"
-    private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   // no 0/O/1/I
-    private val CODE_RE = Regex("^KG-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$")
     private val ACCOUNT_RE = Regex("^[a-z0-9][a-z0-9._@-]{2,63}$")
     private val COUPON_RE = Regex("^[A-Z0-9-]{4,32}$")
     private val REVOKED = setOf("revoked", "inactive", "false", "0", "off", "disabled")
+    private val AUTH_PATH_RE = Regex("^/auth/(register|login|logout|kids|password)$")
     private val BLOCKED_GET_PATHS = Regex("^/(api/(listen|screen|mjpeg|screen-audio|call)|c/[^/]+/(frame|file|live|call))$")
     private val DATE_RE = Regex("""(?:^|[\s,;])(?:until\s*=\s*)?(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}(?::\d{2})?Z))?(?=$|[\s,;])""", RegexOption.IGNORE_CASE)
     private val DAYS_RE = Regex("""(?:^|[\s,;])(?:days\s*=\s*(\d{1,5})|(\d{1,5})\s*d(?:ays?)?)(?=$|[\s,;])""", RegexOption.IGNORE_CASE)
@@ -97,7 +96,7 @@ object SubLogic {
     }
 
     /**
-     * Parsed `subs/<CODE>` file from the `subscriptions` branch:
+     * Parsed `accounts/<USERNAME>` file from the `subscriptions` branch:
      * - [active] = false if explicitly revoked (`revoked`, `inactive`, `false`, `0`, `off`, `disabled`).
      * - [untilMs] = UTC epoch ms when subscription expires (`0L` = lifetime / no expiry).
      * - [days] = duration in days when specified as a relative duration (`30d`, `days=30`, `30`).
@@ -107,32 +106,10 @@ object SubLogic {
         val isLifetime: Boolean get() = active && untilMs == 0L
     }
 
-    /** Formats 12 random bytes into a unique readable code: `KG-XXXX-XXXX-XXXX`. */
-    fun makeCode(randomBytes: ByteArray): String {
-        require(randomBytes.size >= 12) { "need at least 12 bytes" }
-        val chars = CharArray(12) { i -> ALPHABET[(randomBytes[i].toInt() and 0xff) % ALPHABET.length] }
-        val s = String(chars)
-        return "KG-${s.substring(0, 4)}-${s.substring(4, 8)}-${s.substring(8, 12)}"
-    }
-
-    /** Uppercases, trims, and validates a user code; returns "" if malformed. */
-    fun cleanCode(raw: String?): String = raw?.trim()?.uppercase()?.takeIf { CODE_RE.matches(it) } ?: ""
-
     /** Lowercases, trims, and validates a parent account username (matches relay AUTH_USER); returns "" if invalid. */
     fun cleanAccount(raw: String?): String = raw?.trim()?.lowercase()?.takeIf { ACCOUNT_RE.matches(it) && !it.contains("..") } ?: ""
 
-    /**
-     * GitHub raw URL for a user's subscription marker file on the `subscriptions` branch.
-     * To activate a user, add a file `subs/<CODE>` on branch `subscriptions` (empty or with a note).
-     */
-    fun verifyUrl(code: String, cacheBust: Long = 0L): String {
-        val c = cleanCode(code)
-        require(c.isNotEmpty()) { "invalid subscription code" }
-        val base = "https://raw.githubusercontent.com/$REPO/$BRANCH/subs/$c"
-        return if (cacheBust > 0L) "$base?t=$cacheBust" else base
-    }
-
-    /** Optional GitHub raw URL linked to a parent account username: `accounts/<USERNAME>` on branch `subscriptions`. */
+    /** GitHub raw URL linked to a parent account username: `accounts/<USERNAME>` on branch `subscriptions`. */
     fun accountVerifyUrl(account: String, cacheBust: Long = 0L): String? {
         val a = cleanAccount(account)
         if (a.isEmpty()) return null
@@ -218,12 +195,13 @@ object SubLogic {
     }
 
     /**
-     * When the trial is expired and unsubscribed, allow only read-only GETs so the app opens without error popups;
-     * block all mutations and live streams / files / calls / frames.
+     * When the trial is expired and unsubscribed, allow parent account auth endpoints and read-only GETs
+     * so login, startup and browsing work without error popups; block child mutations and live streams/files/calls/frames.
      */
     fun allowProxyPath(method: String, rest: String): Boolean {
-        if (method != "GET") return false
         val path = rest.substringBefore("?")
+        if (AUTH_PATH_RE.matches(path)) return true
+        if (method != "GET") return false
         return !BLOCKED_GET_PATHS.matches(path)
     }
 }
