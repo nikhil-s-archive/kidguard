@@ -429,7 +429,7 @@ L.en = {
   "hist.none": "No days saved yet. Data is saved each time the app opens and reaches the kid's phone.",
   "where.odd": "Odd location", "where.oddWhy": "GPS jumped far and came straight back (often indoors, next to tall buildings or a wrong Wi-Fi position). Not counted in distance or time moving.", "where.spd": "{0} km/h", "where.spdAvg": "~{0} km/h (average from the dot before)", "where.oddL": "odd location", "where.h": "Movement history", "where.tap": "Tap a dot to see the time", "where.start": "start", "where.last": "latest", "where.stops": "Stops",
   "where.noStops": "No stops of 5 minutes or more", "where.noPts": "No points yet: turn on {0} Record location in Rules", "where.lastH": "Last known location", "where.dir": "Directions to your child", "where.gmaps": "Open Google Maps",
-  "where.noLoc": "No location yet. Turn on Location on the kid's phone, then tap Locate.", "where.locNew": "Get new location", "where.auto": "The kid's phone records its location on the interval set in the Rules tab.",
+  "where.noLoc": "No location yet. Turn on Location on the kid's phone, then tap Locate.", "where.locNew": "Get new location", "where.follow": "Follow 2m", "where.followStop": "Stop · {0}", "where.auto": "The kid's phone records its location on the interval set in the Rules tab.",
   "where.locating": "Getting location…",
   "tl.prev": "Previous point", "tl.next": "Next point", "tl.spd": "Replay speed",
   "tl.play": "Play the day", "tl.pause": "Pause", "tl.aria": "Time of day", "tl.none": "no location at this time",

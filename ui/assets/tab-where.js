@@ -528,13 +528,34 @@ function whereTab(b) {
     ${mapSwitch}${mapBody}
     <div class="row" style="margin-top:12px;flex-wrap:nowrap"><div class="sp" style="min-width:0">${l ? `<b>${ic("pin")} ${t("where.lastH")}</b>${zNow ? ` <span class="tag ok">${esc(zNow)}</span>` : ""}<div class="mute">${ic("clock")} ${ago(l.t)} · ${t("acc", "~" + Math.round(l.acc))}</div>` : `<span class="mute">${t("where.noLoc")}</span>`}</div>
       ${l ? `<a class="btn rb" href="https://www.google.com/maps?q=${l.lat},${l.lng}" target="_blank" rel="noopener" aria-label="${esc(t("where.gmaps"))}" title="${esc(t("where.gmaps"))}">${ic("external-link")}</a>` : ""}</div>
-    <button id="loc2" class="pri act" style="width:100%;margin-top:12px;height:52px">${ic("map-pin")} ${t("where.locNew")}</button>${l ? `<a class="btn" style="width:100%;margin-top:8px;height:48px;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;overflow:hidden" href="https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lng}" target="_blank" rel="noopener">${ic("route")} ${t("where.dir")}</a>` : ""}<p class="mute" style="margin-bottom:0">${ic("refresh-cw")} ${t("where.auto")}</p></div>`;
+    <div class="row" style="margin-top:12px;gap:8px"><button id="loc2" class="pri act sp" style="height:52px">${ic("map-pin")} ${t("where.locNew")}</button><button type="button" id="locFollow" class="${tl.followUntil > Date.now() && tl.followK === cur ? "bad" : ""}" style="height:52px;white-space:nowrap">${ic(tl.followUntil > Date.now() && tl.followK === cur ? "square" : "signal")} <span id="locFollowTxt">${tl.followUntil > Date.now() && tl.followK === cur ? t("where.followStop", Math.max(1, Math.ceil((tl.followUntil - Date.now()) / 1000)) + "s") : t("where.follow")}</span></button></div>${l ? `<a class="btn" style="width:100%;margin-top:8px;height:48px;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;overflow:hidden" href="https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lng}" target="_blank" rel="noopener">${ic("route")} ${t("where.dir")}</a>` : ""}<p class="mute" style="margin-bottom:0">${ic("refresh-cw")} ${t("where.auto")}</p></div>`;
   b.innerHTML = `<div class="g2 w"><div>${mapCard}</div><div>${pts.length ? `<div class="card"><h2>${ic("route")} ${t("jr.h")}</h2>${journey(pts, sp, home, isToday)}</div>` : ""}
     ${nw || all.length ? `<div class="card"><h2>${ic("map-pin")} ${t("pl.h")}</h2><div id="plc">${journey.plHtml()}</div></div>` : ""}
     ${S ? `<div id="rsx">${secGrp("", [S.lost, S.zone, S.trk])}</div>` : ""}</div></div>`;
   if ($("#wModeOsm")) $("#wModeOsm").onclick = () => { tl.mode = "osm"; mv = null; whereTab(b); };
   if ($("#wModeGm")) $("#wModeGm").onclick = () => { tl.mode = "gmap"; scrPlay(false); whereTab(b); };
   $("#loc2").onclick = () => act("loc2", () => cmd({ type: "locate" }, t("where.locating"), false).then(r => { if (r) locStart(); return r; }), askOf("locate"));
+  if ($("#locFollow")) $("#locFollow").onclick = () => {
+    const stop = () => { clearInterval(tl.followT); clearInterval(tl.followTick); tl.followUntil = 0; tl.followK = null; if (tab === "where" && $("#locFollow")) whereTab(b); };
+    if (tl.followUntil > Date.now() && tl.followK === cur) return stop();
+    stop();
+    const k = cur;
+    tl.followK = k;
+    tl.followUntil = Date.now() + 120000;
+    const ping = () => {
+      if (tab !== "where" || cur !== k || Date.now() >= tl.followUntil) return stop();
+      cmd({ type: "locate" }, "", false).then(r => { if (r) locStart(); }).catch(() => {});
+    };
+    const tick = () => {
+      if (tab !== "where" || cur !== k || Date.now() >= tl.followUntil) return stop();
+      const s = $("#locFollowTxt");
+      if (s) s.textContent = t("where.followStop", Math.max(1, Math.ceil((tl.followUntil - Date.now()) / 1000)) + "s");
+    };
+    ping();
+    tl.followT = setInterval(ping, 15000);
+    tl.followTick = setInterval(tick, 1000);
+    whereTab(b);
+  };
   actPaint();
   if ($("#rsx")) rulesWire($("#rsx"), edit);
   dpBind(b); if ($("#plc")) journey.plWire($("#plc"));

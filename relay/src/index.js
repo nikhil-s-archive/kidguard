@@ -1893,7 +1893,7 @@ async function authRoute(req, env, url) {
   if (env.RL && !(await env.RL.limit({ key: req.headers.get("cf-connecting-ip") || "?" })).success) return json({ error: "slow down" }, 429);
   if (!env.ACCOUNT) return json({ error: "not available" }, 501);
   const op = url.pathname.slice(6);
-  const needGet = op === "kids" && req.method === "GET", needPut = op === "kids" && req.method === "PUT", needPost = op !== "kids" && req.method === "POST";
+  const needGet = (op === "kids" || op === "sub") && req.method === "GET", needPut = op === "kids" && req.method === "PUT", needPost = op !== "kids" && req.method === "POST";
   if (!needGet && !needPut && !needPost) return json({ error: "method" }, 405);
   if (+(req.headers.get("content-length") || 0) > 65536) return json({ error: "too big" }, 413);
   let body = null;
@@ -1927,7 +1927,7 @@ export class Account {
       if (pw.length < 6 || pw.length > 128) return json({ error: "bad password" }, 400);
       const salt = hexRand(16), hash = hashPw(pw, salt), token = hexRand(24), th = await sha256(token);
       const kids = cleanKids(b.kids) || [], meta = cleanMeta(b.meta, {});
-      await this.s.put({ user: b.username, pw: { salt, hash }, kids, meta, kidsAt: now, sessions: [{ h: th, at: now, exp: now + AUTH_TTL }] });
+      await this.s.put({ user: b.username, pw: { salt, hash }, kids, meta, kidsAt: now, sub: { firstLaunchAt: now, usedCoupons: [] }, sessions: [{ h: th, at: now, exp: now + AUTH_TTL }] });
       return json({ token, username: b.username, kids, meta, updatedAt: now });
     }
     const pwRec = await this.s.get("pw");
@@ -1970,6 +1970,36 @@ export class Account {
       const meta = cleanMeta(b.meta, prevMeta);
       await this.s.put({ kids, meta, kidsAt: now });
       return json({ ok: true, kids, meta, updatedAt: now });
+    }
+    if (op === "sub") {
+      const MIN_SUB_MS = 1_672_531_200_000, MAX_COUPONS = 100;
+      const hex64 = s => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
+      const cur = (await this.s.get("sub")) || {};
+      let firstLaunchAt = +cur.firstLaunchAt >= MIN_SUB_MS ? Math.min(+cur.firstLaunchAt, now) : now;
+      const used = Array.isArray(cur.usedCoupons) ? cur.usedCoupons.filter(hex64).slice(0, MAX_COUPONS) : [];
+      if (req.method === "GET") {
+        if (!cur.firstLaunchAt) await this.s.put("sub", { firstLaunchAt, usedCoupons: used });
+        return json({ firstLaunchAt, usedCoupons: used, serverTime: now });
+      }
+      const clientFirst = +b.firstLaunchAt;
+      if (Number.isFinite(clientFirst) && clientFirst >= MIN_SUB_MS && clientFirst < firstLaunchAt) firstLaunchAt = Math.floor(clientFirst);
+      const oneHash = typeof b.couponHash === "string" ? b.couponHash.trim().toLowerCase() : "";
+      if (oneHash) {
+        if (!hex64(oneHash)) return json({ error: "bad coupon hash" }, 400);
+        if (used.includes(oneHash)) {
+          await this.s.put("sub", { firstLaunchAt, usedCoupons: used });
+          return json({ error: "coupon used", firstLaunchAt, usedCoupons: used, serverTime: now }, 409);
+        }
+        if (used.length < MAX_COUPONS) used.push(oneHash);
+      }
+      if (Array.isArray(b.usedCoupons)) {
+        for (const rawH of b.usedCoupons) {
+          const h = typeof rawH === "string" ? rawH.trim().toLowerCase() : "";
+          if (hex64(h) && !used.includes(h) && used.length < MAX_COUPONS) used.push(h);
+        }
+      }
+      await this.s.put("sub", { firstLaunchAt, usedCoupons: used });
+      return json({ ok: true, firstLaunchAt, usedCoupons: used, serverTime: now });
     }
     if (op === "password") {
       const oldPw = String(b.oldPassword || ""), newPw = String(b.newPassword || "");

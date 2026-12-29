@@ -1,9 +1,12 @@
 package dev.kidguard.parent
 
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
 /** Pure subscription / 30-minute trial rules for the `sub` flavor (`kidguard-parents-sub.apk`). Unit-tested in SubTest. */
 object SubLogic {
@@ -14,14 +17,34 @@ object SubLogic {
     const val TRIAL_MS = TRIAL_MIN * MIN_MS
     const val REPO = "nikhil-s-archive/kidguard"
     const val BRANCH = "subscriptions"
+    /** Optional UPI payee address for one-tap plan payment (leave blank to use the pre-filled share flow). */
+    const val UPI_ID = ""
+    const val UPI_PAYEE = "puzzels Pro"
+    private const val MIN_VALID_SERVER_MS = 1_672_531_200_000L   // 2023-01-01 UTC
     private const val COUPON_SALT = "kgsub:"
-    /** Salted SHA-256 hash of the reusable phone-bound session master key (`sha256("kgsub:" + normalizedKey)`). */
-    private const val MASTER_KEY_HASH = "65555e631a41f9b68248bc44f77fa4bd1c5f2e8fdf4e703e3961bed7d3c494ba"
+    /** Salted SHA-256 hashes of reusable phone-bound session master keys (primary + backup).
+     *  Any hash can be revoked anytime via `masters/revoked` on branch `subscriptions` (one hash or `all` per line). */
+    val MASTER_KEY_HASHES: Set<String> = setOf(
+        "65555e631a41f9b68248bc44f77fa4bd1c5f2e8fdf4e703e3961bed7d3c494ba", // primary
+        "1f0153eef4748e88c64cf6b7995ea8768bdcb7553993da2db56d0ef11881f58a", // backup
+    )
     private val ACCOUNT_RE = Regex("^[a-z0-9][a-z0-9._@-]{2,63}$")
     private val COUPON_RE = Regex("^[A-Z0-9-]{4,32}$")
     private val REVOKED = setOf("revoked", "inactive", "false", "0", "off", "disabled")
-    private val AUTH_PATH_RE = Regex("^/auth/(register|login|logout|kids|password)$")
-    private val BLOCKED_GET_PATHS = Regex("^/(api/(screen|mjpeg|screen-audio|call|notifs|snap|cam)|c/[^/]+/(frame|live|call|notifs|snap|cam))$")
+    private val AUTH_PATH_RE = Regex("^/auth/(register|login|logout|kids|password|sub)$")
+    private val CMD_PATH_RE = Regex("^/(api|c/[^/]+)/cmd$")
+    private val CALL_PATH_RE = Regex("^/(api|c/[^/]+)/call$")
+    private val CMD_TYPE_RE = Regex(""""type"\s*:\s*"([^"]+)"""")
+    private val CALL_KIND_RE = Regex(""""kind"\s*:\s*"([^"]+)"""")
+    private val BLOCKED_GET_PATHS = Regex("^/(api/(screen|mjpeg|screen-audio|call|notifs|snap|snaps|cam|apps)|c/[^/]+/(frame|live|call|notifs|snap|snaps|cam|apps))$")
+    /** Long LAN names (`Guard.kt`) and short relay codes (`Wire.kt`) belonging to the 6 premium features. */
+    private val PREMIUM_CMD_TYPES = setOf(
+        "locate", "lc",                                   // Location
+        "snap", "sn", "snapList", "sl", "snapUp", "su", "snapDel", "sd",   // Take photo & photo history
+        "notifPull", "np",                                // Notification history
+        "appRemove", "ar", "appGet", "ag", "apkInstall", "ax", "appOn", "ao",
+        "clearData", "cl", "clearCache", "ca", "bgLimit", "bl", "bgRestore", "br", "rescan", "re",   // Apps
+    )
     private val DATE_RE = Regex("""(?:^|[\s,;])(?:until\s*=\s*)?(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}(?::\d{2})?Z))?(?=$|[\s,;])""", RegexOption.IGNORE_CASE)
     private val DAYS_RE = Regex("""(?:^|[\s,;])(?:days\s*=\s*(\d{1,5})|(\d{1,5})\s*d(?:ays?)?)(?=$|[\s,;])""", RegexOption.IGNORE_CASE)
     private val PLAIN_DAYS_RE = Regex("""^\d{1,5}$""")
@@ -69,11 +92,26 @@ object SubLogic {
             .joinToString("") { "%02x".format(it) }
     }
 
-    /** True when [raw] matches the salted SHA-256 master key hash (constant-time check). */
-    fun isMasterKey(raw: String?): Boolean {
+    /** Remote revocation file URL for master keys on branch `subscriptions`. */
+    fun revokedMasterUrl(cacheBust: Long = 0L): String {
+        val base = "https://raw.githubusercontent.com/$REPO/$BRANCH/masters/revoked"
+        return if (cacheBust > 0L) "$base?t=$cacheBust" else base
+    }
+
+    /** Parses `masters/revoked` body (one 64-hex hash or `all` per line, ignoring blank lines and `#` comments). */
+    fun parseRevokedHashes(body: String?): Set<String> =
+        body.orEmpty().lineSequence()
+            .map { it.substringBefore("#").trim().lowercase() }
+            .filter { it == "all" || (it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' }) }
+            .toSet()
+
+    /** True when [raw] matches a non-revoked salted SHA-256 master key hash (constant-time check). */
+    fun isMasterKey(raw: String?, revoked: Set<String> = emptySet()): Boolean {
+        if ("all" in revoked) return false
         val h = couponHash(raw.orEmpty())
-        if (h.isEmpty()) return false
-        return MessageDigest.isEqual(h.toByteArray(Charsets.US_ASCII), MASTER_KEY_HASH.toByteArray(Charsets.US_ASCII))
+        if (h.isEmpty() || h in revoked) return false
+        val hb = h.toByteArray(Charsets.US_ASCII)
+        return MASTER_KEY_HASHES.any { MessageDigest.isEqual(hb, it.toByteArray(Charsets.US_ASCII)) }
     }
 
     /** True when an in-memory master-key unlock belongs to this phone (independent of signed-in account). */
@@ -194,14 +232,54 @@ object SubLogic {
         return ((left + MIN_MS - 1L) / MIN_MS).toInt()
     }
 
+    /** Plain numeric INR amount for a plan (`"₹2,500"` -> `"2500"`). */
+    fun planAmount(plan: Plan): String = plan.price.filter { it.isDigit() }
+
+    /** Pre-filled order summary shared via UPI note or share sheet. */
+    fun orderMessage(planLabel: String, price: String, account: String): String {
+        val accPart = if (account.isNotBlank()) "Account: $account" else "Account: (not signed in)"
+        return "puzzels Pro subscription\nPlan: $planLabel ($price)\n$accPart"
+    }
+
+    /** Returns a `upi://pay?...` URI when [upiId] is configured, or null otherwise. */
+    fun upiUri(plan: Plan, account: String, upiId: String = UPI_ID): String? {
+        val pa = upiId.trim()
+        if (pa.isEmpty()) return null
+        fun enc(v: String) = URLEncoder.encode(v, "UTF-8")
+        val note = if (account.isNotBlank()) "puzzels Pro ${plan.id} ($account)" else "puzzels Pro ${plan.id}"
+        return "upi://pay?pa=${enc(pa)}&pn=${enc(UPI_PAYEE)}&am=${enc(planAmount(plan))}&cu=INR&tn=${enc(note)}"
+    }
+
+    /** Parses an RFC 1123 HTTP `Date` header to UTC epoch ms, rejecting invalid or implausibly old dates. */
+    fun parseHttpDate(header: String?): Long? {
+        val s = header?.trim().orEmpty()
+        if (s.isEmpty()) return null
+        val ms = runCatching { ZonedDateTime.parse(s, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }.getOrNull() ?: return null
+        return ms.takeIf { it >= MIN_VALID_SERVER_MS }
+    }
+
     /**
-     * When the trial is expired and unsubscribed, allow parent account auth endpoints and read-only GETs
-     * so login, startup and browsing work without error popups; block child mutations and live streams/files/calls/frames.
+     * When locked, enforce ONLY the 6 premium features (live screen, live camera, take photo,
+     * location, notification history, apps). Parent auth, read-only state, rules, lock, ring,
+     * wake, messages, files, and one-way audio remain allowed.
      */
-    fun allowProxyPath(method: String, rest: String): Boolean {
+    fun allowProxyPath(method: String, rest: String): Boolean = allowProxyRequest(method, rest, null)
+
+    fun allowProxyRequest(method: String, rest: String, body: ByteArray?): Boolean {
         val path = rest.substringBefore("?")
         if (AUTH_PATH_RE.matches(path)) return true
-        if (method != "GET") return false
-        return !BLOCKED_GET_PATHS.matches(path)
+        if (method == "GET") return !BLOCKED_GET_PATHS.matches(path)
+        if (method == "POST" && CMD_PATH_RE.matches(path)) {
+            val txt = body?.toString(Charsets.UTF_8).orEmpty()
+            if (txt.isEmpty() || txt.contains("\\u")) return false
+            val cmd = CMD_TYPE_RE.find(txt)?.groupValues?.get(1) ?: return false
+            return cmd !in PREMIUM_CMD_TYPES
+        }
+        if (method == "POST" && CALL_PATH_RE.matches(path)) {
+            val txt = body?.toString(Charsets.UTF_8).orEmpty()
+            val kind = CALL_KIND_RE.find(txt)?.groupValues?.get(1).orEmpty()
+            return kind != "cam" && kind != "scr"
+        }
+        return true
     }
 }

@@ -97,6 +97,9 @@
     <string name="sub_plan_monthly_sub">30 ngày sử dụng</string>
     <string name="sub_plan_daily">Theo ngày</string>
     <string name="sub_plan_daily_sub">24 giờ sử dụng</string>
+    <string name="sub_pay_btn">Tiếp tục · %1$s</string>
+    <string name="sub_pay_share">Gửi yêu cầu đăng ký</string>
+    <string name="sub_pay_copied">Đã sao chép thông tin gói đăng ký.</string>
     <string name="sub_coupon_label">Mã kích hoạt hoặc mã tổng</string>
     <string name="sub_coupon_hint">KG-XXXX-XXXX</string>
     <string name="sub_coupon_btn">Kích hoạt</string>

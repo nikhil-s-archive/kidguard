@@ -4,6 +4,15 @@ plugins {
 }
 
 val keystore = file("signing.jks")   // git-ignored; scripts/build.sh creates one
+val localProps = java.util.Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun signProp(envKey: String, propKey: String, fallback: String): String =
+    System.getenv(envKey)?.takeIf { it.isNotEmpty() }
+        ?: localProps.getProperty(propKey)?.takeIf { it.isNotEmpty() }
+        ?: (findProperty(propKey) as? String)?.takeIf { it.isNotEmpty() }
+        ?: fallback
 
 // Optional FCM wake (kid flavor): app/google-services.json from the Firebase console (client dev.kidguard), git-ignored.
 // Its values become the resources the Firebase SDK auto-initialises from, as in parent/. Missing = no push wake (relay polling only).
@@ -47,9 +56,9 @@ android {
     signingConfigs {
         create("release") {
             storeFile = keystore
-            storePassword = "kidguard"
-            keyAlias = "kidguard"
-            keyPassword = "kidguard"
+            storePassword = signProp("KG_STORE_PASSWORD", "kg.storePassword", "kidguard")
+            keyAlias = signProp("KG_KEY_ALIAS", "kg.keyAlias", "kidguard")
+            keyPassword = signProp("KG_KEY_PASSWORD", "kg.keyPassword", "kidguard")
         }
     }
     buildTypes {

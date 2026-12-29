@@ -655,7 +655,7 @@ async function kidBrief(list) {
 // --- app mode: kid list, add-kid ---------------------------------------------
 async function appBoot(showList) {
   save(kids, true);   // tell the app the current list once on load
-  { const _a = auth.get(); kgCall("subSetAccount", _a && _a.username ? _a.username : ""); }
+  { const _a = auth.get(); if (_a && _a.username && _a.token) kgCall("subSetAuth", httpsOrigin(_a.url || "") || DEFAULT_RELAY, _a.username, _a.token); else kgCall("subSetAccount", ""); }
   reScreen = () => appBoot(showList);
   if (!LOCAL && !auth.get()) return auth.gateScreen(() => appBoot(showList));
   const list0 = homeKids();
@@ -995,7 +995,7 @@ function listScreen(list) {
 // --- Parent account (cross-browser login + synced kids list) + browser QR scan ---
 const auth = {
   get() { try { const a = JSON.parse(localStorage.getItem("kg.auth") || "null"); return a && a.token && a.username ? a : null; } catch { return null; } },
-  set(a) { try { if (a) localStorage.setItem("kg.auth", JSON.stringify(a)); else localStorage.removeItem("kg.auth"); } catch {} if (APP) kgCall("subSetAccount", a && a.username ? a.username : ""); },
+  set(a) { try { if (a) localStorage.setItem("kg.auth", JSON.stringify(a)); else localStorage.removeItem("kg.auth"); } catch {} if (APP) { if (a && a.username && a.token) kgCall("subSetAuth", httpsOrigin(a.url || "") || DEFAULT_RELAY, a.username, a.token); else kgCall("subSetAuth", "", "", ""); } },
   base(u) { const org = httpsOrigin(u || "") || DEFAULT_RELAY; return (APP ? "/k/" + b64u(org) : org) + "/auth"; },
   async call(path, method, body, a) {
     a = a || auth.get(); if (!a) throw errOf("unauthorized");

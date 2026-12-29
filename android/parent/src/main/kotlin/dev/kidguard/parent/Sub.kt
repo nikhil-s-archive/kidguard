@@ -2,13 +2,17 @@ package dev.kidguard.parent
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.provider.Settings
 import android.text.InputType
 import android.util.Log
@@ -54,11 +58,16 @@ object Sub {
     private const val K_USED_COUPONS = "usedCoupons"
 
     private data class Record(val sub: Boolean, val until: Long, val sig: String)
+    private data class AuthCtx(val url: String, val user: String, val token: String)
 
     @Volatile private var showing: WeakReference<AlertDialog>? = null
     @Volatile private var checking = false
     /** In-memory master-key unlock bound to this phone's device id (never saved to prefs or linked to an account). */
     @Volatile private var sessionDeviceId: String? = null
+    /** In-memory relay session credentials for anti-abuse sync (`GET/POST /auth/sub`). Never logged or persisted here. */
+    @Volatile private var authCtx: AuthCtx? = null
+    @Volatile private var revokedMasters: Set<String> = emptySet()
+    @Volatile private var revokedAt = 0L
 
     private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -223,7 +232,14 @@ object Sub {
             .toString()
     }
 
-    private fun fetchUrl(url: String): Pair<Int, String> {
+    /** Advances the tamper-resistant clock anchor using a trusted HTTP `Date` header (relay / GitHub). */
+    fun observeServerTime(c: Context, serverMs: Long) {
+        if (!BuildConfig.SUB_REQUIRED || serverMs < 1_672_531_200_000L) return
+        val p = prefs(c)
+        if (serverMs > p.getLong(K_MAX, 0L)) p.edit().putLong(K_MAX, serverMs).apply()
+    }
+
+    private fun fetchUrl(c: Context, url: String): Pair<Int, String> {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
@@ -233,6 +249,8 @@ object Sub {
         }
         return try {
             val code = conn.responseCode
+            val srvMs = runCatching { SubLogic.parseHttpDate(conn.getHeaderField("Date")) ?: conn.date }.getOrDefault(0L)
+            if (srvMs > 0L) observeServerTime(c, srvMs)
             val body = if (code == 200) conn.inputStream.use { String(it.readBytes().take(4096).toByteArray(), Charsets.UTF_8) } else ""
             code to body
         } finally {
@@ -255,7 +273,7 @@ object Sub {
         val prevSig = rec.sig
         val url = SubLogic.accountVerifyUrl(account(c), now / 1000L) ?: return "no_account"
         return try {
-            val (http, body) = fetchUrl(url)
+            val (http, body) = fetchUrl(c, url)
             when (http) {
                 200 -> {
                     val grant = SubLogic.parseGrant(body, maxSeen)
@@ -288,11 +306,116 @@ object Sub {
      * Each regular coupon can only be redeemed once on a device.
      * Results: `"master"` | `"active"` | `"used"` | `"invalid"` | `"expired"` | `"error"`.
      */
+    /** Links the active relay parent session in memory and syncs trial/coupon anti-abuse state in the background. */
+    fun setAuth(c: Context, rawUrl: String?, rawUser: String?, rawToken: String?) {
+        if (!BuildConfig.SUB_REQUIRED) return
+        val user = SubLogic.cleanAccount(rawUser)
+        val url = rawUrl?.trim()?.trimEnd('/').orEmpty()
+        val token = rawToken?.trim().orEmpty()
+        setAccount(c, user)
+        if (user.isNotEmpty() && url.startsWith("https://") && token.matches(Regex("^[0-9a-f]{48}$"))) {
+            val next = AuthCtx(url, user, token)
+            val changed = authCtx != next
+            authCtx = next
+            if (changed) Thread({ syncAntiAbuse(c.applicationContext) }, "kg-sub-sync").start()
+        } else {
+            authCtx = null
+        }
+    }
+
+    private fun mergeAntiAbuse(c: Context, body: String) {
+        val j = runCatching { JSONObject(body) }.getOrNull() ?: return
+        val srvTime = j.optLong("serverTime", 0L)
+        if (srvTime > 0L) observeServerTime(c, srvTime)
+        val p = prefs(c)
+        val ed = p.edit()
+        var dirty = false
+        val srvFirst = j.optLong("firstLaunchAt", 0L)
+        val localFirst = p.getLong(K_FIRST, 0L)
+        if (srvFirst >= 1_672_531_200_000L && (localFirst <= 0L || srvFirst < localFirst)) {
+            ed.putLong(K_FIRST, srvFirst)
+            dirty = true
+        }
+        val arr = j.optJSONArray("usedCoupons")
+        if (arr != null && arr.length() > 0) {
+            val used = p.getStringSet(K_USED_COUPONS, emptySet()).orEmpty().toMutableSet()
+            var added = false
+            for (i in 0 until arr.length()) {
+                val h = arr.optString(i).trim().lowercase()
+                if (h.length == 64 && used.add(h)) added = true
+            }
+            if (added) { ed.putStringSet(K_USED_COUPONS, used); dirty = true }
+        }
+        if (dirty) ed.commit()
+    }
+
+    /** Calls `GET/POST /auth/sub` so reinstalling or clearing app data cannot reset the 30-min trial or replay coupons. */
+    private fun syncAntiAbuse(c: Context) {
+        val a = authCtx ?: return
+        val p = prefs(c)
+        val localFirst = p.getLong(K_FIRST, 0L)
+        val localUsed = p.getStringSet(K_USED_COUPONS, emptySet()).orEmpty()
+        runCatching {
+            val payload = JSONObject()
+            if (localFirst > 0L) payload.put("firstLaunchAt", localFirst)
+            if (localUsed.isNotEmpty()) {
+                val arr = org.json.JSONArray()
+                localUsed.take(100).forEach { arr.put(it) }
+                payload.put("usedCoupons", arr)
+            }
+            val res = Net.call(
+                "POST",
+                "${a.url}/auth/sub",
+                mapOf("X-KG-User" to a.user, "X-KG-Auth" to a.token, "Content-Type" to "application/json"),
+                payload.toString().toByteArray(Charsets.UTF_8),
+                8_000,
+            )
+            if (res.serverTimeMs > 0L) observeServerTime(c, res.serverTimeMs)
+            if (res.status == 200) mergeAntiAbuse(c, res.body.toString(Charsets.UTF_8))
+        }
+    }
+
+    /** Reserves a coupon hash on the relay account before activating. Returns `"ok"` | `"used"` | `"offline"`. */
+    private fun claimCouponOnRelay(c: Context, hash: String): String {
+        val a = authCtx ?: return "ok"
+        return try {
+            val body = JSONObject()
+                .put("couponHash", hash)
+                .put("firstLaunchAt", prefs(c).getLong(K_FIRST, 0L))
+            val res = Net.call(
+                "POST",
+                "${a.url}/auth/sub",
+                mapOf("X-KG-User" to a.user, "X-KG-Auth" to a.token, "Content-Type" to "application/json"),
+                body.toString().toByteArray(Charsets.UTF_8),
+                8_000,
+            )
+            if (res.serverTimeMs > 0L) observeServerTime(c, res.serverTimeMs)
+            when (res.status) {
+                200 -> { mergeAntiAbuse(c, res.body.toString(Charsets.UTF_8)); "ok" }
+                409 -> { mergeAntiAbuse(c, res.body.toString(Charsets.UTF_8)); "used" }
+                else -> "offline"
+            }
+        } catch (e: Throwable) {
+            "offline"
+        }
+    }
+
+    private fun refreshRevokedMasters(c: Context) {
+        val now = System.currentTimeMillis()
+        if (now - revokedAt < 60_000L) return
+        revokedAt = now
+        val (http, body) = runCatching { fetchUrl(c, SubLogic.revokedMasterUrl(now / 1000L)) }.getOrElse { return }
+        if (http == 200) revokedMasters = SubLogic.parseRevokedHashes(body)
+        else if (http == 404) revokedMasters = emptySet()
+    }
+
     fun redeemCoupon(c: Context, rawCode: String): String {
         if (!BuildConfig.SUB_REQUIRED) return "active"
         val clean = SubLogic.normalizeCoupon(rawCode)
         if (clean.isEmpty()) return "invalid"
         if (SubLogic.isMasterKey(clean)) {
+            refreshRevokedMasters(c)
+            if (!SubLogic.isMasterKey(clean, revokedMasters)) return "invalid"
             sessionDeviceId = deviceId(c)
             return "master"
         }
@@ -305,6 +428,11 @@ object Sub {
 
         val localDays = SubLogic.couponDays(clean)
         if (localDays != null) {
+            if (claimCouponOnRelay(c, hash) == "used") {
+                used.add(hash)
+                p.edit().putStringSet(K_USED_COUPONS, used).commit()
+                return "used"
+            }
             val until = if (localDays <= 0) 0L else maxSeen + localDays * SubLogic.DAY_MS
             used.add(hash)
             val ed = p.edit()
@@ -315,13 +443,18 @@ object Sub {
 
         val url = SubLogic.couponUrl(clean, now / 1000L) ?: return "invalid"
         return try {
-            val (http, body) = fetchUrl(url)
+            val (http, body) = fetchUrl(c, url)
             when (http) {
                 200 -> {
                     val grant = SubLogic.parseGrant(body, maxSeen)
                     if (!grant.active) "invalid"
                     else if (!grant.isLifetime && grant.untilMs <= maxSeen) "expired"
                     else {
+                        if (claimCouponOnRelay(c, hash) == "used") {
+                            used.add(hash)
+                            p.edit().putStringSet(K_USED_COUPONS, used).commit()
+                            return "used"
+                        }
                         used.add(hash)
                         val ed = p.edit()
                         saveRecord(ed, p, now, maxSeen, grant.untilMs, "coupon:$hash")
@@ -519,6 +652,16 @@ object Sub {
         var selectedIdx = 0
         val planViews = ArrayList<LinearLayout>()
         val planChecks = ArrayList<ImageView>()
+        val payBtn = Button(a).apply {
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(goldBright, goldDark),
+            ).apply { cornerRadius = 12 * d }
+        }
         fun paintPlans() {
             planViews.forEachIndexed { idx, v ->
                 val sel = idx == selectedIdx
@@ -541,6 +684,8 @@ object Sub {
                     }
                 }
             }
+            val chosen = SubLogic.PLANS[selectedIdx]
+            payBtn.text = a.getString(R.string.sub_pay_btn, chosen.price)
         }
 
         SubLogic.PLANS.forEachIndexed { idx, plan ->
@@ -609,6 +754,39 @@ object Sub {
             planChecks.add(checkIv)
         }
         paintPlans()
+
+        payBtn.setOnClickListener {
+            val chosen = SubLogic.PLANS[selectedIdx]
+            val planLabel = when (chosen.id) {
+                "yearly" -> a.getString(R.string.sub_plan_yearly)
+                "monthly" -> a.getString(R.string.sub_plan_monthly)
+                else -> a.getString(R.string.sub_plan_daily)
+            }
+            val orderText = SubLogic.orderMessage(planLabel, chosen.price, acc)
+            runCatching {
+                val cm = a.getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("order", orderText))
+            }
+            val upi = SubLogic.upiUri(chosen, acc)
+            val openedUpi = upi != null && runCatching {
+                a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upi)))
+            }.isSuccess
+            if (!openedUpi) {
+                val shared = runCatching {
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, a.getString(R.string.sub_title_crown))
+                        putExtra(Intent.EXTRA_TEXT, orderText)
+                    }
+                    a.startActivity(Intent.createChooser(share, a.getString(R.string.sub_pay_share)))
+                }.isSuccess
+                if (!shared) Toast.makeText(a, R.string.sub_pay_copied, Toast.LENGTH_LONG).show()
+            }
+        }
+        box.addView(payBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42f)).apply {
+            topMargin = dp(2f)
+            bottomMargin = dp(10f)
+        })
 
         // Coupon / master key section at bottom
         val couponBox = LinearLayout(a).apply {

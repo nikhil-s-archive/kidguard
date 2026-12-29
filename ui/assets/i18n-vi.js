@@ -430,7 +430,7 @@ L.vi = {
   "hist.none": "Chưa có ngày nào được lưu. Dữ liệu được lưu mỗi khi mở app và kết nối được với máy con.",
   "where.odd": "Vị trí lạ", "where.oddWhy": "GPS nhảy xa rồi quay lại ngay (thường do ở trong nhà, cạnh nhà cao tầng hoặc định vị bằng Wi-Fi sai). Không tính vào quãng đường và thời gian đi.", "where.spd": "{0} km/h", "where.spdAvg": "~{0} km/h (trung bình từ chấm trước)", "where.oddL": "vị trí lạ", "where.h": "Lịch sử di chuyển", "where.tap": "Chạm vào chấm để xem giờ", "where.start": "bắt đầu", "where.last": "mới nhất", "where.stops": "Điểm dừng",
   "where.noStops": "Không có điểm dừng nào ≥ 5 phút", "where.noPts": "Chưa có điểm nào — bật {0} Ghi vị trí trong Luật", "where.lastH": "Vị trí gần nhất", "where.dir": "Chỉ đường tới con", "where.gmaps": "Mở Google Maps",
-  "where.noLoc": "Chưa có vị trí. Bật Vị trí trên máy con rồi bấm Lấy vị trí.", "where.locNew": "Lấy vị trí mới", "where.auto": "Máy con tự ghi vị trí theo chu kỳ đặt trong tab Luật.",
+  "where.noLoc": "Chưa có vị trí. Bật Vị trí trên máy con rồi bấm Lấy vị trí.", "where.locNew": "Lấy vị trí mới", "where.follow": "Theo dõi 2p", "where.followStop": "Dừng · {0}", "where.auto": "Máy con tự ghi vị trí theo chu kỳ đặt trong tab Luật.",
   "where.locating": "Đang lấy vị trí…",
   "tl.prev": "Điểm trước", "tl.next": "Điểm sau", "tl.spd": "Tốc độ phát lại",
   "tl.play": "Phát lại cả ngày", "tl.pause": "Tạm dừng", "tl.aria": "Thời điểm trong ngày", "tl.none": "chưa có vị trí lúc này",

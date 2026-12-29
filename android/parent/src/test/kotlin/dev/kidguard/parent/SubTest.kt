@@ -50,8 +50,16 @@ class SubTest {
     }
 
     @Test fun masterKeyAndPhoneSessionUnlock() {
+        assertEquals(2, SubLogic.MASTER_KEY_HASHES.size)
         assertFalse(SubLogic.isMasterKey(""))
         assertFalse(SubLogic.isMasterKey("KG-INVALID-KEY"))
+        assertEquals(
+            setOf("65555e631a41f9b68248bc44f77fa4bd1c5f2e8fdf4e703e3961bed7d3c494ba"),
+            SubLogic.parseRevokedHashes("# note\n65555E631A41F9B68248BC44F77FA4BD1C5F2E8FDF4E703E3961BED7D3C494BA\ninvalid\n"),
+        )
+        assertTrue(SubLogic.revokedMasterUrl(7L).endsWith("/masters/revoked?t=7"))
+        assertTrue(SubLogic.allowProxyPath("GET", "/auth/sub"))
+        assertTrue(SubLogic.allowProxyPath("POST", "/auth/sub"))
         assertFalse(SubLogic.isSessionUnlocked(null, "device-a"))
         assertFalse(SubLogic.isSessionUnlocked("", "device-a"))
         assertFalse(SubLogic.isSessionUnlocked("device-a", ""))
@@ -108,21 +116,53 @@ class SubTest {
         )
     }
 
-    @Test fun proxyBlocksActionsAndStreamsWhenLocked() {
+    @Test fun proxyMatchesSixPremiumFeaturesAndAllowsNonPremium() {
+        // Parent auth and read-only state always allowed
         assertTrue(SubLogic.allowProxyPath("POST", "/auth/login"))
         assertTrue(SubLogic.allowProxyPath("POST", "/auth/register"))
         assertTrue(SubLogic.allowProxyPath("PUT", "/auth/kids"))
         assertTrue(SubLogic.allowProxyPath("GET", "/api/state"))
         assertTrue(SubLogic.allowProxyPath("GET", "/c/0123456789abcdef/state"))
-        assertFalse(SubLogic.allowProxyPath("POST", "/api/cmd"))
-        assertFalse(SubLogic.allowProxyPath("PUT", "/api/rules"))
-        assertFalse(SubLogic.allowProxyPath("DELETE", "/api/files/1"))
+        // Non-premium controls stay allowed when locked
+        assertTrue(SubLogic.allowProxyPath("PUT", "/api/rules"))
+        assertTrue(SubLogic.allowProxyPath("DELETE", "/api/files/1"))
         assertTrue(SubLogic.allowProxyPath("GET", "/api/listen?k=abc"))
         assertTrue(SubLogic.allowProxyPath("GET", "/c/0123456789abcdef/file?to=parent"))
+        assertTrue(SubLogic.allowProxyRequest("POST", "/api/cmd", """{"type":"lock"}""".toByteArray()))
+        assertTrue(SubLogic.allowProxyRequest("POST", "/c/0123456789abcdef/cmd", """{"type":"rg"}""".toByteArray()))
+        assertTrue(SubLogic.allowProxyRequest("POST", "/c/0123456789abcdef/call", """{"op":"start","kind":"listen"}""".toByteArray()))
+        // The 6 premium features are blocked at the proxy
         assertFalse(SubLogic.allowProxyPath("GET", "/api/screen?max=720"))
         assertFalse(SubLogic.allowProxyPath("GET", "/api/mjpeg"))
         assertFalse(SubLogic.allowProxyPath("GET", "/api/notifs"))
+        assertFalse(SubLogic.allowProxyPath("GET", "/api/apps"))
         assertFalse(SubLogic.allowProxyPath("GET", "/c/0123456789abcdef/frame?after=1"))
         assertFalse(SubLogic.allowProxyPath("GET", "/c/0123456789abcdef/call"))
+        assertFalse(SubLogic.allowProxyRequest("POST", "/api/cmd", """{"type":"locate"}""".toByteArray()))
+        assertFalse(SubLogic.allowProxyRequest("POST", "/c/0123456789abcdef/cmd", """{"type":"lc"}""".toByteArray()))
+        assertFalse(SubLogic.allowProxyRequest("POST", "/api/cmd", """{"type":"snap"}""".toByteArray()))
+        assertFalse(SubLogic.allowProxyRequest("POST", "/c/0123456789abcdef/cmd", """{"type":"np"}""".toByteArray()))
+        assertFalse(SubLogic.allowProxyRequest("POST", "/c/0123456789abcdef/cmd", """{"type":"ar"}""".toByteArray()))
+        assertFalse(SubLogic.allowProxyRequest("POST", "/c/0123456789abcdef/call", """{"op":"start","kind":"cam"}""".toByteArray()))
+        assertFalse(SubLogic.allowProxyRequest("POST", "/c/0123456789abcdef/call", """{"op":"start","kind":"scr"}""".toByteArray()))
+        // Malformed / escaped /cmd rejected when locked
+        assertFalse(SubLogic.allowProxyRequest("POST", "/api/cmd", null))
+        assertFalse(SubLogic.allowProxyRequest("POST", "/api/cmd", """{"type":"\u006cocate"}""".toByteArray()))
+    }
+
+    @Test fun serverDateAndPayHelpers() {
+        val ms = SubLogic.parseHttpDate("Tue, 29 Dec 2026 10:00:00 GMT")
+        assertNotNull(ms)
+        assertTrue(ms!! > 1_700_000_000_000L)
+        assertNull(SubLogic.parseHttpDate("invalid"))
+        assertNull(SubLogic.parseHttpDate("Sun, 01 Jan 2017 00:00:00 GMT"))
+        val yearly = SubLogic.PLANS.first()
+        assertEquals("2500", SubLogic.planAmount(yearly))
+        assertNull(SubLogic.upiUri(yearly, "alice", ""))
+        val uri = SubLogic.upiUri(yearly, "alice", "merchant@upi")!!
+        assertTrue(uri.startsWith("upi://pay?"))
+        assertTrue(uri.contains("am=2500"))
+        assertTrue(uri.contains("alice"))
+        assertTrue(SubLogic.orderMessage("Yearly", "₹2,500", "alice").contains("alice"))
     }
 }

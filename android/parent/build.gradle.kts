@@ -4,6 +4,15 @@ plugins {
 }
 
 val keystore = file("../app/signing.jks")   // shared with :app, git-ignored; scripts/build.sh creates it. Never regenerate.
+val localProps = java.util.Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun signProp(envKey: String, propKey: String, fallback: String): String =
+    System.getenv(envKey)?.takeIf { it.isNotEmpty() }
+        ?: localProps.getProperty(propKey)?.takeIf { it.isNotEmpty() }
+        ?: (findProperty(propKey) as? String)?.takeIf { it.isNotEmpty() }
+        ?: fallback
 
 // Optional FCM (instant SOS): android/parent/google-services.json from the Firebase console, git-ignored. Its values become the
 // resources the Firebase SDK auto-initialises from (what the google-services plugin would generate). Missing = FCM off.
@@ -52,9 +61,9 @@ android {
     signingConfigs {
         create("release") {
             storeFile = keystore
-            storePassword = "kidguard"
-            keyAlias = "kidguard"
-            keyPassword = "kidguard"
+            storePassword = signProp("KG_STORE_PASSWORD", "kg.storePassword", "kidguard")
+            keyAlias = signProp("KG_KEY_ALIAS", "kg.keyAlias", "kidguard")
+            keyPassword = signProp("KG_KEY_PASSWORD", "kg.keyPassword", "kidguard")
         }
     }
     buildTypes {

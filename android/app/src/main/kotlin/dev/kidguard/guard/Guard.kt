@@ -792,51 +792,81 @@ class Guard : Service() {
             }
     }
 
+    @Volatile private var tempLocRefs = 0
+    @Volatile private var tempLocTurnedOn = false
+
     /**
-     * Switches device location ON using Device Owner (API 30+ `setLocationEnabled`, API <30 `setSecureSetting`),
-     * else `WRITE_SECURE_SETTINGS`. Returns true when location is on afterward.
+     * Switches device location ON or OFF using Device Owner (API 30+ `setLocationEnabled`, API <30 `setSecureSetting`),
+     * else `WRITE_SECURE_SETTINGS`. Returns true when the resulting state matches [on].
      */
-    private fun turnOnLocation(): Boolean {
-        if (locationOn()) return true
+    private fun setLocationSwitch(on: Boolean): Boolean {
+        if (locationOn() == on) return true
         if (store.released) return false
         val owner = Policy.isOwner(this)
         val wss = Sys.wss(this)
         if (!owner && !wss) return false
-        @Suppress("DEPRECATION") val mode = Settings.Secure.LOCATION_MODE_HIGH_ACCURACY
+        @Suppress("DEPRECATION") val mode = if (on) Settings.Secure.LOCATION_MODE_HIGH_ACCURACY else Settings.Secure.LOCATION_MODE_OFF
         if (!owner) {   // basic mode: no DPM, so only the raw write (WRITE_SECURE_SETTINGS from setup)
             @Suppress("DEPRECATION") runCatching { Settings.Secure.putInt(contentResolver, Settings.Secure.LOCATION_MODE, mode) }
                 .onFailure { Log.w("KidGuard", "location mode (wss)", it) }
         } else if (Build.VERSION.SDK_INT >= 30) {
-            runCatching { Policy.dpm(this).setLocationEnabled(Policy.admin(this), true) }
-                .onFailure { Log.w("KidGuard", "location on (owner)", it) }
+            runCatching { Policy.dpm(this).setLocationEnabled(Policy.admin(this), on) }
+                .onFailure { Log.w("KidGuard", "location $on (owner)", it) }
         } else {
             @Suppress("DEPRECATION") runCatching { Policy.dpm(this).setSecureSetting(Policy.admin(this), Settings.Secure.LOCATION_MODE, mode.toString()) }
                 .onFailure { Log.w("KidGuard", "location mode (owner)", it) }
-            if (!locationOn() && wss)
+            if (locationOn() != on && wss)
                 @Suppress("DEPRECATION") runCatching { Settings.Secure.putInt(contentResolver, Settings.Secure.LOCATION_MODE, mode) }
                     .onFailure { Log.w("KidGuard", "location mode (wss)", it) }
         }
-        return locationOn()
+        return locationOn() == on
+    }
+
+    private fun turnOnLocation(): Boolean = setLocationSwitch(true)
+
+    private fun keepLocationForcedOn(): Boolean =
+        store.rules.lockLocation || store.rules.lostOn || store.sos().length() > 0
+
+    private fun releaseTempLocation() {
+        if (tempLocRefs > 0) tempLocRefs--
+        if (tempLocRefs > 0 || !tempLocTurnedOn) return
+        tempLocTurnedOn = false
+        if (store.released || keepLocationForcedOn()) return
+        if (!setLocationSwitch(false) && SelfAdb.hasKey(this)) {
+            val cmd = if (Build.VERSION.SDK_INT >= 30) "cmd location set-location-enabled false"
+                else "settings put secure location_mode 0"
+            Thread({ runCatching { SelfAdb.run(applicationContext, cmd) } }, "loc-restore").start()
+        }
     }
 
     /**
      * Ensures location is on before reading a fix (without enabling the permanent `lockLocation` rule).
      * Tries Device Owner / WRITE_SECURE_SETTINGS synchronously, then self-adb on a background thread.
      * Gives Android 600 ms after flipping the switch so LocationManager reports providers as enabled.
+     * [after] receives `true` when KidGuard temporarily turned location ON (caller must invoke [releaseTempLocation]).
      */
-    private fun ensureLocationOn(after: () -> Unit) {
-        if (store.released || locationOn()) { after(); return }
-        if (turnOnLocation()) { work.postDelayed(after, 600L); return }
+    private fun ensureLocationOn(after: (Boolean) -> Unit) {
+        if (store.released || locationOn()) { after(false); return }
+        if (turnOnLocation()) {
+            tempLocTurnedOn = true
+            tempLocRefs++
+            work.postDelayed({ after(true) }, 600L)
+            return
+        }
         if (SelfAdb.hasKey(this)) {
             val cmd = if (Build.VERSION.SDK_INT >= 30) "cmd location set-location-enabled true"
                 else "settings put secure location_mode 3"
             Thread({
                 runCatching { SelfAdb.run(applicationContext, cmd) }.onFailure { Log.w("KidGuard", "location on (adb)", it) }
-                work.postDelayed(after, if (locationOn()) 600L else 0L)
+                work.post {
+                    val on = locationOn()
+                    if (on) { tempLocTurnedOn = true; tempLocRefs++ }
+                    work.postDelayed({ after(on) }, if (on) 600L else 0L)
+                }
             }, "loc-enable").start()
             return
         }
-        after()
+        after(false)
     }
 
     /**
@@ -1164,14 +1194,14 @@ class Guard : Service() {
 
     private fun locate() {
         if (!locPermOk()) return
-        ensureLocationOn { locateNow() }
+        ensureLocationOn { temp -> locateNow(temp) }
     }
 
-    private fun locateNow() {
-        val lm = getSystemService(LocationManager::class.java) ?: return
+    private fun locateNow(temp: Boolean) {
+        val lm = getSystemService(LocationManager::class.java) ?: run { if (temp) releaseTempLocation(); return }
         for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER))
             runCatching { if (lm.isProviderEnabled(p)) saveLoc(lm.getLastKnownLocation(p)) }
-        oneFix(lm, 60_000, each = true) { l -> if (l != null) { saveLoc(l); if (trackOff()) pace(l); kick() } }
+        oneFix(lm, 60_000, each = true, onDone = { if (temp) releaseTempLocation() }) { l -> if (l != null) { saveLoc(l); if (trackOff()) pace(l); kick() } }
     }
     /** History off: the 15-min fixes are the only ones, so they drive the pace. */
     private fun trackOff() = store.rules.trackMin <= 0
@@ -1194,9 +1224,9 @@ class Guard : Service() {
      *  [each]: [onFix] gets every fix as it comes (network first, then the finer gps one), never null.
      *  Every listener is removed when it ends, so gps never stays on (dumpsys showed hours of gps from leaked one-shots). */
     @SuppressLint("MissingPermission")
-    private fun oneFix(lm: LocationManager, timeoutMs: Long, each: Boolean = false, onFix: (Location?) -> Unit) {
+    private fun oneFix(lm: LocationManager, timeoutMs: Long, each: Boolean = false, onDone: (() -> Unit)? = null, onFix: (Location?) -> Unit) {
         val ps = fixProviders(lm)
-        if (ps.isEmpty()) { if (!each) onFix(null); return }
+        if (ps.isEmpty()) { if (!each) onFix(null); onDone?.invoke(); return }
         var done = false; var left = ps.size
         var vague: Location? = null   // a coarse first answer (offline fused / network) waits for gps while one is still asking
         val cancel = android.os.CancellationSignal()
@@ -1208,6 +1238,7 @@ class Guard : Service() {
             runCatching { cancel.cancel() }
             listeners.forEach { runCatching { lm.removeUpdates(it) } }
             if (!each) onFix(l)
+            onDone?.invoke()
         }
         fun miss() { if (--left <= 0) end(vague) }
         fun got(l: Location) {
@@ -1239,25 +1270,25 @@ class Guard : Service() {
     private fun trackFix(everyMin: Int) {
         if (trackBusy || !locPermOk()) return
         trackBusy = true
-        ensureLocationOn { trackFixNow(everyMin) }
+        ensureLocationOn { temp -> trackFixNow(everyMin, temp) }
     }
 
     @SuppressLint("MissingPermission")
-    private fun trackFixNow(everyMin: Int) {
-        val lm = getSystemService(LocationManager::class.java) ?: run { trackBusy = false; return }
+    private fun trackFixNow(everyMin: Int, temp: Boolean) {
+        val lm = getSystemService(LocationManager::class.java) ?: run { trackBusy = false; if (temp) releaseTempLocation(); return }
         fun fallback(): Location? = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER)
             .mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
             .filter { System.currentTimeMillis() - it.time < 2L * everyMin * 60_000 }.maxByOrNull { it.time }
         oneFix(lm, LocPace.trackTimeoutMs(onlineNow())) { got ->
             trackBusy = false
-            val l = got ?: fallback() ?: return@oneFix
+            val l = got ?: fallback() ?: run { if (temp) releaseTempLocation(); return@oneFix }
             zoneFix(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 0f)
             saveLoc(l, zones = false)   // also the "last location": the separate 15-min fix can then be skipped (LocPace.locateDue)
             if (got != null) { pace(l); speedCheck(l) }    // a cached fallback fix proves nothing about now
             val last = store.lastTrackPos
             if (HistLogic.confirmNeeded(last?.first, last?.second, l.latitude, l.longitude, l.provider == LocationManager.GPS_PROVIDER, if (l.hasSpeed()) l.speed else null))
-                { trackBusy = true; gpsConfirm(lm) { c -> trackBusy = false; trackStore(if (c != null && HistLogic.confirmUse(l.latitude, l.longitude, c.latitude, c.longitude)) c.also { Log.i("KidGuard", "track: fix off by GPS, kept GPS") } else l, everyMin) } }
-            else trackStore(l, everyMin)
+                { trackBusy = true; gpsConfirm(lm) { c -> trackBusy = false; trackStore(if (c != null && HistLogic.confirmUse(l.latitude, l.longitude, c.latitude, c.longitude)) c.also { Log.i("KidGuard", "track: fix off by GPS, kept GPS") } else l, everyMin); if (temp) releaseTempLocation() } }
+            else { trackStore(l, everyMin); if (temp) releaseTempLocation() }
         }
     }
 

@@ -4,7 +4,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /** Result of one outbound call. status null = network error / timeout. */
-class NetRes(val status: Int?, val type: String, val body: ByteArray, val headers: Map<String, String>)
+class NetRes(val status: Int?, val type: String, val body: ByteArray, val headers: Map<String, String>, val serverTimeMs: Long = 0L)
 
 object Net {
     /** Plain HttpURLConnection call: no redirects, connect 6 s, read [readMs]. Never throws. */
@@ -28,7 +28,8 @@ object Net {
             val bytes = (if (code >= 400) c.errorStream else c.inputStream)?.use { it.readBytes() } ?: ByteArray(0)
             val out = HashMap<String, String>()
             for ((k, v) in c.headerFields) if (k != null && k.lowercase().startsWith("x-kg-") && v.isNotEmpty()) out[k] = v.last()
-            NetRes(code, c.contentType ?: "application/octet-stream", bytes, out)
+            val srvMs = runCatching { SubLogic.parseHttpDate(c.getHeaderField("Date")) ?: c.date }.getOrDefault(0L)
+            NetRes(code, c.contentType ?: "application/octet-stream", bytes, out, srvMs)
         } catch (e: Exception) {
             NetRes(null, "text/plain", ByteArray(0), emptyMap())
         } finally { runCatching { c?.disconnect() } }

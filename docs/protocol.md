@@ -1986,6 +1986,8 @@ Owner decision: reading the child's content is allowed ONLY with clear disclosur
   - `PUT /auth/kids { kids, meta? }` -> `{ ok: true, kids, meta, updatedAt }`
   - `POST /auth/password { oldPassword, newPassword }` -> `{ ok: true }` (revokes other sessions)
   - `POST /auth/logout {}` -> `{ ok: true }` (revokes current session)
+  - `GET /auth/sub` -> `{ firstLaunchAt, usedCoupons, serverTime }` (anti-abuse state for the `sub` parent edition; `firstLaunchAt` stamped by server if unset, `usedCoupons` = array of 64-hex salted SHA-256 coupon hashes)
+  - `POST /auth/sub { firstLaunchAt?, couponHash?, usedCoupons? }` -> `{ ok: true, firstLaunchAt, usedCoupons, serverTime }` (`firstLaunchAt` can only move earlier, never later; returns `409 { error: "coupon used" }` if `couponHash` was already redeemed on this account)
 - Rule `hideApp` (boolean, default `true`): auto-hides KidGuard's launcher icon alias (`dev.kidguard.LauncherIcon`) on the child phone after setup completes; always restored on `release`.
 
 ## Sticky notes (ghi chú nổi, kid 0.9.96, owner 2026-12-10)

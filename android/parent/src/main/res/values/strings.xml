@@ -111,6 +111,9 @@
     <string name="sub_plan_monthly_sub">30 days full access</string>
     <string name="sub_plan_daily">Daily</string>
     <string name="sub_plan_daily_sub">24 hours full access</string>
+    <string name="sub_pay_btn">Continue · %1$s</string>
+    <string name="sub_pay_share">Send subscription request</string>
+    <string name="sub_pay_copied">Order details copied to clipboard.</string>
     <string name="sub_coupon_label">Coupon or master key</string>
     <string name="sub_coupon_hint">KG-XXXX-XXXX</string>
     <string name="sub_coupon_btn">Activate</string>

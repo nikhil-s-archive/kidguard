@@ -120,7 +120,7 @@ class Proxy(private val ctx: Context, val port: Int) {
     private fun forward(r: Req): Res {
         val (target, rest) = Logic.parseKidPath(r.path) ?: return Res.json("{\"error\":\"bad target\"}", 400)
         if (!Logic.allowedRequest(Store.kids(ctx), target, r.method, rest)) return Res.json("{\"error\":\"unknown target\"}", 403)
-        if (Sub.isLocked(ctx) && !SubLogic.allowProxyPath(r.method, rest)) return Res.json("{\"error\":\"subscription required\"}", 402)
+        if (Sub.isLocked(ctx) && !SubLogic.allowProxyRequest(r.method, rest, r.body)) return Res.json("{\"error\":\"subscription required\"}", 402)
         val q = if (r.rawQuery.isNotEmpty()) "?" + r.rawQuery else ""
         val other = Logic.otherRelay(target)
         val url = (if (altRelay && other != null) other else target) + rest + q
@@ -150,6 +150,7 @@ class Proxy(private val ctx: Context, val port: Int) {
             altRelay = !altRelay
             res = Net.call(r.method, (if (altRelay) other else target) + rest + q, fwd, r.body, if (cacheable) 8_000 else 40_000)
         }
+        if (res.serverTimeMs > 0L) Sub.observeServerTime(ctx, res.serverTimeMs)
         val key = Store.sha(target + rest)
         if (cacheable && res.status == 200 && isJson(res.body)) store(key, target, rest, res.body)
         if (cacheable && Logic.useCache(res.status, res.status == null)) {
