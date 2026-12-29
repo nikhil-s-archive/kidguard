@@ -410,7 +410,7 @@ L.en = {
   "mon.h": "Monitor only", "mon.p": "Keep measuring and reporting, but block nothing. Rules stay saved; the list below shows what would have been blocked.", "mon.ban": "Monitor-only mode is on: nothing is blocked on this phone", "mon.would": "Would be blocked now: {0}", "mon.none": "Nothing would be blocked right now.", "scr.typePh": "Type into the selected field on the kid's phone…", "scr.sendTxt": "Send text", "scr.notify": "Tell my kid \"A parent is watching / controlling\"",
   "scr.tip": "Tap the picture to tap, hold to long-press. Drag to swipe: an arrow shows it first, it is sent when you let go and the phone replays that line at that speed; drag off the picture and let go to cancel. The log always records when a parent views or controls the screen.",
   "scr.q.h": "Picture quality", "scr.q.auto": "Auto", "scr.q.hd": "HD", "scr.q.sd": "SD", "scr.q.low": "Saver",
-  "scr.boost": "Boost 60 fps (inbuilt screencast)", "scr.boostStop": "Turn off 60 fps boost",
+  "scr.boost": "Boost 60 fps (inbuilt screencast)", "scr.boostShort": "Boost", "scr.boostStop": "Turn off 60 fps boost",
   "scr.boostOn": "Boost on: direct Android screencast (30–60 fps)", "scr.boostOff": "Boost off (standard 30 fps)",
   "scr.boostAsk": "Tap Allow on the kid's phone to start direct screencast.",
   "scr.a.h": "Sound", "scr.a.off": "Silent", "scr.a.app": "Phone sound", "scr.a.mic": "Mic", "scr.a.both": "Phone + Mic",

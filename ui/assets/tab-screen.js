@@ -287,6 +287,19 @@ scr.setBoost = on => {
   toast("ok|" + t(scr.boost ? "scr.boostOn" : "scr.boostOff"));
   screenCtl();
 };
+scr.openQSheet = () => {
+  sheet(`<div class="dp" role="dialog" aria-modal="true" aria-labelledby="askT">${sheetHead("sliders", t("scr.q.h"))}
+    <div class="chips" style="gap:8px;justify-content:stretch">
+      ${["auto", "hd", "sd", "low"].map(q => chipBtn(`data-sq="${q}" style="flex:1 1 calc(25% - 8px);min-width:64px"`, t("scr.q." + q), scr.q === q)).join("")}
+      ${chipBtn(`data-sq-boost="1" style="flex:1 1 100%;min-height:46px;font-weight:600"`, `${ic("zap")} ${t("scr.boostShort")}`, scr.boost)}
+    </div></div>`, (pop, done) => {
+    pop.querySelectorAll("[data-sq]").forEach(btn => {
+      btn.onclick = () => { scr.setQ(btn.dataset.sq); done(true); };
+    });
+    const bb = pop.querySelector("[data-sq-boost]");
+    if (bb) bb.onclick = () => { scr.setBoost(!scr.boost); done(true); };
+  });
+};
 scr.setQ = q => {
   scr.q = q; actAt = Date.now();
   try { localStorage.setItem("kg_scr_q", q); } catch {}
@@ -642,15 +655,14 @@ function screenCtl() {
   const fnav = $("#s-fs-nav"); if (fnav) fnav.hidden = scr.view || off;
   const fw = $("#s-fs-wake"); if (fw) fw.hidden = !off;
   const vw = $("#s-view"); if (vw && vw.checked !== scr.view) vw.checked = scr.view;
-  const fq = $("#s-fs-q"); if (fq) { fq.textContent = t("scr.q." + scr.q); fq.classList.toggle("on", scr.q === "hd"); }
-  const bTxt = t(scr.boost ? "scr.boostStop" : "scr.boost"), bIc = ic("zap");
-  for (const bb of [$("#s-boost"), $("#s-fs-boost")]) {
-    if (!bb) continue;
-    if (bb.innerHTML !== bIc) bb.innerHTML = bIc;
-    bb.classList.toggle("on", scr.boost);
-    bb.setAttribute("aria-pressed", String(scr.boost));
-    bb.setAttribute("aria-label", bTxt);
-    bb.title = bTxt;
+  const qHtml = `${scr.boost ? ic("zap") + " " : ""}${esc(t("scr.q." + scr.q))}`;
+  const qTitle = scr.boost ? `${t("scr.q.h")}: ${t("scr.q." + scr.q)} · ${t("scr.boostShort")}` : `${t("scr.q.h")}: ${t("scr.q." + scr.q)}`;
+  for (const qb of [$("#s-q-btn"), $("#s-fs-q")]) {
+    if (!qb) continue;
+    if (qb.innerHTML !== qHtml) qb.innerHTML = qHtml;
+    qb.classList.toggle("on", scr.boost || scr.q === "hd");
+    qb.setAttribute("aria-label", qTitle);
+    qb.title = qTitle;
   }
   const canAud = (!st || st.scrAud) && typeof vcOk === "function" && vcOk(cur);
   const micOn = scr.aud === "mic", audTxt = t(micOn ? "cam.sndOff" : "cam.sndOn"), audIc = ic(micOn ? "mic" : "mic-off");
@@ -663,7 +675,6 @@ function screenCtl() {
     ab.setAttribute("aria-label", audTxt);
     ab.title = audTxt;
   }
-  document.querySelectorAll("#s-q [data-sq]").forEach(x => { const p = x.dataset.sq === scr.q; x.classList.toggle("on", p); x.setAttribute("aria-pressed", String(p)); });
   const ae = $("#s-aud-st");
   if (ae) {
     const msg = scr.aud === "off" || !canAud ? "" : scr.audErrText(scr.audErr);
@@ -690,8 +701,7 @@ function screenTab(b) {
     <div id="s-live" hidden>
     <div class="row" style="margin-top:10px;gap:8px"><label class="row sp"><input type="checkbox" id="s-view" ${scr.view ? "checked" : ""}> ${ic("eye")} ${t("scr.view")}</label><button type="button" id="s-fs-open" class="sm">${ic("external-link")}</button><button type="button" id="s-stop" class="sm">${ic("square")} ${t("scr.stop")}</button></div>
     <div class="scr-live-bar">
-      ${chipRow([chipBtn('data-sq="auto"', t("scr.q.auto"), scr.q === "auto"), chipBtn('data-sq="hd"', t("scr.q.hd"), scr.q === "hd"), chipBtn('data-sq="sd"', t("scr.q.sd"), scr.q === "sd"), chipBtn('data-sq="low"', t("scr.q.low"), scr.q === "low")], { id: "s-q", scroll: true, aria: t("scr.q.h") })}
-      <button type="button" id="s-boost" class="ic-only" aria-pressed="false" aria-label="${esc(t("scr.boost"))}" title="${esc(t("scr.boost"))}">${ic("zap")}</button>
+      <button type="button" id="s-q-btn" class="sm" aria-haspopup="dialog" aria-label="${esc(t("scr.q.h"))}">${esc(t("scr.q." + scr.q))}</button>
       <button type="button" id="s-aud-btn" class="ic-only" aria-pressed="false" aria-label="${esc(t("cam.sndOn"))}">${ic("mic-off")}</button>
     </div>
     <div class="mute" id="s-aud-st" role="status" hidden style="margin-top:4px"></div>
@@ -707,8 +717,7 @@ function screenTab(b) {
       <div class="scr ${scr.view ? "view" : ""}" id="s-box" style="margin-top:10px"><img id="s-img" alt="${esc(t("scr.h"))}" draggable="false"><canvas id="s-cv" hidden></canvas><div class="scr-msg" id="s-msg"></div><svg class="gst" id="s-gst" aria-hidden="true"></svg></div>
       <div class="fs-bar">
         <button type="button" id="s-rec-fs" class="ic-only" aria-pressed="false" hidden></button>
-        <button type="button" id="s-fs-q" aria-label="${esc(t("scr.q.h"))}"></button>
-        <button type="button" id="s-fs-boost" class="ic-only" aria-pressed="false" aria-label="${esc(t("scr.boost"))}" title="${esc(t("scr.boost"))}">${ic("zap")}</button>
+        <button type="button" id="s-fs-q" aria-haspopup="dialog" aria-label="${esc(t("scr.q.h"))}"></button>
         <button type="button" id="s-fs-aud" class="ic-only" aria-pressed="false" aria-label="${esc(t("cam.sndOn"))}">${ic("mic-off")}</button>
         <span id="s-fs-nav" class="row" style="gap:6px;flex:none"><button type="button" data-key="back" class="ic-only" aria-label="${esc(t("back"))}">${ic("arrow-left")}</button><button type="button" data-key="home" class="ic-only" aria-label="${esc(t("key.home"))}">${ic("circle")}</button><button type="button" data-key="recents" class="ic-only" aria-label="${esc(t("key.recents"))}">${ic("square")}</button></span>
         <button type="button" id="s-fs-wake" class="ic-only" aria-label="${esc(t("wake.done").split(" ")[0])}" title="${esc(t("wake.done").split(" ")[0])}" hidden>${ic("sun")}</button>
@@ -742,12 +751,10 @@ function screenTab(b) {
   $("#s-fs-min").onclick = () => { scr.fs = false; scr.hud = true; screenCtl(); };
   $("#s-fs-stop").onclick = scr.end;
   $("#s-fs-view").onclick = () => { scr.view = !scr.view; scr.hud = true; box.classList.toggle("view", scr.view); screenCtl(); };
-  $("#s-fs-q").onclick = () => { const L = ["auto", "hd", "sd", "low"]; scr.setQ(L[(L.indexOf(scr.q) + 1) % L.length]); };
-  $("#s-boost").onclick = () => scr.setBoost(!scr.boost);
-  $("#s-fs-boost").onclick = () => scr.setBoost(!scr.boost);
+  $("#s-q-btn").onclick = scr.openQSheet;
+  $("#s-fs-q").onclick = scr.openQSheet;
   $("#s-aud-btn").onclick = () => scr.setAud(scr.aud === "mic" ? "off" : "mic");
   $("#s-fs-aud").onclick = () => scr.setAud(scr.aud === "mic" ? "off" : "mic");
-  document.querySelectorAll("#s-q [data-sq]").forEach(x => { x.onclick = () => scr.setQ(x.dataset.sq); });
   $("#s-rec-fs").onclick = scr.recToggle;
   $("#s-save-fs").onclick = () => $("#s-save").click();
   $("#s-fs-wake").onclick = () => $("#wake").click();
