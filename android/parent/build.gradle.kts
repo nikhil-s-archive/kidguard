@@ -32,7 +32,7 @@ android {
         versionCode = (property("kg.code") as String).toInt()
         versionName = property("kg.version") as String
     }
-    // free = kidguard-parent.apk (no subscription). sub = kidguard-parents-sub.apk (2-hour trial, then GitHub code check).
+    // free = kidguard-parent.apk (no subscription). sub = kidguard-parents-sub.apk (30-min trial, then GitHub code/account check).
     flavorDimensions += "tier"
     productFlavors {
         create("free") {

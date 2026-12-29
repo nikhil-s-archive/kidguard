@@ -47,6 +47,43 @@ function lockCardHtml() {
     <label class="row"><input type="checkbox" id="f-lock" ${L.on ? "checked" : ""}><span class="sp">${t("lk.p")}</span></label>
     ${L.on && !L.secure ? `<p class="mute">${ic("triangle-alert")} ${t("lk.noSecure")}</p>` : ""}</div>`;
 }
+// subscription card (only shown in the `sub` parent APK build: BuildConfig.SUB_REQUIRED == true)
+const subUi = {
+  info() {
+    try {
+      if (!APP || !window.KGApp || typeof KGApp.subInfo !== "function") return null;
+      const o = JSON.parse(kgCall("subInfo") || "null");
+      return o && o.subRequired ? o : null;
+    } catch { return null; }
+  },
+  chip(s) {
+    if (s.sessionMaster) return [t("sub.session"), "ok"];
+    if (s.subscribed) return [t("ok"), "ok"];
+    if (s.locked) return [t("sub.expired"), "bad"];
+    return [s.trialMinLeft + "m", "warn"];
+  },
+  statusText(s) {
+    if (s.sessionMaster) return t("sub.master");
+    if (s.subscribed) return s.untilDate ? t("sub.until", esc(s.untilDate)) : t("sub.life");
+    if (s.locked) return t("sub.expired");
+    return t("sub.trial", s.trialMinLeft || 0);
+  },
+  body(s) {
+    return `<p class="${s.locked ? "err" : "mute"}">${subUi.statusText(s)}</p>
+      ${s.sessionMaster ? "" : `<p class="mute">${s.account ? t("sub.acc", esc(s.account)) : t("sub.noAcc")}</p>`}
+      ${s.code ? `<p class="mute">${t("sub.code", `<code>${esc(s.code)}</code>`)}</p>` : ""}
+      <button type="button" class="pri" id="subManage">${ic("crown")} ${t("sub.manage")}</button>`;
+  },
+  card() {
+    const s = subUi.info();
+    if (!s) return "";
+    return `<div class="card" id="subCard"><h2>${ic("crown")} ${t("sub.h")}</h2>${subUi.body(s)}</div>`;
+  },
+  open() {
+    if (window.KGApp && typeof KGApp.subManage === "function") KGApp.subManage();
+    else kgCall("subShow");
+  },
+};
 function kgLock() { if (appSetOn) appSettings(); }
 function appSettings() {
   reScreen = appSettings;
@@ -62,6 +99,7 @@ function appSettings() {
     ${kidNf !== null && wantOn ? `<label class="row"><input type="checkbox" id="f-kidnf" ${kidNf === "true" ? "checked" : ""}><span class="sp">${t("notif.kid")}<br><span class="mute">${t("notif.kidN")}</span></span></label>` : ""}
     <button id="nSet">${ic("settings")} ${t("au.nOpen")}</button></div>
   ${lockCardHtml()}
+  ${subUi.card()}
   ${xfer.card()}
   ${digestCardHtml()}
   ${notifHealthHtml()}
@@ -81,6 +119,8 @@ function appSettings() {
   if ($("#f-dg")) { $("#f-dg").onchange = dgSave; $("#f-dgat").onchange = dgSave; }
   // one delegated handler: updBox is redrawn by kgUpd
   $("#app").onclick = e => {
+    const sm = e.target.closest && e.target.closest("#subManage");
+    if (sm) { subUi.open(); return; }
     const n = e.target.closest && e.target.closest("#nhBat, #nhPerm, #nhTest");
     if (n) {
       if (n.id === "nhBat") kgCall("openBatterySettings");

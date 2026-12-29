@@ -323,8 +323,7 @@ function setTab(b) {
     <p class="mute">${t("relay.self")}</p>
     <div id="relayOut">${cur.relay && st.relay ? relayParentsHtml() : ""}</div>`, !!st.relay)
     : { id: "s-conn", icn: "globe", title: t("conn.h"), chip: null, body: `<p class="mute">${t("conn.p")}</p>${st.relayBig ? `<p class="mute">${ic("info")} ${t("relay.big")}</p>` : ""}${cur.via === "relay" ? relayParentsHtml() : ""}` };
-  const dangerP = secP("s-danger", "octagon-x", t("set.danger"), t("sd.danger"), null, `${isBasic() ? selfOpenHtml() : ""}<h2 style="margin-top:${isBasic() ? 18 : 0}px">${ic("unlink")} ${t("paired.unpair")}</h2><p class="mute">${t("ask.unpairAll")}</p><button id="unpair" class="bad">${ic("unlink")} ${t("paired.unpair")}</button>
-    <h2 style="margin-top:18px">${ic("octagon-x")} ${t("rel.h")}</h2><p class="mute">${t("rel.p")}</p>
+  const dangerP = secP("s-danger", "octagon-x", t("set.danger"), t("sd.danger"), null, `${isBasic() ? selfOpenHtml() : ""}<h2 style="margin-top:${isBasic() ? 18 : 0}px">${ic("octagon-x")} ${t("rel.h")}</h2><p class="mute">${t("rel.p")}</p>
     <button id="release" class="bad">${ic("octagon-x")} ${t("rel.btn")}</button>`);
   const nameP = { id: "s-name", icn: "user", title: t("set.name"), chip: null, body: `<div class="row"><input id="f-name" class="sp" aria-label="${esc(t("set.name"))}" value="${esc(cur.name)}"><button id="saveName">${ic("save")} ${t("save")}</button></div>
     <label class="row" style="margin-top:12px"><input type="checkbox" id="f-ha2" ${edit.hideApp ? "checked" : ""}><span class="sp">${ic("eye-off")} ${t("anti.hideApp")}</span></label>
@@ -334,16 +333,18 @@ function setTab(b) {
   const redoP = { id: "s-redo", icn: "sparkles", title: t("wz.redo"), chip: null, body: `<p class="mute">${t("wz.redoP")}</p><button type="button" id="wizRedo">${ic("refresh-cw")} ${t("wz.redoGo")}</button>` };
   const a2P = APP ? null : { id: "s-a2", icn: "smartphone", title: t("a2hs.h"), chip: null, body: `<p class="mute">${t("a2hs.p")}</p>` };
   const warnP = secP("s-warn", "triangle-alert", t("warn.h"), t("sd.warn"), [t("ok"), "ok"], `<div id="warnBox"></div>${awayTip()}`);
+  const subP = (() => { const si = subUi.info(); return si ? secP("s-sub", "crown", t("sub.h"), t("sub.d"), subUi.chip(si), subUi.body(si)) : null; })();
   const sysP = secP("s-sys", "sliders-horizontal", t("sys.h"), t("sd.sys"), null, `<div id="sysCard"></div>`);
   const phone = !isWide(), M = phone ? moreParts() : null;   // phones: the "Thêm" groups live here too (moreParts, shell.js)
   b.innerHTML = `<div id="rsx">
-  ${secGrp("", [warnP])}
+  ${subP ? secGrp("", [subP]) : ""}
   ${phone ? `${M.kid}<div class="sec">${t("sec.kid")}</div><div class="list sgl">${sysP}</div>` : ""}
   ${secGrp(t("set.security"), [secMix("s-sec", "key-round", t("mx.sec"), t("mx.secD"), [pinP, S.totp], pinP.chip), pairedP])}
   ${secGrp(t("set.conn"), [secMix("s-remote", "route", t("mx.remote"), t("mx.remoteD"), [tsCard(lan), relayP]), tgHtml(), watchCard(), aiCard()], "awaySec", lan ? `<p class="mute" style="margin:0 4px 10px">${t("away.cmp")}</p>` : "")}
   ${secGrp(phone ? t("sec.setup") : t("sec.kid"), [secMix("s-kid", "user", t("mx.kid"), t("mx.kidD"), [nameP, keepP, rx.part(), redoP, a2P], null), featCard(), hd.card(), updCard(), phone ? null : sysP, secMix("s-adv", "code", t("mx.adv"), t("mx.advD"), [devCard(), shCard()], null)])}
   ${phone ? M.general : ""}
   <div class="dz" style="margin-top:22px">${secGrp("", [dangerP])}</div>
+  ${secGrp("", [warnP])}
   </div>`;
   if (phone) moreWire(b);
   if ($("#awayGo")) $("#awayGo").onclick = () => subOpen("s-remote");
@@ -442,10 +443,7 @@ function setTab(b) {
     if (r && r.result === "set PIN first") toast("warn|" + t("pairT.pinFirst"));
   };
   clearInterval(pairTick.i); pairTick.i = setInterval(pairTick, 1000); pairTick();
-  $("#unpair").onclick = async () => {
-    const k = cur, r = await cmd({ type: "unpairAll" }, undefined, [t("ask.unpairAll"), t("askOk.unpairAll"), true, t("unp.word")]);
-    if (r && (r.result === "ok" || r.result === "queued")) forgetGone(k);
-  };
+  if ($("#subManage")) $("#subManage").onclick = subUi.open;
   $("#forget").onclick = forgetKid;
   if ($("#f-tsk")) $("#f-tsk").onchange = e => { if (!edit) return; edit.tsKeep = e.target.checked; changed(); };
   if ($("#devOff")) $("#devOff").onclick = () => devOff(false);

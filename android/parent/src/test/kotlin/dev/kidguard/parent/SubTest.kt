@@ -28,24 +28,48 @@ class SubTest {
         assertFalse(SubLogic.isActiveBody("off"))
     }
 
-    @Test fun twoHourTrialAndClockRollbackGuard() {
+    @Test fun thirtyMinuteTrialAndClockRollbackGuard() {
         val t0 = 1_700_000_000_000L
-        val hour = SubLogic.HOUR_MS
+        val min = SubLogic.MIN_MS
         // Free flavor is never locked
-        assertFalse(SubLogic.isLocked(subRequired = false, subscribed = false, firstLaunchAt = t0, maxSeenAt = t0, now = t0 + 10 * hour))
+        assertFalse(SubLogic.isLocked(subRequired = false, subscribed = false, firstLaunchAt = t0, maxSeenAt = t0, now = t0 + 120 * min))
         // Subscribed user is never locked
-        assertFalse(SubLogic.isLocked(subRequired = true, subscribed = true, firstLaunchAt = t0, maxSeenAt = t0, now = t0 + 10 * hour))
-        // First 2 hours unlocked
+        assertFalse(SubLogic.isLocked(subRequired = true, subscribed = true, firstLaunchAt = t0, maxSeenAt = t0, now = t0 + 120 * min))
+        // First 30 minutes unlocked
         assertFalse(SubLogic.isLocked(true, false, t0, t0, t0))
-        assertEquals(2, SubLogic.hoursLeft(t0, t0, t0))
-        assertFalse(SubLogic.isLocked(true, false, t0, t0, t0 + hour + 1_000L))
-        assertEquals(1, SubLogic.hoursLeft(t0, t0, t0 + hour + 1_000L))
-        assertFalse(SubLogic.isLocked(true, false, t0, t0, t0 + 2 * hour - 1L))
-        // After 2 hours: locked
-        assertTrue(SubLogic.isLocked(true, false, t0, t0, t0 + 2 * hour))
-        assertEquals(0, SubLogic.hoursLeft(t0, t0, t0 + 2 * hour))
+        assertEquals(30, SubLogic.minutesLeft(t0, t0, t0))
+        assertFalse(SubLogic.isLocked(true, false, t0, t0, t0 + 15 * min + 1_000L))
+        assertEquals(15, SubLogic.minutesLeft(t0, t0, t0 + 15 * min + 1_000L))
+        assertFalse(SubLogic.isLocked(true, false, t0, t0, t0 + 30 * min - 1L))
+        // After 30 minutes: locked
+        assertTrue(SubLogic.isLocked(true, false, t0, t0, t0 + 30 * min))
+        assertEquals(0, SubLogic.minutesLeft(t0, t0, t0 + 30 * min))
         // Clock set backward does not unlock an already-expired trial
-        assertTrue(SubLogic.isLocked(true, false, t0, t0 + 2 * hour, t0 + 30 * 60_000L))
+        assertTrue(SubLogic.isLocked(true, false, t0, t0 + 30 * min, t0 + 5 * min))
+    }
+
+    @Test fun accountValidationAndVerifyUrl() {
+        assertEquals("alice_01", SubLogic.cleanAccount("  Alice_01  "))
+        assertEquals("parent@example.com", SubLogic.cleanAccount("Parent@Example.com"))
+        assertEquals("", SubLogic.cleanAccount("ab"))
+        assertEquals("", SubLogic.cleanAccount("../etc/passwd"))
+        assertEquals("", SubLogic.cleanAccount("foo..bar"))
+        assertEquals(
+            "https://raw.githubusercontent.com/nikhil-s-archive/kidguard/subscriptions/accounts/alice_01",
+            SubLogic.accountVerifyUrl("alice_01"),
+        )
+        assertTrue(SubLogic.accountVerifyUrl("alice_01", 99L)!!.endsWith("/accounts/alice_01?t=99"))
+        assertNull(SubLogic.accountVerifyUrl(""))
+    }
+
+    @Test fun masterKeyAndPhoneSessionUnlock() {
+        assertFalse(SubLogic.isMasterKey(""))
+        assertFalse(SubLogic.isMasterKey("KG-INVALID-KEY"))
+        assertFalse(SubLogic.isSessionUnlocked(null, "device-a"))
+        assertFalse(SubLogic.isSessionUnlocked("", "device-a"))
+        assertFalse(SubLogic.isSessionUnlocked("device-a", ""))
+        assertFalse(SubLogic.isSessionUnlocked("device-a", "device-b"))
+        assertTrue(SubLogic.isSessionUnlocked("device-a", "device-a"))
     }
 
     @Test fun parseGrantSupportsDurationDateAndLifetime() {

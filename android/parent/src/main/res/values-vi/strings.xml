@@ -85,8 +85,10 @@
     <string name="cam_again">Cho phép camera xong, bấm lại để chụp hoặc quay.</string>
     <string name="sub_title">Cần đăng ký gói</string>
     <string name="sub_title_crown">👑 Nâng cấp Premium</string>
-    <string name="sub_body">Bản dùng thử %1$d giờ đã hết hạn. Chọn gói để mở khoá toàn bộ tính năng Premium, gửi mã riêng, hoặc nhập mã giảm giá bên dưới.</string>
+    <string name="sub_body">Bản dùng thử %1$d phút đã hết hạn. Chọn gói để mở khoá toàn bộ tính năng Premium, gửi mã riêng, hoặc nhập mã giảm giá bên dưới.</string>
+    <string name="sub_body_trial">Dùng thử miễn phí: còn %1$d phút. Chọn gói hoặc nhập mã kích hoạt bên dưới để giữ mở khoá toàn bộ tính năng Premium.</string>
     <string name="sub_body_expired">Gói đăng ký đã hết hạn vào %1$s. Chọn gói để gia hạn, gửi mã riêng, hoặc nhập mã giảm giá bên dưới.</string>
+    <string name="sub_account_label">Tài khoản liên kết: %1$s</string>
     <string name="sub_plan_yearly">Theo năm (365 ngày)</string>
     <string name="sub_plan_monthly">Theo tháng (30 ngày)</string>
     <string name="sub_plan_daily">Theo ngày (1 ngày)</string>
@@ -104,6 +106,8 @@
     <string name="sub_checking">Đang kiểm tra đăng ký…</string>
     <string name="sub_activated">Đã kích hoạt! Tất cả tính năng đã mở khoá.</string>
     <string name="sub_activated_until">Đã kích hoạt đến %1$s.</string>
+    <string name="sub_master_ok">Đã chấp nhận mã tổng! Mở khoá trên máy này cho đến khi đóng app.</string>
+    <string name="sub_body_master">Đang mở khoá bằng mã tổng trên máy này cho đến khi đóng app (không gắn với tài khoản).</string>
     <string name="sub_expired_remote">Thời hạn gói trước đã hết. Hãy gia hạn rồi bấm Xác minh lại.</string>
     <string name="sub_not_active">Chưa kích hoạt. Hãy gửi mã này để đăng ký rồi bấm Xác minh.</string>
     <string name="sub_err_net">Không kiểm tra được lúc này. Kiểm tra mạng và thử lại.</string>

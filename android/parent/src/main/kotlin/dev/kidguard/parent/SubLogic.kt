@@ -5,17 +5,21 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-/** Pure subscription / 2-hour trial rules for the `sub` flavor (`kidguard-parents-sub.apk`). Unit-tested in SubTest. */
+/** Pure subscription / 30-minute trial rules for the `sub` flavor (`kidguard-parents-sub.apk`). Unit-tested in SubTest. */
 object SubLogic {
-    const val HOUR_MS = 60L * 60L * 1000L
+    const val MIN_MS = 60L * 1000L
+    const val HOUR_MS = 60L * MIN_MS
     const val DAY_MS = 24L * HOUR_MS
-    const val TRIAL_HOURS = 2
-    const val TRIAL_MS = TRIAL_HOURS * HOUR_MS
+    const val TRIAL_MIN = 30
+    const val TRIAL_MS = TRIAL_MIN * MIN_MS
     const val REPO = "nikhil-s-archive/kidguard"
     const val BRANCH = "subscriptions"
     private const val COUPON_SALT = "kgsub:"
+    /** Salted SHA-256 hash of the reusable phone-bound session master key (`sha256("kgsub:" + normalizedKey)`). */
+    private const val MASTER_KEY_HASH = "65555e631a41f9b68248bc44f77fa4bd1c5f2e8fdf4e703e3961bed7d3c494ba"
     private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   // no 0/O/1/I
     private val CODE_RE = Regex("^KG-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$")
+    private val ACCOUNT_RE = Regex("^[a-z0-9][a-z0-9._@-]{2,63}$")
     private val COUPON_RE = Regex("^[A-Z0-9-]{4,32}$")
     private val REVOKED = setOf("revoked", "inactive", "false", "0", "off", "disabled")
     private val BLOCKED_GET_PATHS = Regex("^/(api/(listen|screen|mjpeg|screen-audio|call)|c/[^/]+/(frame|file|live|call))$")
@@ -66,6 +70,18 @@ object SubLogic {
             .joinToString("") { "%02x".format(it) }
     }
 
+    /** True when [raw] matches the salted SHA-256 master key hash (constant-time check). */
+    fun isMasterKey(raw: String?): Boolean {
+        val h = couponHash(raw.orEmpty())
+        if (h.isEmpty()) return false
+        return MessageDigest.isEqual(h.toByteArray(Charsets.US_ASCII), MASTER_KEY_HASH.toByteArray(Charsets.US_ASCII))
+    }
+
+    /** True when an in-memory master-key unlock belongs to this phone (independent of signed-in account). */
+    fun isSessionUnlocked(sessionDeviceId: String?, currentDeviceId: String): Boolean {
+        return !sessionDeviceId.isNullOrEmpty() && currentDeviceId.isNotEmpty() && sessionDeviceId == currentDeviceId
+    }
+
     /** Returns duration in days for a valid built-in coupon, or null if not in the local table. */
     fun couponDays(raw: String?): Int? {
         val h = couponHash(raw.orEmpty())
@@ -102,6 +118,9 @@ object SubLogic {
     /** Uppercases, trims, and validates a user code; returns "" if malformed. */
     fun cleanCode(raw: String?): String = raw?.trim()?.uppercase()?.takeIf { CODE_RE.matches(it) } ?: ""
 
+    /** Lowercases, trims, and validates a parent account username (matches relay AUTH_USER); returns "" if invalid. */
+    fun cleanAccount(raw: String?): String = raw?.trim()?.lowercase()?.takeIf { ACCOUNT_RE.matches(it) && !it.contains("..") } ?: ""
+
     /**
      * GitHub raw URL for a user's subscription marker file on the `subscriptions` branch.
      * To activate a user, add a file `subs/<CODE>` on branch `subscriptions` (empty or with a note).
@@ -110,6 +129,14 @@ object SubLogic {
         val c = cleanCode(code)
         require(c.isNotEmpty()) { "invalid subscription code" }
         val base = "https://raw.githubusercontent.com/$REPO/$BRANCH/subs/$c"
+        return if (cacheBust > 0L) "$base?t=$cacheBust" else base
+    }
+
+    /** Optional GitHub raw URL linked to a parent account username: `accounts/<USERNAME>` on branch `subscriptions`. */
+    fun accountVerifyUrl(account: String, cacheBust: Long = 0L): String? {
+        val a = cleanAccount(account)
+        if (a.isEmpty()) return null
+        val base = "https://raw.githubusercontent.com/$REPO/$BRANCH/accounts/$a"
         return if (cacheBust > 0L) "$base?t=$cacheBust" else base
     }
 
@@ -174,7 +201,7 @@ object SubLogic {
         return (effective - firstLaunchAt).coerceAtLeast(0L)
     }
 
-    /** True when the subscription edition's active subscription OR 2-hour trial has expired. */
+    /** True when the subscription edition's active subscription OR 30-minute trial has expired. */
     fun isLocked(subRequired: Boolean, subscribed: Boolean, firstLaunchAt: Long, maxSeenAt: Long, now: Long, subUntilMs: Long = 0L): Boolean {
         if (!subRequired) return false
         val effective = maxOf(now, maxSeenAt)
@@ -183,11 +210,11 @@ object SubLogic {
         return trialElapsedMs(firstLaunchAt, maxSeenAt, now) >= TRIAL_MS
     }
 
-    /** Whole trial hours remaining (2, 1, or 0 once expired). */
-    fun hoursLeft(firstLaunchAt: Long, maxSeenAt: Long, now: Long): Int {
+    /** Whole trial minutes remaining (30..1, or 0 once expired). */
+    fun minutesLeft(firstLaunchAt: Long, maxSeenAt: Long, now: Long): Int {
         val left = TRIAL_MS - trialElapsedMs(firstLaunchAt, maxSeenAt, now)
         if (left <= 0L) return 0
-        return ((left + HOUR_MS - 1L) / HOUR_MS).toInt()
+        return ((left + MIN_MS - 1L) / MIN_MS).toInt()
     }
 
     /**

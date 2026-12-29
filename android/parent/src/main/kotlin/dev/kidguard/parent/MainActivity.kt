@@ -26,7 +26,10 @@ class Bridge(private val a: MainActivity) {
         return true
     }
     @JavascriptInterface fun subLocked(): String = Sub.isLocked(a.applicationContext).toString()
-    @JavascriptInterface fun subShow() { a.runOnUiThread { a.openSubDialog() } }
+    @JavascriptInterface fun subInfo(): String = Sub.infoJson(a.applicationContext)
+    @JavascriptInterface fun subSetAccount(user: String) { Sub.setAccount(a.applicationContext, user) }
+    @JavascriptInterface fun subShow() { a.runOnUiThread { a.openSubDialog(false) } }
+    @JavascriptInterface fun subManage() { a.runOnUiThread { a.openSubDialog(true) } }
     @JavascriptInterface fun version() = "1"
     /** "true": this app picks files (file chooser) and saves downloads (blob / data / same-origin) to Downloads. */
     @JavascriptInterface fun files() = "true"
@@ -203,7 +206,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        Sub.init(applicationContext)   // 2-hour trial clock + unique code (no popup on start)
+        Sub.init(applicationContext)   // 30-min trial clock + unique code (no popup on start)
         takeOpen(intent); takeSettings(intent)
         val proxy = proxy ?: Proxy(applicationContext, Store.pickPort(applicationContext)).also {
             if (!it.start()) { Toast.makeText(this, getString(R.string.err_port), Toast.LENGTH_LONG).show(); finish(); return }
@@ -372,9 +375,9 @@ class MainActivity : Activity() {
     }
     /** Updater -> page: one JSON state, on the main thread. */
     fun push(o: org.json.JSONObject) { runOnUiThread { web?.evaluateJavascript("window.kgUpd && kgUpd(" + o + ")", null) } }
-    fun openSubDialog() {
-        Sub.showDialog(this) {
-            web?.evaluateJavascript("window.__kgSubUnlocked && window.__kgSubUnlocked()", null)
+    fun openSubDialog(force: Boolean = false) {
+        Sub.showDialog(this, force) {
+            web?.evaluateJavascript("window.__kgSubUnlocked && window.__kgSubUnlocked(); if (typeof reScreen === 'function' && reScreen) reScreen();", null)
             CheckJob.schedule(applicationContext)
             Push.sync(applicationContext)
         }
@@ -450,7 +453,10 @@ class MainActivity : Activity() {
         }, android.widget.LinearLayout.LayoutParams((240 * d).toInt(), (52 * d).toInt()))
         return box
     }
-    override fun onDestroy() { web?.destroy(); web = null; super.onDestroy() }
+    override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations) Sub.clearSession()
+        web?.destroy(); web = null; super.onDestroy()
+    }
 
     companion object {
         const val REQ_PICK = 71; const val REQ_IMG = 72; const val REQ_MEDIA = 73; const val REQ_CAM = 74
