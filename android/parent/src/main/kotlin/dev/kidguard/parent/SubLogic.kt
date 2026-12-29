@@ -21,7 +21,7 @@ object SubLogic {
     private val COUPON_RE = Regex("^[A-Z0-9-]{4,32}$")
     private val REVOKED = setOf("revoked", "inactive", "false", "0", "off", "disabled")
     private val AUTH_PATH_RE = Regex("^/auth/(register|login|logout|kids|password)$")
-    private val BLOCKED_GET_PATHS = Regex("^/(api/(listen|screen|mjpeg|screen-audio|call)|c/[^/]+/(frame|file|live|call))$")
+    private val BLOCKED_GET_PATHS = Regex("^/(api/(screen|mjpeg|screen-audio|call|notifs|snap|cam)|c/[^/]+/(frame|live|call|notifs|snap|cam))$")
     private val DATE_RE = Regex("""(?:^|[\s,;])(?:until\s*=\s*)?(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}(?::\d{2})?Z))?(?=$|[\s,;])""", RegexOption.IGNORE_CASE)
     private val DAYS_RE = Regex("""(?:^|[\s,;])(?:days\s*=\s*(\d{1,5})|(\d{1,5})\s*d(?:ays?)?)(?=$|[\s,;])""", RegexOption.IGNORE_CASE)
     private val PLAIN_DAYS_RE = Regex("""^\d{1,5}$""")

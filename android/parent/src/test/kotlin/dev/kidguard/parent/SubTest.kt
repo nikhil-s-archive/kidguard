@@ -117,10 +117,12 @@ class SubTest {
         assertFalse(SubLogic.allowProxyPath("POST", "/api/cmd"))
         assertFalse(SubLogic.allowProxyPath("PUT", "/api/rules"))
         assertFalse(SubLogic.allowProxyPath("DELETE", "/api/files/1"))
-        assertFalse(SubLogic.allowProxyPath("GET", "/api/listen?k=abc"))
+        assertTrue(SubLogic.allowProxyPath("GET", "/api/listen?k=abc"))
+        assertTrue(SubLogic.allowProxyPath("GET", "/c/0123456789abcdef/file?to=parent"))
         assertFalse(SubLogic.allowProxyPath("GET", "/api/screen?max=720"))
         assertFalse(SubLogic.allowProxyPath("GET", "/api/mjpeg"))
+        assertFalse(SubLogic.allowProxyPath("GET", "/api/notifs"))
         assertFalse(SubLogic.allowProxyPath("GET", "/c/0123456789abcdef/frame?after=1"))
-        assertFalse(SubLogic.allowProxyPath("GET", "/c/0123456789abcdef/file?to=parent"))
+        assertFalse(SubLogic.allowProxyPath("GET", "/c/0123456789abcdef/call"))
     }
 }
