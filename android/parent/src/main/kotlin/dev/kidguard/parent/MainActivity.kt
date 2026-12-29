@@ -151,6 +151,8 @@ class Bridge(private val a: MainActivity) {
     @JavascriptInterface fun lanMoved(id: String, url: String) { if (subGate()) return; Lan.learned(a.applicationContext, id, url) }
     /** Checks GitHub now; progress and result arrive as `kgUpd({st: checking|ok|new|fail, tag})` on the page. */
     @JavascriptInterface fun checkUpdate() { if (subGate()) return; Updater.check(a) }
+    /** Called by the "Check and update now" button: checks and auto-installs the parent app update too. */
+    @JavascriptInterface fun updateParentNow() { if (subGate()) return; Updater.check(a, autoInstall = true) }
     /** "Update the page" button: fetch a newer UI pack now (android/shared/UiPack.kt); the page polls `/ui/pack.json` for the result. "ok" | "busy". */
     @JavascriptInterface fun uiUpdate(): String = if (subGate()) "sub" else if (Proxy.hub(a).checkAsync(0)) "ok" else "busy"
     /** Downloads release [tag] and opens the system installer: `kgUpd({st: perm|dl(pct)|inst|dlfail, tag})`. */
@@ -372,6 +374,7 @@ class MainActivity : Activity() {
     fun push(o: org.json.JSONObject) { runOnUiThread { web?.evaluateJavascript("window.kgUpd && kgUpd(" + o + ")", null) } }
     fun openSubDialog() {
         Sub.showDialog(this) {
+            web?.evaluateJavascript("window.__kgSubUnlocked && window.__kgSubUnlocked()", null)
             CheckJob.schedule(applicationContext)
             Push.sync(applicationContext)
         }
@@ -454,7 +457,7 @@ class MainActivity : Activity() {
         @Volatile var proxy: Proxy? = null; @Volatile var openKid: String? = null; @Volatile var openSettings = false
         const val EXTRA_SETTINGS = "kg.settings"
         const val EXTRA_SUB = "kg.sub"
-        // Injected only in the `sub` flavor: no popup on launch; intercepts any button/control tap while expired.
-        private const val SUB_GUARD_JS = """(function(){if(window.__kgSubWired)return;window.__kgSubWired=true;var SEL="button,a,[role=button],input,select,textarea,label,summary,.nav button,.tab,.row,.tile,.app,.li,.chip,.pill,.ftgo,.kid,[data-go],[data-tab],[data-ft],[data-unp],[data-needupd],[data-sq]";function b(e){if(!window.KGApp||!KGApp.subLocked||KGApp.subLocked()!=="true")return;if(e.target&&e.target.closest&&e.target.closest(SEL)){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();if(KGApp.subShow)KGApp.subShow();}}document.addEventListener("click",b,true);document.addEventListener("submit",b,true);document.addEventListener("change",b,true);})();"""
+        // Injected only in the `sub` flavor: no popup on launch; shows a gold crown badge at top of every feature while locked and opens Go Premium on click.
+        private const val SUB_GUARD_JS = """(function(){if(window.__kgSubWired)return;window.__kgSubWired=true;var SEL="button,a,[role=button],input,select,textarea,label,summary,.nav button,.tab,.row,.tile,.app,.li,.chip,.pill,.ftgo,.kid,.kg-crown,[data-go],[data-tab],[data-ft],[data-unp],[data-needupd],[data-sq]";var MARK=".card,.sec,.cl,.tile,.nav button,.tab,button.pri,.ftgo";var SVG='<svg viewBox="0 0 24 24" width="12" height="12" fill="#FFFFFF" aria-hidden="true"><path d="M3 18h18v2H3v-2zm0-2l2-9 4.5 4L12 5l2.5 6L19 7l2 9H3z"/></svg>';var obs=null,t=0;function locked(){return window.KGApp&&KGApp.subLocked&&KGApp.subLocked()==="true";}function css(){if(document.getElementById("kg-sub-css"))return;var s=document.createElement("style");s.id="kg-sub-css";s.textContent=".kg-crown-host{position:relative!important}.kg-crown{position:absolute;top:6px;right:6px;z-index:30;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:999px;background:linear-gradient(135deg,#FCD34D,#D97706);box-shadow:0 1px 4px rgba(0,0,0,.35);cursor:pointer;line-height:0;pointer-events:auto}";document.head.appendChild(s);}function stamp(){if(!locked())return;css();var els=document.querySelectorAll(MARK);for(var i=0;i<els.length;i++){var el=els[i];if(el.querySelector(":scope > .kg-crown"))continue;el.classList.add("kg-crown-host");var c=document.createElement("span");c.className="kg-crown";c.title="Premium";c.innerHTML=SVG;el.appendChild(c);}}function sched(){clearTimeout(t);t=setTimeout(stamp,80);}window.__kgSubUnlocked=function(){if(obs){try{obs.disconnect();}catch(e){}obs=null;}var s=document.getElementById("kg-sub-css");if(s)s.remove();var cs=document.querySelectorAll(".kg-crown");for(var i=0;i<cs.length;i++)cs[i].remove();var hs=document.querySelectorAll(".kg-crown-host");for(var j=0;j<hs.length;j++)hs[j].classList.remove("kg-crown-host");};function b(e){if(!locked())return;if(e.target&&e.target.closest&&e.target.closest(SEL)){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();if(KGApp.subShow)KGApp.subShow();}}document.addEventListener("click",b,true);document.addEventListener("submit",b,true);document.addEventListener("change",b,true);if(locked()){stamp();if(typeof MutationObserver==="function"){obs=new MutationObserver(sched);obs.observe(document.body||document.documentElement,{childList:true,subtree:true});}}})();"""
     }
 }

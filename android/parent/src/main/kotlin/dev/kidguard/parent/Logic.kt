@@ -451,10 +451,18 @@ object Logic {
     const val VERSION_TXT = "$RELEASES/download/${dev.kidguard.Release.VERSION_TXT}"
     const val LATEST_MANIFEST = "$RELEASES/download/${dev.kidguard.Release.MANIFEST}"
     const val LATEST_PARENT_APK = "$RELEASES/download/kidguard-parent.apk"
-    /** The fixed-name asset of that tag (the app saves it as kidguard-parent-<tag>.apk itself). */
-    fun parentApk(tag: String) = "https://github.com/nikhil-s-archive/kidguard/releases/download/v$tag/kidguard-parent.apk"
+    /** Fixed-name release asset for this parent flavor (`free` vs `sub`). */
+    fun parentAsset(sub: Boolean = false) = if (sub) "kidguard-parents-sub.apk" else "kidguard-parent.apk"
+    fun latestParentApk(sub: Boolean = false) = "$RELEASES/download/${parentAsset(sub)}"
+    /** The fixed-name asset of that tag (the app saves it as <asset>-<tag>.apk itself). */
+    fun parentApk(tag: String, sub: Boolean = false) = "https://github.com/nikhil-s-archive/kidguard/releases/download/v$tag/${parentAsset(sub)}"
+    fun parentApkRaw(tag: String, sub: Boolean = false) = "https://github.com/nikhil-s-archive/kidguard/releases/download/$tag/${parentAsset(sub)}"
+    fun parentApkUrls(tag: String, sub: Boolean = false): List<String> =
+        listOf(parentApk(tag, sub), parentApkRaw(tag, sub), latestParentApk(sub)).distinct()
     /** The release's checksum list (build.sh writes it: SHA-256 of every APK). */
     fun manifest(tag: String) = "https://github.com/nikhil-s-archive/kidguard/releases/download/v$tag/${dev.kidguard.Release.MANIFEST}"
+    fun manifestRaw(tag: String) = "https://github.com/nikhil-s-archive/kidguard/releases/download/$tag/${dev.kidguard.Release.MANIFEST}"
+    fun manifestUrls(tag: String): List<String> = listOf(manifest(tag), manifestRaw(tag), LATEST_MANIFEST).distinct()
     /** First token of a `shasum` line, lower-case hex, or null. */
     fun sha256Of(text: String): String? = dev.kidguard.Release.sha256Of(text)
 

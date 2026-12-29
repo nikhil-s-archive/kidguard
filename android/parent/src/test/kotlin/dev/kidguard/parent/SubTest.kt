@@ -83,6 +83,20 @@ class SubTest {
         assertFalse(SubLogic.canActivate(SubLogic.parseGrant("2025-01-01", now), "", now))
     }
 
+    @Test fun plansAndCouponHashing() {
+        assertEquals(listOf("yearly" to 365, "monthly" to 30, "daily" to 1), SubLogic.PLANS.map { it.id to it.days })
+        assertEquals(listOf("₹2,500", "₹300", "₹50"), SubLogic.PLANS.map { it.price })
+        assertEquals(15, SubLogic.COUPON_HASHES.size)
+        assertEquals("KG-ABCD-1234", SubLogic.normalizeCoupon("  kg-abcd-1234  "))
+        assertEquals("", SubLogic.normalizeCoupon("../bad"))
+        assertEquals(SubLogic.couponHash("kg-abcd-1234"), SubLogic.couponHash(" KG-ABCD-1234 "))
+        assertNull(SubLogic.couponDays("INVALID-CODE"))
+        assertEquals(
+            "https://raw.githubusercontent.com/nikhil-s-archive/kidguard/subscriptions/coupons/KG-TEST-1234",
+            SubLogic.couponUrl("kg-test-1234"),
+        )
+    }
+
     @Test fun proxyBlocksActionsAndStreamsWhenLocked() {
         assertTrue(SubLogic.allowProxyPath("GET", "/api/state"))
         assertTrue(SubLogic.allowProxyPath("GET", "/c/0123456789abcdef/state"))

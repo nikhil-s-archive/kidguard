@@ -19,28 +19,31 @@ object Updater {
         return u
     }
 
-    fun check(a: MainActivity) {
-        if (BuildConfig.SUB_REQUIRED) { a.push(JSONObject().put("st", "ok")); return }
+    fun check(a: MainActivity, autoInstall: Boolean = false) {
         if (busy) return
         busy = true
         a.push(JSONObject().put("st", "checking"))
         Thread({
             val o = JSONObject()
+            var installTag: String? = null
             try {
                 val tag = fetchVersionTxt() ?: run {
                     val u = head(Logic.RELEASES)
                     try { Logic.tagFromLocation(u.getHeaderField("Location")) } finally { u.disconnect() }
                 }
                 if (tag == null) o.put("st", "fail")
-                else if (Logic.newer(tag, BuildConfig.VERSION_NAME)) o.put("st", "new").put("tag", tag) else o.put("st", "ok")
+                else if (Logic.newer(tag, BuildConfig.VERSION_NAME)) {
+                    o.put("st", "new").put("tag", tag)
+                    if (autoInstall) installTag = tag
+                } else o.put("st", "ok")
             } catch (e: Exception) { o.put("st", "fail") }
             busy = false
             a.push(o)
+            installTag?.let { install(a, it) }
         }, "kg-upd-check").start()
     }
 
     fun install(a: MainActivity, tag: String) {
-        if (BuildConfig.SUB_REQUIRED) return
         if (busy || !Regex("\\d{1,4}(\\.\\d{1,4}){1,3}").matches(tag)) return
         if (!a.packageManager.canRequestPackageInstalls()) {
             // user must allow installs from this app first; the page asks again after they come back
@@ -48,16 +51,22 @@ object Updater {
             a.push(JSONObject().put("st", "perm").put("tag", tag))
             return
         }
+        val asset = Logic.parentAsset(BuildConfig.SUB_REQUIRED)
         busy = true
         a.push(JSONObject().put("st", "dl").put("tag", tag).put("pct", 0))
         Thread({
             val o = JSONObject().put("tag", tag)
             try {
                 val dir = File(a.cacheDir, "upd").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-                val f = File(dir, "kidguard-parent-$tag.apk")
-                val want = runCatching { fetchSha(Logic.manifest(tag)) }.getOrElse { fetchSha(Logic.LATEST_MANIFEST) }   // like the child updater: no checksum, no install
-                runCatching { download(Logic.parentApk(tag), f, want) { a.push(JSONObject().put("st", "dl").put("tag", tag).put("pct", it)) } }
-                    .getOrElse { download(Logic.LATEST_PARENT_APK, f, want) { a.push(JSONObject().put("st", "dl").put("tag", tag).put("pct", it)) } }
+                val f = File(dir, "$asset-$tag.apk")
+                val want = firstOrNull(Logic.manifestUrls(tag)) { fetchSha(it, asset) } ?: throw java.io.IOException("sha unreadable")
+                var downloaded = false
+                var lastErr: Exception? = null
+                for (u in Logic.parentApkUrls(tag, BuildConfig.SUB_REQUIRED)) {
+                    try { download(u, f, want) { a.push(JSONObject().put("st", "dl").put("tag", tag).put("pct", it)) }; downloaded = true; break }
+                    catch (e: Exception) { lastErr = e }
+                }
+                if (!downloaded) throw lastErr ?: java.io.IOException("download failed")
                 // PackageInstaller session: on Android 12+ with us as the installer of record the update goes in without a tap
                 // (USER_ACTION_NOT_REQUIRED); otherwise the system asks (InstallResult opens its prompt). The bridge keeps the old "inst" state.
                 SelfInstall.start(a, f)
@@ -79,13 +88,18 @@ object Updater {
         } finally { c.disconnect() }
     }.getOrNull()
 
+    private fun <T> firstOrNull(urls: List<String>, f: (String) -> T): T? {
+        for (u in urls) { runCatching { return f(u) } }
+        return null
+    }
+
     /** Our APK's SHA-256 from the release's version.json (GitHub redirects to its CDN). */
-    private fun fetchSha(url: String): String {
+    private fun fetchSha(url: String, asset: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000; c.readTimeout = 15_000; c.instanceFollowRedirects = true
         try {
             if (c.responseCode != 200) throw java.io.IOException("sha HTTP ${c.responseCode}")
-            return dev.kidguard.Release.shaIn(String(c.inputStream.use { it.readBytes() }.take(16384).toByteArray()), "kidguard-parent.apk") ?: throw java.io.IOException("sha unreadable")
+            return dev.kidguard.Release.shaIn(String(c.inputStream.use { it.readBytes() }.take(16384).toByteArray()), asset) ?: throw java.io.IOException("sha unreadable")
         } finally { c.disconnect() }
     }
 

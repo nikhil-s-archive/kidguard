@@ -58,7 +58,7 @@ class CheckJob : JobService() {
 
         fun run(c: Context) {
             if (Sub.isLocked(c)) return
-            runCatching { checkUpdate(c) }.onFailure { android.util.Log.w("KGParent", "update check", it) }
+            // Updates run only when the parent explicitly taps "Update app" (no background auto-update checks).
             runCatching { Proxy.hub(c).let { h -> if (System.currentTimeMillis() - h.lastCheck > 6 * 3_600_000L) h.checkAsync(0) } }   // the page (UI pack)
             Store.setCheckAt(c, System.currentTimeMillis())
             // the worker drops push tokens after 30 quiet days and a failed registration was never retried: once a day, again
