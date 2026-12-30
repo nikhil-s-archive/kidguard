@@ -93,7 +93,25 @@ class MainActivity : Activity() {
             addView(u.label(getString(R.string.rel_body), 15f, u.sub).apply { setLineSpacing(0f, 1.15f); setPadding(0, dp(8), 0, 0) })
         }
         col.addView(releasedCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
-        // "Việc cần làm · 3/7": every setup step (both modes), right under the header until all are done
+        // pairing card (with "Show QR" button) right at the top under the header (above setup steps and status)
+        pairCard = u.cardBox(18)
+        revealBtn = u.button(getString(R.string.main_reveal), R.drawable.li_link, true) {
+            Store.of(this).codeRevealUntil = System.currentTimeMillis() + 10 * 60_000; refresh()
+        }
+        pairCard.addView(revealBtn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        codeLabel = u.label(getString(R.string.main_code_label), 12f, u.sub, true).apply { letterSpacing = 0.1f; gravity = Gravity.CENTER }
+        pairCard.addView(codeLabel, LinearLayout.LayoutParams(-1, -2))
+        code = TextView(this).apply { textSize = 46f; gravity = Gravity.CENTER; letterSpacing = 0.12f; setPadding(0, dp(6), 0, dp(10)); setTypeface(Typeface.MONOSPACE, Typeface.BOLD); setTextColor(u.accent) }
+        pairCard.addView(code)
+        qr = ImageView(this).apply { visibility = View.GONE; contentDescription = getString(R.string.main_qr_desc) }
+        pairCard.addView(qr, LinearLayout.LayoutParams(dp(208), dp(208)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) })
+        hint = TextView(this).apply { textSize = 15f; setTextColor(u.sub); setLineSpacing(0f, 1.15f) }
+        pairCard.addView(hint)
+        // a code opened by a parent ("pair another device") can be closed now instead of waiting 10 min; closing only refuses pairing, it opens nothing
+        pairStop = u.button(getString(R.string.main_code_stop), R.drawable.li_x, false) { Store.of(this@MainActivity).closePairing(); refresh() }.apply { visibility = View.GONE }
+        pairCard.addView(pairStop, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        col.addView(pairCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        // "Việc cần làm · 3/7": every setup step (both modes), right under the pairing card until all are done
         steps = SetupSteps(this, u)
         col.addView(steps.box)
         hideMainBtn = u.button(getString(R.string.main_hide_icon), R.drawable.li_eye_off, false) { hideAppManually() }
@@ -107,20 +125,6 @@ class MainActivity : Activity() {
         col.addView(hero)
         // "Thêm" sheet: everything secondary, in three groups (rows are added below where each one is built)
         buildSheet(u)
-        // pairing card: label + code + hint
-        pairCard = u.cardBox(18)
-        codeLabel = u.label(getString(R.string.main_code_label), 12f, u.sub, true).apply { letterSpacing = 0.1f; gravity = Gravity.CENTER }
-        pairCard.addView(codeLabel, LinearLayout.LayoutParams(-1, -2))
-        code = TextView(this).apply { textSize = 46f; gravity = Gravity.CENTER; letterSpacing = 0.12f; setPadding(0, dp(6), 0, dp(10)); setTypeface(Typeface.MONOSPACE, Typeface.BOLD); setTextColor(u.accent) }
-        pairCard.addView(code)
-        qr = ImageView(this).apply { visibility = View.GONE; contentDescription = getString(R.string.main_qr_desc) }
-        pairCard.addView(qr, LinearLayout.LayoutParams(dp(208), dp(208)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) })
-        hint = TextView(this).apply { textSize = 15f; setTextColor(u.sub); setLineSpacing(0f, 1.15f) }
-        pairCard.addView(hint)
-        // a code opened by a parent ("pair another device") can be closed now instead of waiting 10 min; closing only refuses pairing, it opens nothing
-        pairStop = u.button(getString(R.string.main_code_stop), R.drawable.li_x, false) { Store.of(this@MainActivity).closePairing(); refresh() }.apply { visibility = View.GONE }
-        pairCard.addView(pairStop, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        col.addView(pairCard)
         // quick tiles: SOS first (keeps its confirm modal, see askSos), then the tiles the child picked (KidTilesLogic), then Edit
         quickBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         sosBtn = u.tile(getString(R.string.home_sos), R.drawable.li_siren, u.danger) { if (paired(R.string.home_sos)) askSos() }.apply { contentDescription = getString(R.string.main_sos) }
@@ -184,11 +188,6 @@ class MainActivity : Activity() {
         kidG.addView(u.listRow(getString(R.string.main_log), R.drawable.li_scroll_text) { sheet.dismiss(); showLog() })
         // shared folder (Files.kt): FilesActivity = what was sent / received + the picker button
         kidG.addView(u.listRow(getString(R.string.files_menu), R.drawable.li_send) { sheet.dismiss(); ChatActivity.open(this@MainActivity, true) })
-        // one tap shows the pairing code + QR for 10 min (owner 2026-12-27: no 5 s hold)
-        revealBtn = u.button(getString(R.string.main_reveal), R.drawable.li_link, true) {
-            Store.of(this).codeRevealUntil = System.currentTimeMillis() + 10 * 60_000; refresh()
-        }
-        pairCard.addView(revealBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         recoverBtn = u.listRow(getString(R.string.main_recover), R.drawable.li_link, chevron = false) {}
         holdToRun(recoverBtn, 10_000) {
             // only reachable while no PIN is set (see refresh). Not at once: a child could pair their own browser and
@@ -634,6 +633,35 @@ class MainActivity : Activity() {
     private lateinit var unlockBtn: Button
     private lateinit var adminBtn: Button
     private lateinit var supportBtn: Button
+    @Volatile private var cachedLan: String? = null
+    @Volatile private var cachedWifi: String? = null
+    @Volatile private var cachedTs: String = ""
+    @Volatile private var netBusy = false
+    @Volatile private var netAt = 0L
+
+    private fun refreshNetAsync() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (netBusy || now - netAt < 3000L) return
+        netBusy = true
+        netAt = now
+        Thread({
+            try {
+                val prevLan = cachedLan; val prevWifi = cachedWifi; val prevTs = cachedTs
+                cachedLan = runCatching { Guard.lanUrl() }.getOrNull()
+                cachedWifi = runCatching {
+                    java.net.NetworkInterface.getNetworkInterfaces().toList()
+                        .filter { it.isUp && it.name.startsWith("wlan") }
+                        .flatMap { it.inetAddresses.toList() }
+                        .firstOrNull { it is java.net.Inet4Address }?.hostAddress
+                }.getOrNull()
+                cachedTs = runCatching { Ts.findIp() }.getOrDefault("")
+                if (cachedLan != prevLan || cachedWifi != prevWifi || cachedTs != prevTs) {
+                    ui.post { if (!isFinishing && !isDestroyed) refresh() }
+                }
+            } finally { netBusy = false }
+        }, "main-net").apply { isDaemon = true; start() }
+    }
+
     private var qrFor: String? = null
 
     // ---- home layout: status card ("hero"), the "Thêm" sheet, the status details modal ----
@@ -895,8 +923,12 @@ class MainActivity : Activity() {
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) { launched = true; super.startActivityForResult(intent, requestCode, options) }
     override fun onStop() {
         super.onStop()
+        val paired = runCatching { Store.of(this).everPaired }.getOrDefault(false)
+        // Never kill the task mid-setup: opening Settings / permission dialogs triggers onStop before pairing completes
+        if (!paired) return
         if (!isChangingConfigurations && !launched && !isFinishing) {
-            runCatching { LauncherSafe.syncAppIcon(this) }
+            val app = applicationContext
+            Thread({ runCatching { LauncherSafe.syncAppIcon(app) } }, "icon-sync").apply { isDaemon = true; start() }
             finishAndRemoveTask()
         }
     }
@@ -930,15 +962,16 @@ class MainActivity : Activity() {
             ?: getString(R.string.main_unlock)
         updBtn.visibility = if (!owner && Update.apk(this).exists() && UpdateLogic.newer(Update.stateJson(this).optString("latest"), Update.current())) View.VISIBLE else View.GONE
         selfBtn.visibility = if (owner || android.os.Build.VERSION.SDK_INT < 30) View.GONE else View.VISIBLE
+        val stepsLeft = steps.update()
         if (!Flavor.HOME) {
-            val iconHidden = s.iconManuallyHidden || (SetupSteps.isComplete(this) && s.rules.hideApp)
+            val iconHidden = s.iconManuallyHidden || (s.everPaired && !stepsLeft && s.rules.hideApp)
             val vis = if (s.released || iconHidden) View.GONE else View.VISIBLE
             hideIconBtn.visibility = vis
             hideMainBtn.visibility = vis
         }
-        steps.update()
         homeCard.visibility = if (!Flavor.HOME || LauncherSafe.homeIsOurs(this)) View.GONE else View.VISIBLE
-        val lan = Guard.lanUrl()
+        refreshNetAsync()
+        val lan = cachedLan
         val u = ui2
         status.removeAllViews(); kidNotes.removeAllViews(); warnN = 0
         // line: tech status (the details modal, WARNs counted for the health line); kidLine: what the child must see, in the status card
@@ -993,8 +1026,25 @@ class MainActivity : Activity() {
             val far = RelayPairLogic.offers(s.everPaired, Flavor.HOME, s.relayUrl, s.relayId, s.relayToken, Relay.DEFAULT_URL)
             val link = RelayPairLogic.qrLink(c, lan, far)
             if (far && c != nudgedFor) { nudgedFor = c; Guard.running?.pairNudge() }   // offer this code on the relay now (pair from anywhere)
-            if (link != qrFor) { qrFor = link; qr.setImageBitmap(link?.let { qrBitmap(it, dp(208)) }) }
-            qr.visibility = if (link != null && qr.drawable != null) View.VISIBLE else View.GONE
+            if (link != qrFor) {
+                qrFor = link
+                if (link == null) { qr.setImageBitmap(null); qr.visibility = View.GONE }
+                else {
+                    val sz = dp(208)
+                    val wantLink = link
+                    Thread({
+                        val bmp = qrBitmap(wantLink, sz)
+                        ui.post {
+                            if (qrFor == wantLink && !isFinishing && !isDestroyed) {
+                                qr.setImageBitmap(bmp)
+                                qr.visibility = if (bmp != null) View.VISIBLE else View.GONE
+                            }
+                        }
+                    }, "qr-gen").apply { isDaemon = true; start() }
+                }
+            } else {
+                qr.visibility = if (link != null && qr.drawable != null) View.VISIBLE else View.GONE
+            }
             hint.text = when {
                 far -> getString(R.string.main_hint_any)   // one QR: same Wi-Fi or not
                 link != null -> getString(R.string.main_hint_qr_paired, lan)
@@ -1022,10 +1072,9 @@ class MainActivity : Activity() {
     /** The parent's ways in, each with its live state. Nothing set up at all -> the old "managed at <url>" line. */
     private fun remoteLines(s: Store, line: (Int, String, String) -> Unit) {
         var n = 0
-        val wifi = runCatching { java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && it.name.startsWith("wlan") }
-            .flatMap { it.inetAddresses.toList() }.firstOrNull { it is java.net.Inet4Address }?.hostAddress }.getOrNull()
+        val wifi = cachedWifi
         if (wifi != null) { n++; line(R.drawable.li_wifi, Ic.INFO, getString(R.string.st_rc_wifi, "http://$wifi:${Guard.PORT}")) }
-        val ts = Ts.findIp()
+        val ts = cachedTs
         if (ts.isNotEmpty()) { n++; line(R.drawable.li_link, Ic.OK, getString(R.string.st_rc_ts, "http://$ts:${Guard.PORT}")) }
         else if (s.tsWanted || s.rules.tsKeep) { n++; line(R.drawable.li_link, Ic.WARN, getString(R.string.st_rc_ts_down)) }
         if ((ts.isNotEmpty() || s.tsWanted || s.rules.tsKeep) && Ts.dozeHit(this)) line(R.drawable.li_moon, Ic.WARN, getString(R.string.st_rc_ts_doze))

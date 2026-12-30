@@ -167,15 +167,20 @@ class Guard : Service() {
     override fun onCreate() {
         super.onCreate()
         store = Store.of(this)
-        foreground()
+        if (!foreground()) { released = true; stopSelf(); return }
         // released: a sticky restart / rebind in the 2 s before stopSelf (or after it) must not enforce again
         if (store.released) { released = true; stopSelf(); return }
         work = Handler(HandlerThread("guard").apply { start() }.looper)
         running = this
-        Watchdog.schedule(this)
-        runCatching { SelfSetup.resume(this) }   // safety net: apps turned off for a self-setup restart come back
-        runCatching { Ring.restoreAfterDeath(this) }
-        work.post { runCatching { Policy.apply(this, store.rules) }; Quick.setEnabled(this, true); AutoGrant.castSoon(this) }   // off the main thread: DPM / adb calls can block
+        runCatching { Watchdog.schedule(this) }
+        work.post {
+            runCatching { SelfSetup.resume(this) }   // safety net: apps turned off for a self-setup restart come back
+            runCatching { Ring.restoreAfterDeath(this) }
+            runCatching { Policy.apply(this, store.rules) }
+            runCatching { Quick.setEnabled(this, true) }
+            runCatching { AutoGrant.castSoon(this) }
+            runCatching { LauncherSafe.restoreShade(this) }   // Acc has shadeBlocked before any home screen
+        }
         @Suppress("DEPRECATION") runCatching {   // location switched off: back on at once (rule lockLocation), not at the next tick
             contentResolver.registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.LOCATION_MODE), false, locObserver)
             contentResolver.registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.LOCATION_PROVIDERS_ALLOWED), false, locObserver)
@@ -191,15 +196,16 @@ class Guard : Service() {
         }
         runCatching { registerReceiver(userPresent, IntentFilter(Intent.ACTION_USER_PRESENT)) }
         runCatching { registerReceiver(timeReceiver, IntentFilter(Intent.ACTION_TIME_CHANGED).apply { addAction(Intent.ACTION_TIMEZONE_CHANGED) }) }
-        wifiSync()
-        http = Http(this, Api(this)).also { it.start(PORT) }
-        LanAd.start(this, store.id, PORT)   // the parent app finds this phone again after an IP change (LanName)
-        relay = Relay(this).also { it.start() }
-        KidPush.init(this)   // FCM token for the push wake (kid flavor; sent with the next relay sync)
-        relayPair = RelayPair(this).also { it.start() }   // pair from anywhere: only while no parent exists
-        Tg.start(this)   // Telegram bot on this phone (idle without a token)
-        runCatching { LauncherSafe.restoreShade(this) }   // Acc has shadeBlocked before any home screen
-        work.post(loopRun)
+        work.post {
+            runCatching { wifiSync() }
+            runCatching { http = Http(this, Api(this)).also { it.start(PORT) } }
+            runCatching { LanAd.start(this, store.id, PORT) }   // the parent app finds this phone again after an IP change (LanName)
+            runCatching { relay = Relay(this).also { it.start() } }
+            runCatching { KidPush.init(this) }   // FCM token for the push wake (kid flavor; sent with the next relay sync)
+            runCatching { relayPair = RelayPair(this).also { it.start() } }   // pair from anywhere: only while no parent exists
+            runCatching { Tg.start(this) }   // Telegram bot on this phone (idle without a token)
+            work.post(loopRun)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -223,7 +229,7 @@ class Guard : Service() {
         Listen.stopAll(); CamCall.stop("hangup"); ScrCall.stop("hangup"); Proj.stop(this); Ring.stop(this)
         wifiLock(false); motionOff()
         http?.stop(); LanAd.stop(); relay?.stop(); relayPair?.stop(); Tg.stop()
-        work.looper.quitSafely()
+        if (::work.isInitialized) work.looper.quitSafely()
         if (restart) {
             Watchdog.schedule(app)
             main.postDelayed({ start(app) }, 500)
@@ -1401,15 +1407,16 @@ class Guard : Service() {
     /** The parent changed what it may read: keep foreground notification minimal & silent. */
     private fun fgRefresh() = runCatching { if (fgLabel.isNotEmpty()) getSystemService(NotificationManager::class.java).notify(1, fgNotification()) }
 
-    private fun foreground(mic: Boolean = false) {
-        val nm = getSystemService(NotificationManager::class.java)
+    private fun foreground(mic: Boolean = false): Boolean = runCatching {
+        val nm = getSystemService(NotificationManager::class.java) ?: return false
         nm.createNotificationChannel(NotificationChannel("guard", fgTitle(), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
         val n = fgNotification()
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or (if (mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, type)
         else if (Build.VERSION.SDK_INT >= 30 && mic) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         else startForeground(1, n)
-    }
+        true
+    }.onFailure { Log.e("KidGuard", "foreground", it) }.getOrDefault(false)
 
     companion object {
         const val PORT = 8770

@@ -51,12 +51,23 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
             "com.samsung.android.lool" to "com.samsung.android.sm.battery.ui.BatteryActivity",
         )
 
-        /** The auto-start page this phone has, or null (stock Android: nothing to do). */
-        fun autostartIntent(a: Context): Intent? = AUTOSTART.asSequence()
-            .map { (p, c) -> Intent().setComponent(ComponentName(p, c)) }
-            // ColorOS 11+ / realme UI keep some of these private (not exported or behind a signature permission): opening them
-            // threw, so the step did nothing, or never showed (Nam's realme, owner 2026-11-17)
-            .firstOrNull { i -> runCatching { a.packageManager.resolveActivity(i, 0)?.activityInfo?.let { it.exported && it.permission == null } == true }.getOrDefault(false) }
+        @Volatile private var cachedAutoDone = false
+        @Volatile private var cachedAuto: Intent? = null
+        @Volatile private var cachedMiuiDone = false
+        @Volatile private var cachedMiui: Intent? = null
+
+        /** The auto-start page this phone has, or null (stock Android: nothing to do). Cached once per process. */
+        fun autostartIntent(a: Context): Intent? {
+            if (cachedAutoDone) return cachedAuto
+            val found = AUTOSTART.asSequence()
+                .map { (p, c) -> Intent().setComponent(ComponentName(p, c)) }
+                // ColorOS 11+ / realme UI keep some of these private (not exported or behind a signature permission): opening them
+                // threw, so the step did nothing, or never showed (Nam's realme, owner 2026-11-17)
+                .firstOrNull { i -> runCatching { a.packageManager.resolveActivity(i, 0)?.activityInfo?.let { it.exported && it.permission == null } == true }.getOrDefault(false) }
+            cachedAuto = found
+            cachedAutoDone = true
+            return found
+        }
 
         private val BRAND get() = (Build.MANUFACTURER + " " + Build.BRAND).lowercase()
         /** OPPO / realme / OnePlus (ColorOS family): auto-start + "background activity" sit in the app's own page there. */
@@ -64,10 +75,16 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
         /** Phones whose own battery manager kills background apps even with Android's battery optimisation off. */
         val oemKiller get() = colorOs || listOf("xiaomi", "redmi", "poco", "vivo", "iqoo", "huawei", "honor").any { it in BRAND }
 
-        /** MIUI / HyperOS "Battery saver" page of this app (No restrictions), or null where it isn't there. */
-        fun miuiBg(a: Context): Intent? = Intent().setComponent(ComponentName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"))
-            .putExtra("package_name", a.packageName).putExtra("package_label", a.applicationInfo.loadLabel(a.packageManager).toString())
-            .takeIf { i -> runCatching { a.packageManager.resolveActivity(i, 0)?.activityInfo?.exported == true }.getOrDefault(false) }
+        /** MIUI / HyperOS "Battery saver" page of this app (No restrictions), or null where it isn't there. Cached once per process. */
+        fun miuiBg(a: Context): Intent? {
+            if (cachedMiuiDone) return cachedMiui
+            val found = Intent().setComponent(ComponentName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"))
+                .putExtra("package_name", a.packageName).putExtra("package_label", a.applicationInfo.loadLabel(a.packageManager).toString())
+                .takeIf { i -> runCatching { a.packageManager.resolveActivity(i, 0)?.activityInfo?.exported == true }.getOrDefault(false) }
+            cachedMiui = found
+            cachedMiuiDone = true
+            return found
+        }
 
         /**
          * Buttons of the "Pin và tự khởi động" card (Bảo vệ và quyền): always there, so a step ticked "Đã bật" by mistake
@@ -273,20 +290,7 @@ class SetupSteps(private val act: Activity, private val ui: Ui) {
         }
         if (!autoPrompted) {
             autoPrompted = true
-            if (Build.VERSION.SDK_INT >= 33 && Acc.restricted(act)) {
-                act.window?.decorView?.post {
-                    if (act.isFinishing || act.isDestroyed) return@post
-                    runCatching {
-                        Modal(act, ui).show(
-                            R.drawable.li_shield, Modal.Tone.WARN,
-                            act.getString(R.string.acc_restricted_push_t),
-                            act.getString(R.string.acc_restricted_push_b),
-                            ok = act.getString(R.string.acc_restricted_open),
-                            cancel = act.getString(R.string.cancel),
-                        ) { pushMode = true; pushedStepId = "restricted"; openRestricted(); true }
-                    }
-                }
-            }
+            // Don't hijack initial launch with a blocking modal before the user sees the screen / Show QR button.
         }
     }
 
