@@ -171,7 +171,7 @@ object ScrCall {
     private fun h264Key(tag: String) { if (AdbH264.active) AdbH264.requestKeyFrame(tag) else ProjH264.requestKeyFrame(tag) }
     private fun h264Update(tag: String) { AdbH264.update(tag, curQ, curBuf); ProjH264.update(tag, curQ, curBuf, smooth) }
 
-    private fun syncEncoder(ctx: Context, id: String) {
+    private fun syncEncoder(ctx: Context, id: String): String {
         val tag = "scr:$id"
         val source = if (cur == id) Proj.h264Source(ctx, codec, AdbH264.can(ctx), smooth) else "jpeg"
         val wantAdb = source == "adb"
@@ -220,6 +220,7 @@ object ScrCall {
                 }
             }
         }
+        return source
     }
 
     private fun startCapLoop(ctx: Context, id: String) {
@@ -227,11 +228,12 @@ object ScrCall {
         capThread = Thread({
             while (cur == id) {
                 val t0 = System.currentTimeMillis()
-                syncEncoder(ctx, id)
+                val source = syncEncoder(ctx, id)
+                val waitingProj = source == "proj" && Proj.state == "asking"
                 val busy: Boolean
                 if (h264Active()) {
                     busy = false
-                } else if (Proj.state == "asking" && (smooth || Proj.projectMediaAllowed(ctx)) && !ProjH264.failed && codec == "h264") {
+                } else if (waitingProj) {
                     busy = false
                 } else {
                     val pkt = nextPacket(curQ, curBuf)
@@ -243,7 +245,7 @@ object ScrCall {
                         if (busy) synchronized(pktLock) { if (pendingPkt == null) pendingBusy = true }
                     }
                 }
-                val gap = if (h264Active()) 80L else if (Proj.state == "asking" && (smooth || Proj.projectMediaAllowed(ctx)) && !ProjH264.failed && codec == "h264") 30L else if (busy && !Proj.isOn()) 30L else Acc.frameGapMs()
+                val gap = if (h264Active()) 80L else if (waitingProj) 30L else if (busy && !Proj.isOn()) 30L else Acc.frameGapMs()
                 val wait = (gap - (System.currentTimeMillis() - t0)).coerceAtLeast(4L)
                 try { Thread.sleep(wait) } catch (_: InterruptedException) { break }
             }
@@ -285,7 +287,7 @@ object ScrCall {
                                         Triple(p, b, false)
                                     }
                                 }
-                                val sm = if (Proj.isOn()) "on" else if (smooth) Proj.state else "off"
+                                val sm = if (!smooth) "off" else if (Proj.isOn()) "on" else Proj.state
                                 val headers = HashMap<String, String>(4)
                                 headers["Cache-Control"] = "no-store"
                                 headers["X-KG-Smooth"] = sm
@@ -345,6 +347,7 @@ object ScrCall {
         }
         @JavascriptInterface fun setSmooth(on: Boolean): String {
             val id = cur; if (id.isEmpty()) return """{"ok":false,"st":"off"}"""
+            val was = smooth
             smooth = on
             if (on) {
                 codec = "h264"
@@ -356,7 +359,7 @@ object ScrCall {
                 return JSONObject().put("ok", true).put("st", if (p != null) "on" else Proj.state).toString()
             }
             ProjH264.update("scr:$id", curQ, curBuf, false)
-            if (Build.VERSION.SDK_INT >= 30 && Proj.isOn()) {
+            if (was && Build.VERSION.SDK_INT >= 30 && Proj.isOn() && !Proj.projectMediaAllowed(ctx) && !ScrAudio.active && !Relay.wantsProj()) {
                 ProjH264.stop("scr:$id")
                 Proj.stop(ctx)
             }

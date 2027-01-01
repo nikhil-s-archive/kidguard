@@ -430,10 +430,11 @@ class Relay(private val g: Guard) {
      * live:false (the page left / Stop) or no live:true came for [LiveLogic.LIVE_OK_MS]. False = the socket dropped: HTTP loop.
      */
     private fun wsLiveLoop(): Boolean {
-        liveOk = System.currentTimeMillis(); liveStop = false; liveQ = "auto"; liveCodec = "h264"
+        liveOk = System.currentTimeMillis(); liveStop = false; liveQ = "auto"; liveCodec = "h264"; liveSmooth = false; liveProjWanted = false
         AdbH264.reset()
         ProjH264.reset()
         var activeAud = ""; var audThread: Thread? = null
+        val liveLock = Any()
         val txLock = Object()
         val txQueue = ArrayDeque<Pair<ByteArray, Boolean>>()
         var txPendingJpeg: ByteArray? = null
@@ -513,30 +514,36 @@ class Relay(private val g: Guard) {
                 }
             }, "relay-scr-aud").apply { isDaemon = true; start() }
         }
-        fun syncSmooth(on: Boolean) {
-            if (on) {
-                val was = liveSmooth
-                liveSmooth = true
-                liveProjWanted = true
-                liveCodec = "h264"
-                if (!was) {
-                    ProjH264.reset()
-                    AutoGrant.castSoon(g)
-                    Proj.ensure(g)   // parent explicitly tapped Boost: use Android inbuilt MediaProjection
-                }
-            } else {
-                liveSmooth = false
-                liveProjWanted = false
-                ProjH264.update(h264Tag, liveQ, queuedBytesNow(), false)
-                if (android.os.Build.VERSION.SDK_INT >= 30 && Proj.isOn()) {
-                    ProjH264.stop(h264Tag)
-                    Proj.stop(g)
+        fun syncSmooth(on: Boolean, stopping: Boolean = false) {
+            synchronized(liveLock) {
+                if (on) {
+                    val was = liveSmooth
+                    liveSmooth = true
+                    liveProjWanted = true
+                    liveCodec = "h264"
+                    if (!was) {
+                        ProjH264.reset()
+                        AutoGrant.castSoon(g)
+                        Proj.ensure(g)   // parent explicitly tapped Boost: use Android inbuilt MediaProjection
+                    }
+                } else {
+                    val was = liveSmooth
+                    liveSmooth = false
+                    ProjH264.update(h264Tag, liveQ, queuedBytesNow(), false)
+                    val keepForFastCast = !stopping && Proj.projectMediaAllowed(g)
+                    if ((was || stopping) && !keepForFastCast && android.os.Build.VERSION.SDK_INT >= 30 && Proj.isOn() && !ScrAudio.active && !ScrCall.wantsProj()) {
+                        liveProjWanted = false
+                        ProjH264.stop(h264Tag)
+                        Proj.stop(g)
+                    } else if (stopping) {
+                        liveProjWanted = false
+                    }
                 }
             }
         }
         fun h264On(): Boolean = AdbH264.active || ProjH264.active
         fun stopH264() { AdbH264.stop(h264Tag); ProjH264.stop(h264Tag) }
-        fun syncH264() {
+        fun syncH264(): String = synchronized(liveLock) {
             val source = if (!liveStop && !ScrCall.active) Proj.h264Source(g, liveCodec, AdbH264.can(g), liveSmooth) else "jpeg"
             val wantAdb = source == "adb"
             val wantProj = source == "proj"
@@ -569,23 +576,27 @@ class Relay(private val g: Guard) {
                     synchronized(txLock) { txQueue.clear(); txAwaitingKey = true }
                 }
             }
+            source
         }
         ws.onLive = { on, aud, sm, q, codec, kf ->
             liveAud = aud
-            if (q == "auto" || q == "hd" || q == "sd" || q == "low") liveQ = q
-            if (codec == "h264" || codec == "jpeg") {
-                val c = if (codec == "h264" && (Proj.projectMediaAllowed(g) || Proj.isOn() || AdbH264.can(g) || !ProjH264.failed)) "h264" else "jpeg"
-                if (c != liveCodec) {
-                    liveCodec = c
-                    synchronized(txLock) { txAwaitingKey = true }
+            synchronized(liveLock) {
+                if (q == "auto" || q == "hd" || q == "sd" || q == "low") liveQ = q
+                if (codec == "h264" || codec == "jpeg") {
+                    val c = if (codec == "h264" && (sm || liveSmooth || Proj.projectMediaAllowed(g) || Proj.isOn() || AdbH264.can(g) || !ProjH264.failed)) "h264" else "jpeg"
+                    if (c != liveCodec) {
+                        liveCodec = c
+                        synchronized(txLock) { txAwaitingKey = true }
+                    }
                 }
+                if (kf) {
+                    synchronized(txLock) { txAwaitingKey = true }
+                    if (AdbH264.active) AdbH264.requestKeyFrame(h264Tag) else ProjH264.requestKeyFrame(h264Tag)
+                }
+                if (on) { liveOk = System.currentTimeMillis(); syncSmooth(sm); syncH264() }
+                else { liveStop = true; syncSmooth(false, stopping = true); stopH264() }
             }
-            if (kf) {
-                synchronized(txLock) { txAwaitingKey = true }
-                if (AdbH264.active) AdbH264.requestKeyFrame(h264Tag) else ProjH264.requestKeyFrame(h264Tag)
-            }
-            if (on) { liveOk = System.currentTimeMillis(); syncAudio(aud); syncSmooth(sm); syncH264() }
-            else { liveStop = true; syncAudio(""); syncSmooth(false); stopH264() }
+            syncAudio(if (on) aud else "")
         }
         ws.onInputs = { a -> inputRun.execute { for (i in 0 until minOf(a.length(), 50)) runCatching { Acc.input(a.getJSONObject(i)) } } }
         val crc = java.util.zip.CRC32()
@@ -597,11 +608,11 @@ class Relay(private val g: Guard) {
                 val t0 = System.currentTimeMillis()
                 if (liveStop || t0 - liveOk > LiveLogic.LIVE_OK_MS) { Acc.stopViewing(g); return true }
                 if (!ws.open) return false
-                syncH264()
+                val source = syncH264()
                 var gap = 0L
                 if (h264On()) {
                     gap = 80L
-                } else if (Proj.state == "asking" && (liveSmooth || Proj.projectMediaAllowed(g)) && !ProjH264.failed && liveCodec == "h264") {
+                } else if (source == "proj" && Proj.state == "asking") {
                     gap = 30L
                 } else {
                     val p = LiveLogic.scrProfile(liveQ, queuedBytesNow())
@@ -639,11 +650,15 @@ class Relay(private val g: Guard) {
             }
         } finally {
             txAlive.set(false)
-            liveProjWanted = false
+            ws.onLive = null; ws.onInputs = null; liveAud = ""
+            synchronized(liveLock) {
+                liveStop = true
+                stopH264()
+                syncSmooth(false, stopping = true)
+            }
             synchronized(txLock) { txLock.notifyAll() }
             runCatching { txThread.interrupt() }
-            stopH264()
-            ws.onLive = null; ws.onInputs = null; liveAud = ""; syncAudio(""); syncSmooth(false)
+            syncAudio("")
         }
     }
 

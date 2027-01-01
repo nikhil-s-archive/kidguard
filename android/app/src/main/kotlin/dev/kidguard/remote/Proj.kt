@@ -152,7 +152,10 @@ object Proj {
                 runCatching {
                     ctx.startActivity(Intent(ctx, ProjActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS))
-                }.onFailure { Log.w("KidGuard", "proj ask", it) }
+                }.onFailure {
+                    Log.w("KidGuard", "proj ask", it)
+                    state = "denied"; deniedAt = System.currentTimeMillis()
+                }
             }
         }
         err = ProjLogic.waitError(state)
@@ -172,7 +175,10 @@ object Proj {
                     runCatching {
                         ctx.startActivity(Intent(ctx, ProjActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
                             Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS))
-                    }.onFailure { Log.w("KidGuard", "proj ask", it) }
+                    }.onFailure {
+                        Log.w("KidGuard", "proj ask", it)
+                        state = "denied"; deniedAt = System.currentTimeMillis()
+                    }
                 }
             }
             err = ProjLogic.waitError(state); return null
@@ -259,21 +265,26 @@ object Proj {
     /** ProjActivity: the child answered the system dialog. */
     internal fun answered(ctx: Context, code: Int, data: Intent?) {
         if (code == Activity.RESULT_OK && data != null) {
-            grantCode = code; grantData = data
+            synchronized(lock) { grantCode = code; grantData = data }
             runCatching { ctx.startForegroundService(Intent(ctx, ProjService::class.java)) }.onFailure {
-                Log.w("KidGuard", "proj service", it); state = "denied"; deniedAt = System.currentTimeMillis()
+                Log.w("KidGuard", "proj service", it)
+                synchronized(lock) { grantCode = 0; grantData = null; state = "denied"; deniedAt = System.currentTimeMillis() }
             }
         } else {
-            state = "denied"; deniedAt = System.currentTimeMillis()
+            synchronized(lock) { grantCode = 0; grantData = null; state = "denied"; deniedAt = System.currentTimeMillis() }
             runCatching { Store.of(ctx).log(R.string.log_proj_denied) }
         }
     }
 
     /** ProjService is foreground: make the projection. */
     internal fun begin(svc: Service) {
-        val data = grantData; grantData = null
-        val p = data?.let { runCatching { svc.getSystemService(MediaProjectionManager::class.java).getMediaProjection(grantCode, it) }.onFailure { e -> Log.w("KidGuard", "proj get", e) }.getOrNull() }
-        if (p == null) { state = "denied"; deniedAt = System.currentTimeMillis(); svc.stopSelf(); return }
+        val (code, data) = synchronized(lock) {
+            val c = grantCode; val d = grantData
+            grantCode = 0; grantData = null
+            c to d
+        }
+        val p = data?.let { runCatching { svc.getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, it) }.onFailure { e -> Log.w("KidGuard", "proj get", e) }.getOrNull() }
+        if (p == null) { synchronized(lock) { state = "denied"; deniedAt = System.currentTimeMillis() }; svc.stopSelf(); return }
         p.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() { drop(svc.applicationContext, false) }
         }, main)
@@ -291,6 +302,7 @@ object Proj {
         ProjH264.stopAll()
         val p: MediaProjection?
         synchronized(lock) {
+            grantCode = 0; grantData = null
             p = mp; mp = null
             runCatching { vd?.release() }; vd = null
             runCatching { reader?.close() }; reader = null

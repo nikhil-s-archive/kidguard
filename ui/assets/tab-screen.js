@@ -277,14 +277,19 @@ scr.audErrText = e => e ? tc("scr.ae.", e.replace(/ /g, "_"), errText(e)) : "";
 scr.setBoost = on => {
   scr.boost = !!on; scr.boostSt = scr.boost ? "asking" : "off";
   scr.noH264 = false; scr.hErrs = 0; actAt = Date.now();
-  if (scr.dc && scr.dc.readyState === "open") {
+  const isDc = !!(scr.dc && scr.dc.readyState === "open");
+  if (isDc) {
     try { scr.dc.send(JSON.stringify({ t: "smooth", v: scr.boost })); } catch {}
+    if (!scr.boost) toast("ok|" + t("scr.boostOff"));
   } else if (scr.ws && scr.ws.readyState === 1) {
     try { scr.ws.send(JSON.stringify(scr.liveMsg(true))); } catch {}
+    toast("ok|" + t(scr.boost ? "scr.boostOn" : "scr.boostOff"));
   } else if (scr.on === cur) {
     screenStop(); screenStart();
+    toast("ok|" + t(scr.boost ? "scr.boostOn" : "scr.boostOff"));
+  } else {
+    toast("ok|" + t(scr.boost ? "scr.boostOn" : "scr.boostOff"));
   }
-  toast("ok|" + t(scr.boost ? "scr.boostOn" : "scr.boostOff"));
   screenCtl();
 };
 scr.openQSheet = () => {
@@ -387,7 +392,9 @@ scr.p2pStart = async (k, gen, alive, idle, dropFallback) => {
           else if (m.t === "smoothSt") {
             scr.boostSt = m.st || (m.on ? "on" : "off");
             if (m.st === "asking") toast("info|" + t("scr.boostAsk"));
-            else if (m.st === "denied") { scr.boost = false; toast("warn|" + errText("denied")); }
+            else if (m.st === "on" && m.on) toast("ok|" + t("scr.boostOn"));
+            else if (m.st === "denied") { scr.boost = false; scr.boostSt = "off"; toast("warn|" + errText("denied")); }
+            else if (m.st === "off" && scr.boost) { scr.boost = false; }
             screenCtl();
           }
         } catch {}

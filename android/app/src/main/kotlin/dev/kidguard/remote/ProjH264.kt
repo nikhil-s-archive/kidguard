@@ -78,8 +78,7 @@ object ProjH264 {
         ownerTag = ""
         val t = worker; worker = null
         t?.interrupt()
-        val c = codecRef; codecRef = null
-        if (c != null) runCatching { c.signalEndOfInputStream() }
+        codecRef = null
     }
 
     private fun runLoop(ctx: Context, tag: String, onFrame: (pkt: ByteArray, key: Boolean) -> Unit) {
