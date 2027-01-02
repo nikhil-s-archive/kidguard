@@ -77,6 +77,7 @@ object ScrCall {
                 val aud = c.optString("aud").takeIf { it == "mic" } ?: ""
                 val boost = c.optBoolean("smooth", false)
                 AutoGrant.castSoon(g)   // fast-cast permissions missing: auto-setup them now for the next session
+                Wake.wakeIfOff(g.applicationContext)   // auto-wake the child screen when live casting starts
                 cur = id; offer = c; app = g.applicationContext; audMode = aud; audErr = ""
                 smooth = boost
                 codec = "h264"

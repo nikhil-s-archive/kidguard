@@ -25,6 +25,19 @@ object Wake {
         return pm.isInteractive
     }
 
+    @Volatile private var lastAutoWake = 0L
+
+    /** Non-blocking wake when the screen is off (used when live screen casting starts). */
+    fun wakeIfOff(ctx: Context) {
+        val pm = ctx.getSystemService(PowerManager::class.java) ?: return
+        if (pm.isInteractive) return
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastAutoWake < 3_000L) return
+        lastAutoWake = nowMs
+        val app = ctx.applicationContext
+        Thread({ now(app) }, "wake-auto").apply { isDaemon = true; start() }
+    }
+
     /** Screen on, plus the keyguard dropped when it has no secure lock. Blocks up to 2 s (HTTP / relay thread). "ok" | "failed". */
     fun now(ctx: Context): String {
         val pm = ctx.getSystemService(PowerManager::class.java) ?: return "failed"

@@ -18,7 +18,7 @@ function screenStat() {
   const now = performance.now(); scr.frames = scr.frames.filter(t => now - t < 5000);
   const fps = scr.frames.length > 1 ? (scr.frames.length - 1) / ((scr.frames[scr.frames.length - 1] - scr.frames[0]) / 1000) : 0;
   const recTxt = scr.rec ? " · " + t("rec.on", vrec.mm(Date.now() - scr.rec.t0)) : "";
-  el.textContent = (scr.frames.length ? t("scr.watching") + " · " + (st => scr.lat < 0 ? st.split(" · ")[0] : st)(t("scr.stat", fps.toLocaleString(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 }), Math.round(scr.lat))) : "") + recTxt;
+  el.textContent = (scr.frames.length ? t("scr.stat", fps.toLocaleString(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 }), Math.round(scr.lat)).split(" · ")[0] : "") + recTxt;
   const fsEl = $("#s-stat-fs"); if (fsEl) fsEl.textContent = el.textContent || t("connecting");
 }
 function scrEl() { const cv = $("#s-cv"); return cv && !cv.hidden && cv.width ? cv : $("#s-img"); }
@@ -660,7 +660,7 @@ function screenCtl() {
   const svf = $("#s-save-fs"); if (svf) svf.disabled = !scrHasPic();
   const fv = $("#s-fs-view"); if (fv) { const vh = ic(scr.view ? "eye" : "pointer"); fv.classList.toggle("on", scr.view); fv.setAttribute("aria-pressed", String(scr.view)); if (fv.innerHTML !== vh) fv.innerHTML = vh; }
   const fnav = $("#s-fs-nav"); if (fnav) fnav.hidden = scr.view || off;
-  const fw = $("#s-fs-wake"); if (fw) fw.hidden = !off;
+  const fw = $("#s-fs-wake"); if (fw) { fw.classList.toggle("on", off); fw.hidden = false; }
   const vw = $("#s-view"); if (vw && vw.checked !== scr.view) vw.checked = scr.view;
   const qHtml = `${scr.boost ? ic("zap") + " " : ""}${esc(t("scr.q." + scr.q))}`;
   const qTitle = scr.boost ? `${t("scr.q.h")}: ${t("scr.q." + scr.q)} · ${t("scr.boostShort")}` : `${t("scr.q.h")}: ${t("scr.q." + scr.q)}`;
@@ -718,6 +718,7 @@ function screenTab(b) {
     <div id="s-wrap" class="scr-wrap">
       <div class="fs-top">
         <div class="fs-meta"><b>${esc(cur.name)}</b><span id="s-stat-fs" role="status">${t("connecting")}</span></div>
+        <button type="button" id="s-fs-wake" class="ic-only" aria-label="${esc(t("wake"))}" title="${esc(t("wake"))}">${ic("sun")}</button>
         <button type="button" id="s-fs-view" class="ic-only" aria-pressed="true" aria-label="${esc(t("scr.view"))}" title="${esc(t("scr.view"))}">${ic("eye")}</button>
         <button type="button" id="s-fs-min" class="ic-only" aria-label="${esc(t("close"))}" title="${esc(t("close"))}">${ic("chevron-down")}</button>
       </div>
@@ -727,7 +728,6 @@ function screenTab(b) {
         <button type="button" id="s-fs-q" aria-haspopup="dialog" aria-label="${esc(t("scr.q.h"))}"></button>
         <button type="button" id="s-fs-aud" class="ic-only" aria-pressed="false" aria-label="${esc(t("cam.sndOn"))}">${ic("mic-off")}</button>
         <span id="s-fs-nav" class="row" style="gap:6px;flex:none"><button type="button" data-key="back" class="ic-only" aria-label="${esc(t("back"))}">${ic("arrow-left")}</button><button type="button" data-key="home" class="ic-only" aria-label="${esc(t("key.home"))}">${ic("circle")}</button><button type="button" data-key="recents" class="ic-only" aria-label="${esc(t("key.recents"))}">${ic("square")}</button></span>
-        <button type="button" id="s-fs-wake" class="ic-only" aria-label="${esc(t("wake.done").split(" ")[0])}" title="${esc(t("wake.done").split(" ")[0])}" hidden>${ic("sun")}</button>
         <button type="button" id="s-save-fs" class="ic-only" aria-label="${esc(t("scr.save"))}" disabled>${ic("download")}</button>
         <button type="button" id="s-fs-stop" class="bad ic-only" aria-label="${esc(t("scr.stop"))}" title="${esc(t("scr.stop"))}">${ic("square")}</button>
       </div>
