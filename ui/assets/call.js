@@ -300,7 +300,7 @@ const CAM = (() => {   // one global: CAM.start(o), CAM.on() (call / listen refu
     const el = document.createElement("div");
     el.id = "camUi"; el.className = "vc cam-fs"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", t("cam.h"));
     el.innerHTML = `<div class="vcwait" id="camWait" aria-hidden="true">${ic("camera")}</div><video id="camVideo" autoplay playsinline muted></video>
-      <div class="vc-top-glass"><span class="vc-dot" aria-hidden="true"></span><b>${esc(me.k.name || "")}</b><span id="camSt" role="status"></span></div>
+      <div class="vc-top-glass"><span class="vc-dot" aria-hidden="true"></span><b id="camFace"></b><span id="camSt" role="status"></span></div>
       <div class="vcbar glass-dock">${vrec.can() ? `<button type="button" id="camRec" class="vcb" aria-pressed="false" aria-label="${esc(t("rec.start"))}">${ic("circle")}</button>` : ""}<button type="button" id="camSave" class="vcb" aria-label="${esc(t("scr.save"))}" disabled>${ic("download")}</button><button type="button" id="camQ" class="vcb" style="width:auto;padding:0 12px;border-radius:999px;font-size:13px;font-weight:600" aria-label="${esc(t("scr.q.h"))}"></button><button type="button" id="camFlip" class="vcb" aria-label="${esc(t("cam.flip"))}">${ic("refresh-cw")}</button><button type="button" id="camFit" class="vcb" aria-pressed="false" aria-label="Fill screen">${ic("external-link")}</button>${me.snd ? `<button type="button" id="camSnd" class="vcb" aria-pressed="true"></button>` : ""}<button type="button" id="camEnd" class="vcb end" aria-label="${esc(t("cam.stop"))}">${ic("square")}</button></div>`;
     document.body.appendChild(el);
     const v = el.querySelector("#camVideo");
@@ -345,6 +345,9 @@ const CAM = (() => {   // one global: CAM.start(o), CAM.on() (call / listen refu
       : t("cam.live", t(me.back ? "cam.back" : "cam.front"), mm(Date.now() - me.t0), mm(left)) + (me.flip ? " · " + t("cam.flipping") : "")
         + (me.audErr ? " · " + tc("scr.ae.", me.audErr.replace(/ /g, "_"), me.audErr) : "")
         + (me.rec ? " · " + t("rec.on", vrec.mm(Date.now() - me.rec.t0)) : "");
+    const face = t(me.back ? "cam.back" : "cam.front");
+    const faceTxt = face ? face.charAt(0).toUpperCase() + face.slice(1) : "";
+    const fc = el.querySelector("#camFace"); if (fc && fc.textContent !== faceTxt) fc.textContent = faceTxt;
     const s = el.querySelector("#camSt"); if (s.textContent !== st) s.textContent = st;
     const f = el.querySelector("#camFlip"); if (f) f.disabled = me.st !== "on" || me.flip;
     const svb = el.querySelector("#camSave"), v = el.querySelector("#camVideo");

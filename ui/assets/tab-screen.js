@@ -720,7 +720,6 @@ function screenTab(b) {
         <div class="fs-meta"><b>${esc(cur.name)}</b><span id="s-stat-fs" role="status">${t("connecting")}</span></div>
         <button type="button" id="s-fs-wake" class="ic-only" aria-label="${esc(t("wake"))}" title="${esc(t("wake"))}">${ic("sun")}</button>
         <button type="button" id="s-fs-view" class="ic-only" aria-pressed="true" aria-label="${esc(t("scr.view"))}" title="${esc(t("scr.view"))}">${ic("eye")}</button>
-        <button type="button" id="s-fs-min" class="ic-only" aria-label="${esc(t("close"))}" title="${esc(t("close"))}">${ic("chevron-down")}</button>
       </div>
       <div class="scr ${scr.view ? "view" : ""}" id="s-box" style="margin-top:10px"><img id="s-img" alt="${esc(t("scr.h"))}" draggable="false"><canvas id="s-cv" hidden></canvas><div class="scr-msg" id="s-msg"></div><svg class="gst" id="s-gst" aria-hidden="true"></svg></div>
       <div class="fs-bar">
@@ -755,7 +754,6 @@ function screenTab(b) {
   const box = $("#s-box"), img = $("#s-img"), cv = $("#s-cv");
   $("#s-view").onchange = e => { scr.view = e.target.checked; box.classList.toggle("view", scr.view); screenCtl(); };
   $("#s-fs-open").onclick = () => { scr.fs = true; scr.hud = true; screenCtl(); };
-  $("#s-fs-min").onclick = () => { scr.fs = false; scr.hud = true; screenCtl(); };
   $("#s-fs-stop").onclick = scr.end;
   $("#s-fs-view").onclick = () => { scr.view = !scr.view; scr.hud = true; box.classList.toggle("view", scr.view); screenCtl(); };
   $("#s-q-btn").onclick = scr.openQSheet;
