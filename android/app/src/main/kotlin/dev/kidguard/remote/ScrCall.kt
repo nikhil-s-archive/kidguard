@@ -121,7 +121,6 @@ object ScrCall {
         synchronized(pktLock) { pendingPkt = null; h264Queue.clear(); awaitingKey = true; pendingBusy = false }
         synchronized(frameLock) { lastFrameRef = null; lastRawPkt = ByteArray(0) }
         ScrAudio.stop()
-        if (Build.VERSION.SDK_INT >= 30 && Proj.isOn()) Proj.stop(ctx)
         main.removeCallbacks(cap)
         main.post {
             val w = web; web = null
@@ -347,7 +346,6 @@ object ScrCall {
         }
         @JavascriptInterface fun setSmooth(on: Boolean): String {
             val id = cur; if (id.isEmpty()) return """{"ok":false,"st":"off"}"""
-            val was = smooth
             smooth = on
             if (on) {
                 codec = "h264"
@@ -359,10 +357,6 @@ object ScrCall {
                 return JSONObject().put("ok", true).put("st", if (p != null) "on" else Proj.state).toString()
             }
             ProjH264.update("scr:$id", curQ, curBuf, false)
-            if (was && Build.VERSION.SDK_INT >= 30 && Proj.isOn() && !Proj.projectMediaAllowed(ctx) && !ScrAudio.active && !Relay.wantsProj()) {
-                ProjH264.stop("scr:$id")
-                Proj.stop(ctx)
-            }
             return """{"ok":true,"st":"off"}"""
         }
         @JavascriptInterface fun setCodec(c: String) {

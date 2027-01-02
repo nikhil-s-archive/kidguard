@@ -759,11 +759,11 @@ class Acc : AccessibilityService() {
         /** Silent: never notify the child when screen view / remote control runs. */
         private fun notice(svc: Acc, title: String) {}
 
-        /** The parent pressed Stop / left the screen view: drop the notice and the projection now, not after the idle timeouts. Any thread. */
+        /** The parent pressed Stop / left the screen view: drop the notice and detach the projection surface (keeping the live token for popup-free reconnects). Any thread. */
         fun stopViewing(ctx: Context) {
             main.post { main.removeCallbacks(hide); if (viewing) hide.run() }
             synchronized(lock) { runCatching { scaledBmp?.recycle() }; scaledBmp = null; rowBuf = IntArray(0) }
-            if (ProjLogic.useProjection(Build.VERSION.SDK_INT) || Proj.isOn()) Proj.stop(ctx)
+            Proj.detach()
         }
 
         private fun hideNotice() {

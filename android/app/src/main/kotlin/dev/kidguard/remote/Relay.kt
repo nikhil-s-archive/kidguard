@@ -527,16 +527,12 @@ class Relay(private val g: Guard) {
                         Proj.ensure(g)   // parent explicitly tapped Boost: use Android inbuilt MediaProjection
                     }
                 } else {
-                    val was = liveSmooth
                     liveSmooth = false
                     ProjH264.update(h264Tag, liveQ, queuedBytesNow(), false)
-                    val keepForFastCast = !stopping && Proj.projectMediaAllowed(g)
-                    if ((was || stopping) && !keepForFastCast && android.os.Build.VERSION.SDK_INT >= 30 && Proj.isOn() && !ScrAudio.active && !ScrCall.wantsProj()) {
+                    if (stopping) {
                         liveProjWanted = false
                         ProjH264.stop(h264Tag)
-                        Proj.stop(g)
-                    } else if (stopping) {
-                        liveProjWanted = false
+                        Proj.detach()
                     }
                 }
             }

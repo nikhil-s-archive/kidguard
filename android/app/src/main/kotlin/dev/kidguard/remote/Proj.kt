@@ -36,9 +36,10 @@ import java.nio.ByteBuffer
  * On Android 11+ live H.264 prefers it only when setup granted the PROJECT_MEDIA app-op
  * (`appops set dev.kidguard PROJECT_MEDIA allow`): then the system request can complete without the consent
  * dialog and Developer options can stay off while casting. Without that grant Screen Cast never auto-opens
- * the dialog; it falls back to self-adb screenrecord, then Accessibility JPEG. The foreground-service /
- * casting notification is still shown while a projection runs. Stops [ProjLogic.IDLE_MS] after the last
- * frame was asked for, on release, and when the system ends the projection. See docs/protocol.md.
+ * the dialog; it falls back to self-adb screenrecord, then Accessibility JPEG. Once granted, the live
+ * MediaProjection token and VirtualDisplay stay alive in memory across viewing sessions (surfaces are detached
+ * on stop) so reconnects need no consent popup; only release, Guard/ProjService shutdown, or the system's
+ * onStop callback ends it. See docs/protocol.md.
  */
 object Proj {
     /** off | asking | on | denied */
@@ -63,13 +64,6 @@ object Proj {
     // consent result handed from ProjActivity to ProjService (a projection may only be made once the service is foreground on API 29)
     @Volatile private var grantCode = 0
     @Volatile private var grantData: Intent? = null
-
-    private val idle = object : Runnable {
-        override fun run() {
-            if (System.currentTimeMillis() - lastUse > ProjLogic.IDLE_MS && !ScrAudio.active && !ScrCall.wantsProj() && !Relay.wantsProj()) app?.let { stop(it) }
-            else main.postDelayed(this, 5_000)
-        }
-    }
 
     fun isOn(): Boolean = mp != null
     fun projection(): MediaProjection? = mp
@@ -291,14 +285,24 @@ object Proj {
         synchronized(lock) { mp = p; state = "on"; err = "" }
         app = svc.applicationContext
         lastUse = System.currentTimeMillis()
-        main.removeCallbacks(idle); main.postDelayed(idle, 5_000)
     }
 
-    /** Ends the projection (idle, release, service gone). Safe to call any time, from any thread. */
+    /** Detaches the active surface / ImageReader when viewing stops, keeping the live MediaProjection token and VirtualDisplay alive. */
+    fun detach() {
+        if (ProjH264.active) return
+        synchronized(lock) {
+            val old = reader; reader = null
+            runCatching { old?.close() }
+            runCatching { vd?.surface = null }
+            runCatching { reuseBmp?.recycle() }; reuseBmp = null; packBuf = ByteArray(0)
+            vw = 0; vh = 0; last = null; lastStart = 0L; lastShot = 0L; lastRawHash = 0L; lastKey = ""
+        }
+    }
+
+    /** Ends the projection (release, Guard/ProjService shutdown, system revoke). Safe to call any time, from any thread. */
     fun stop(ctx: Context) = drop(ctx.applicationContext, true)
 
     private fun drop(ctx: Context, stopProjection: Boolean) {
-        main.removeCallbacks(idle)
         ProjH264.stopAll()
         val p: MediaProjection?
         synchronized(lock) {

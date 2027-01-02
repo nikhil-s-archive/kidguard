@@ -165,7 +165,6 @@ object CamCall {
         mark(id)
         aud = ""; snd = false
         ScrAudio.stop()
-        if (Build.VERSION.SDK_INT >= 30 && Proj.isOn()) Proj.stop(ctx)
         main.removeCallbacks(cap)
         main.post {
             val w = web; web = null
